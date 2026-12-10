@@ -539,12 +539,11 @@ struct MemberRow {
     role_key: String,
     role_name: String,
     last_login_at: Option<chrono::DateTime<chrono::Utc>>,
-    created_at: chrono::DateTime<chrono::Utc>,
 }
 
 const MEMBERS_SQL: &str = "select u.id, u.username, u.email, u.display_name, u.is_active,
         coalesce(r.key, 'member') as role_key, coalesce(r.name, 'Thành viên') as role_name,
-        u.last_login_at, u.created_at
+        u.last_login_at
  from users u
  left join lateral (
      select ro.key, ro.name
@@ -601,7 +600,6 @@ async fn render_members(
                 role_name: r.role_name,
                 is_active: r.is_active,
                 last_login: fmt_time_opt(r.last_login_at),
-                joined: fmt_time(r.created_at),
             }
         })
         .collect();
@@ -906,7 +904,6 @@ async fn audit_page(
             AuditView {
                 time: fmt_time(r.created_at),
                 actor: r.actor.unwrap_or_else(|| "—".into()),
-                action: r.action,
                 label,
                 target: if r.target.is_empty() {
                     "—".into()
@@ -1247,7 +1244,7 @@ fn actor_role(current: &CurrentUser) -> String {
 /// Lấy thông tin một thành viên theo id, dùng chung cho đổi vai và vô hiệu hoá.
 const MEMBER_ONE_SQL: &str = "select u.id, u.username, u.email, u.display_name, u.is_active,
         coalesce(r.key, 'member') as role_key, coalesce(r.name, 'Thành viên') as role_name,
-        u.last_login_at, u.created_at
+        u.last_login_at
  from users u
  left join lateral (
      select ro.key, ro.name

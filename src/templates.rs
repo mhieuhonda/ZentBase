@@ -144,14 +144,12 @@ pub struct MemberView {
     pub is_owner: bool,
     pub is_active: bool,
     pub last_login: String,
-    pub joined: String,
 }
 
 /// Một dòng nhật ký kiểm tra trên trang xem audit log.
 pub struct AuditView {
     pub time: String,
     pub actor: String,
-    pub action: String,
     pub label: String,
     pub target: String,
     pub ip: String,
@@ -163,9 +161,6 @@ pub struct UserOption {
     pub id: String,
     pub username: String,
 }
-
-/// Một lựa chọn hành động trong bộ lọc audit log (key + nhãn tiếng Việt).
-pub type ActionOption = (&'static str, &'static str);
 
 /// Một dòng trong danh sách phiên đăng nhập của tài khoản.
 pub struct SessionView {

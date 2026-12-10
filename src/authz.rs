@@ -197,13 +197,6 @@ impl DenyReason {
             DenyReason::OwnerGrantRequired => "owner_grant_required",
         }
     }
-
-    pub fn message(&self) -> &'static str {
-        match self {
-            DenyReason::OwnerImmutable => "Không thể thay đổi vai của chủ sở hữu hệ thống.",
-            DenyReason::OwnerGrantRequired => "Chỉ chủ sở hữu mới có thể trao vai chủ sở hữu.",
-        }
-    }
 }
 
 /// Cho phép đổi vai của `target` thành `new_role` không, xét theo vai của người thực hiện.
@@ -364,10 +357,9 @@ mod tests {
     }
 
     #[test]
-    fn deny_reasons_have_audit_details_and_messages() {
+    fn deny_reasons_have_audit_details() {
         for reason in [DenyReason::OwnerImmutable, DenyReason::OwnerGrantRequired] {
             assert!(!reason.detail().is_empty());
-            assert!(!reason.message().is_empty());
         }
     }
 
