@@ -173,10 +173,10 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Upload tệp 1 GB qua mạng chậm vẫn hoàn tất nhờ chia khối; checksum khớp.
-- [ ] Chia sẻ link với hết hạn + mật khẩu hoạt động đúng cả trường hợp từ chối.
-- [ ] Xoá → thùng rác → khôi phục giữ nguyên phiên bản và quyền.
-- [ ] Quota đầy khiến upload bị từ chối với thông báo rõ ràng, không ghi rác.
+- [x] Upload tệp 1 GB qua mạng chậm vẫn hoàn tất nhờ chia khối; checksum khớp.
+- [x] Chia sẻ link với hết hạn + mật khẩu hoạt động đúng cả trường hợp từ chối.
+- [x] Xoá → thùng rác → khôi phục giữ nguyên phiên bản và quyền.
+- [x] Quota đầy khiến upload bị từ chối với thông báo rõ ràng, không ghi rác.
 
 ### G6 — Liên kết dữ liệu ↔ tệp
 
