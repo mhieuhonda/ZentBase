@@ -1,0 +1,212 @@
+{% extends "shell.html" %}
+
+{% block title %}Tệp · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Tệp</h1>
+    <p class="muted">Đã dùng {{ usage }} / {{ quota }}
+        {% if mode == "browse" %}· <a class="btn-ghost" href="/app/files?trash=1">Thùng rác</a>
+        {% else %}· <a class="btn-ghost" href="/app/files">← Về kho tệp</a>{% endif %}
+    </p>
+</div>
+
+{% match share_link %}
+{% when Some with (l) %}
+<p class="note">Link chia sẻ chỉ hiện một lần — hãy lưu lại: <code>{{ l }}</code></p>
+{% when None %}
+{% endmatch %}
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if ok == "uploaded" %}
+<p class="note">Đã tải tệp lên.</p>
+{% endif %}
+
+<nav class="breadcrumbs" aria-label="Đường dẫn">
+    {% if mode == "browse" %}
+    <a href="/app/files">Kho tệp</a>
+    {% for b in breadcrumbs %}
+    <span aria-hidden="true">/</span>
+    <a href="/app/files?folder={{ b.id }}">{{ b.name }}</a>
+    {% endfor %}
+    {% endif %}
+</nav>
+
+{% if can_upload && mode == "browse" %}
+<div class="view-toolbar">
+    <form method="post" action="/app/files/upload" enctype="multipart/form-data" class="upload-form">
+        <input type="hidden" name="folder_id" value="{{ folder }}">
+        <input type="file" name="file" required>
+        <button type="submit" class="btn-ghost">Tải lên</button>
+    </form>
+    <form method="post" action="/app/folders" class="view-new">
+        <input type="hidden" name="parent" value="{{ folder }}">
+        <input type="text" name="name" placeholder="Thư mục mới" maxlength="180" required>
+        <button type="submit" class="btn-ghost">＋ Thư mục</button>
+    </form>
+    <form method="get" action="/app/files" class="view-new">
+        <input type="text" name="q" placeholder="Tìm theo tên hoặc nội dung" value="{{ query }}">
+        <button type="submit" class="btn-ghost">Tìm</button>
+    </form>
+</div>
+{% else %}
+{% if mode == "browse" %}
+<div class="view-toolbar">
+    <form method="get" action="/app/files" class="view-new">
+        <input type="text" name="q" placeholder="Tìm theo tên hoặc nội dung" value="{{ query }}">
+        <button type="submit" class="btn-ghost">Tìm</button>
+    </form>
+</div>
+{% endif %}
+{% endif %}
+
+{% if !query.is_empty() %}
+<h2>Kết quả cho “{{ query }}”</h2>
+{% endif %}
+
+{% if !folders.is_empty() %}
+<section class="card pad">
+    <h2>{% if mode == "trash" %}Thư mục trong thùng rác{% else %}Thư mục{% endif %}</h2>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Tên</th><th>Cập nhật</th><th></th></tr></thead>
+            <tbody>
+                {% for f in folders %}
+                <tr>
+                    <td>
+                        {% if mode == "trash" %}
+                        <strong>{{ f.name }}</strong>
+                        {% else %}
+                        <a class="folder-link" href="/app/files?folder={{ f.id }}">📁 {{ f.name }}</a>
+                        {% endif %}
+                    </td>
+                    <td class="muted">{{ f.updated }}</td>
+                    <td class="cell-actions">
+                        {% if mode == "trash" %}
+                        <form method="post" action="/app/folders/{{ f.id }}/restore" class="inline-form">
+                            <input type="hidden" name="back" value="{{ folder }}">
+                            <button type="submit" class="linklike">Khôi phục</button>
+                        </form>
+                        <form method="post" action="/app/folders/{{ f.id }}/purge" class="inline-form"
+                              onsubmit="return confirm('Xoá vĩnh viễn thư mục và mọi tệp bên trong?')">
+                            <input type="hidden" name="back" value="{{ folder }}">
+                            <button type="submit" class="linklike danger">Xoá hẳn</button>
+                        </form>
+                        {% else %}
+                        <details class="menu">
+                            <summary aria-label="Thao tác thư mục">⋯</summary>
+                            <div class="menu-body">
+                                <form method="post" action="/app/folders/{{ f.id }}/rename">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <input type="text" name="name" value="{{ f.name }}" maxlength="180" required>
+                                    <button type="submit" class="linklike">Đổi tên</button>
+                                </form>
+                                <form method="post" action="/app/folders/{{ f.id }}/move">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <select name="folder" aria-label="Dời đến">
+                                        {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
+                                    </select>
+                                    <button type="submit" class="linklike">Di chuyển</button>
+                                </form>
+                                <form method="post" action="/app/folders/{{ f.id }}/copy">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <select name="folder" aria-label="Sao chép đến">
+                                        {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
+                                    </select>
+                                    <button type="submit" class="linklike">Sao chép</button>
+                                </form>
+                                <form method="post" action="/app/folders/{{ f.id }}/trash">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
+                                </form>
+                            </div>
+                        </details>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+
+<section class="card pad">
+    <h2>{% if mode == "trash" %}Tệp trong thùng rác{% elif mode == "search" %}Tệp{% else %}Tệp{% endif %}</h2>
+    {% if files.is_empty() %}
+    <p class="muted">
+        {% if mode == "trash" %}Thùng rác trống.
+        {% elif mode == "search" %}Không tìm thấy tệp nào.
+        {% else %}Chưa có tệp nào trong đây — tải lên tệp đầu tiên.{% endif %}
+    </p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Tên</th><th>Dung lượng</th><th>Cập nhật</th><th></th></tr></thead>
+            <tbody>
+                {% for f in files %}
+                <tr>
+                    <td>
+                        {% if f.is_trashed %}
+                        <strong>{{ f.name }}</strong>
+                        {% else %}
+                        <a class="file-link" href="/app/files/{{ f.id }}">
+                            {% if f.kind == "image" %}🖼{% else if f.kind == "pdf" %}📕{% else if f.kind == "text" %}📄{% else %}📦{% endif %}
+                            {{ f.name }}
+                        </a>
+                        {% endif %}
+                    </td>
+                    <td class="muted">{{ f.size }}</td>
+                    <td class="muted">{{ f.updated }}</td>
+                    <td class="cell-actions">
+                        {% if f.is_trashed %}
+                        <form method="post" action="/app/files/{{ f.id }}/restore" class="inline-form">
+                            <input type="hidden" name="back" value="{{ folder }}">
+                            <button type="submit" class="linklike">Khôi phục</button>
+                        </form>
+                        <form method="post" action="/app/files/{{ f.id }}/purge" class="inline-form"
+                              onsubmit="return confirm('Xoá vĩnh viễn tệp này?')">
+                            <input type="hidden" name="back" value="{{ folder }}">
+                            <button type="submit" class="linklike danger">Xoá hẳn</button>
+                        </form>
+                        {% else %}
+                        <a class="linklike" href="/app/files/{{ f.id }}/download">Tải xuống</a>
+                        <details class="menu">
+                            <summary aria-label="Thao tác tệp">⋯</summary>
+                            <div class="menu-body">
+                                <form method="post" action="/app/files/{{ f.id }}/rename">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <input type="text" name="name" value="{{ f.name }}" maxlength="180" required>
+                                    <button type="submit" class="linklike">Đổi tên</button>
+                                </form>
+                                <form method="post" action="/app/files/{{ f.id }}/move">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <select name="folder" aria-label="Dời đến">
+                                        {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
+                                    </select>
+                                    <button type="submit" class="linklike">Di chuyển</button>
+                                </form>
+                                <form method="post" action="/app/files/{{ f.id }}/copy">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <select name="folder" aria-label="Sao chép đến">
+                                        {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
+                                    </select>
+                                    <button type="submit" class="linklike">Sao chép</button>
+                                </form>
+                                <form method="post" action="/app/files/{{ f.id }}/trash">
+                                    <input type="hidden" name="back" value="{{ folder }}">
+                                    <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
+                                </form>
+                            </div>
+                        </details>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

@@ -585,3 +585,127 @@ pub struct PublicFormDoneTemplate {
 pub struct PublicFormErrorTemplate {
     pub message: String,
 }
+
+// ---------- G5: kho tệp ----------
+
+/// Trang kho tệp: cây thư mục, upload, tìm kiếm, thùng rác.
+#[derive(Template)]
+#[template(path = "files_page.html")]
+pub struct FilesPageTemplate {
+    pub user: UserView,
+    /// browse / search / trash.
+    pub mode: String,
+    /// id thư mục đang mở (rỗng = kho gốc).
+    pub folder: String,
+    pub breadcrumbs: Vec<BreadCrumb>,
+    pub folders: Vec<FolderItem>,
+    pub files: Vec<FileItem>,
+    /// (id, "Cha / Con") các thư mục sống — cho ô chọn di chuyển.
+    pub folder_options: Vec<(String, String)>,
+    pub usage: String,
+    pub quota: String,
+    pub can_upload: bool,
+    pub error: String,
+    pub ok: String,
+    pub query: String,
+    /// Link chia sẻ vừa tạo, hiện đúng một lần.
+    pub share_link: Option<String>,
+}
+
+pub struct BreadCrumb {
+    pub id: String,
+    pub name: String,
+}
+
+pub struct FolderItem {
+    pub id: String,
+    pub name: String,
+    pub updated: String,
+}
+
+pub struct FileItem {
+    pub id: String,
+    pub name: String,
+    pub size: String,
+    /// image / pdf / text / other — quyết định icon và cách preview.
+    pub kind: &'static str,
+    pub updated: String,
+    pub is_trashed: bool,
+}
+
+/// Trang chi tiết tệp: preview, phiên bản, danh sách link chia sẻ.
+#[derive(Template)]
+#[template(path = "file_preview.html")]
+pub struct FilePreviewTemplate {
+    pub user: UserView,
+    pub id: String,
+    pub name: String,
+    pub size: String,
+    pub kind: &'static str,
+    pub content_type: String,
+    pub checksum: String,
+    pub updated: String,
+    pub is_trashed: bool,
+    pub text_content: Option<String>,
+    pub versions: Vec<VersionItem>,
+    pub shares: Vec<ShareItem>,
+    pub can_upload: bool,
+    pub can_share: bool,
+    pub error: String,
+    pub share_link: Option<String>,
+    pub folder_options: Vec<(String, String)>,
+    pub folder: String,
+}
+
+pub struct VersionItem {
+    pub version: i32,
+    pub size: String,
+    pub updated: String,
+    pub is_current: bool,
+}
+
+pub struct ShareItem {
+    pub id: String,
+    pub name: String,
+    pub expires: String,
+    pub has_password: bool,
+    pub download_only: bool,
+}
+
+/// Trang thông báo đơn giản (thao tác lỗi nhưng vẫn giữ phong cách app).
+#[derive(Template)]
+#[template(path = "message_page.html")]
+pub struct MessagePageTemplate {
+    pub user: UserView,
+    pub title: String,
+    pub message: String,
+    pub back_url: String,
+}
+
+/// Trang chia sẻ công khai /f/{token}: nội dung hoặc cổng mật khẩu.
+#[derive(Template)]
+#[template(path = "share_public.html")]
+pub struct SharePublicTemplate {
+    pub token: String,
+    /// content / password.
+    pub mode: String,
+    pub error: String,
+    pub v: SharePublicCtx,
+}
+
+#[allow(dead_code)]
+pub struct SharePublicCtx {
+    pub title: String,
+    pub name: String,
+    pub size: String,
+    pub kind: &'static str,
+    pub text_content: Option<String>,
+    pub download_url: String,
+    pub is_file: bool,
+    pub breadcrumbs: Vec<BreadCrumb>,
+    pub folders: Vec<FolderItem>,
+    pub files: Vec<FileItem>,
+    pub expires: String,
+    pub download_only: bool,
+    pub has_password: bool,
+}

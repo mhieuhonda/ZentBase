@@ -15,6 +15,7 @@
             <span class="wordmark-sm">ZentBase</span>
         </a>
         <div class="topbar-actions">
+            <nav class="topbar-nav" aria-label="Ứng dụng"><a href="/app/files">Tệp</a></nav>
             <span class="badge role-chip" title="Vai hiện tại của bạn">{{ user.role_name }}</span>
             {% if user.can_manage_members || user.can_read_audit %}
             <nav class="topbar-nav" aria-label="Quản trị">

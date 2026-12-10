@@ -82,6 +82,21 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 | `.share-banner` / `.brand-mini` | Dải "Chỉ đọc" trên trang chia sẻ công khai |
 | `.config-form` | Trình chỉnh cấu hình view: bảng dòng lọc / sắp xếp + các ô chọn |
 
+## Thành phần G5 — kho tệp
+
+| Lớp | Dùng cho |
+| --- | --- |
+| `.breadcrumbs` | Đường dẫn thư mục hiện tại (đường dẫn điều hướng) |
+| `.upload-form` / `.view-new` (dùng lại) | Hàng tải tệp lên / tạo thư mục / tìm kiếm trên trang Tệp |
+| `.file-link` / `.folder-link` | Liên kết mở tệp / thư mục trong bảng danh sách |
+| `.menu` / `.menu-body` | Menu thao tác "⋯" của mỗi dòng (đổi tên / di chuyển / sao chép / thùng rác), không cần JS |
+| `.linklike.danger` | Nút phá huỷ (xoá hẳn, thu hồi) |
+| `.share-form` | Form tạo link chia sẻ (hết hạn / mật khẩu / chỉ tải xuống) |
+| `.preview-image` / `.preview-frame` / `.preview-text` | Bản xem trước: ảnh (giới hạn chiều cao), PDF (iframe), văn bản (khối cuộn) |
+| `.share-folders` | Lưới thư mục trên trang chia sẻ công khai |
+| `.card-link` | Thẻ trên dashboard biến thành liên kết (Mở kho tệp) |
+| `.share-banner` / `.brand-mini` (dùng lại) | Dải thông báo chia sẻ công khai |
+
 ## Quy tắc
 
 1. Một màu nhấn duy nhất; màu sắc không dùng để trang trí, chỉ để chỉ hướng tương tác.

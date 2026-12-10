@@ -1,0 +1,13 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ title }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ title }}</h1>
+</div>
+<section class="card pad">
+    <p class="error">{{ message }}</p>
+    <p><a class="btn-ghost" href="{{ back_url }}">← Quay lại</a></p>
+</section>
+{% endblock %}

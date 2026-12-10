@@ -1,0 +1,1368 @@
+//! Trang web của G5: kho tệp — cây thư mục, upload, preview, chia sẻ, thùng rác.
+//!
+//! Theo đúng tầng `files` mà REST API dùng. Trang chia sẻ `/f/{token}` công khai
+//! (không cần đăng nhập), có cổng mật khẩu cho link được đặt mật khẩu.
+
+use std::collections::HashMap;
+
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::auth::audit;
+use crate::authz::{self, CurrentUser};
+use crate::error::AppError;
+use crate::files::{self, FileRow, FolderRow, ShareRow};
+use crate::state::AppState;
+use crate::templates::{
+    FilePreviewTemplate, FilesPageTemplate, HtmlTemplate, NotFoundTemplate, SharePublicTemplate,
+    UserView,
+};
+
+// ---------- trợ giúp ----------
+
+fn user_view(current: &CurrentUser) -> UserView {
+    let u = &current.user;
+    UserView {
+        username: u.username.clone(),
+        email: u.email.clone(),
+        display_name: u.display_name.clone(),
+        role_name: u
+            .role_name
+            .clone()
+            .unwrap_or_else(|| "Thành viên".to_owned()),
+        role_key: u.role_key.clone().unwrap_or_else(|| "member".to_owned()),
+        can_manage_members: current.can(authz::MEMBER_MANAGE),
+        can_read_audit: current.can(authz::AUDIT_READ),
+    }
+}
+
+fn not_found_page() -> Response {
+    (StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response()
+}
+
+/// Loại hiển thị của tệp: ảnh / pdf / văn bản / khác — quyết định cách preview.
+fn content_kind(f: &FileRow) -> &'static str {
+    let ct = f.content_type.as_str();
+    let lower = f.name.to_ascii_lowercase();
+    if ct.starts_with("image/") {
+        "image"
+    } else if ct == "application/pdf" || lower.ends_with(".pdf") {
+        "pdf"
+    } else if ct.starts_with("text/")
+        || ct == "application/json"
+        || matches!(
+            lower.rsplit('.').next(),
+            Some("txt" | "md" | "csv" | "log" | "json" | "xml" | "yaml" | "yml" | "sql")
+        )
+    {
+        "text"
+    } else {
+        "other"
+    }
+}
+
+use crate::templates::{BreadCrumb, FileItem, FolderItem, ShareItem, VersionItem};
+
+fn file_item(f: &FileRow) -> FileItem {
+    FileItem {
+        id: f.id.to_string(),
+        name: f.name.clone(),
+        size: files::human_bytes(f.size),
+        kind: content_kind(f),
+        updated: f.updated_at.format("%d/%m/%Y %H:%M").to_string(),
+        is_trashed: f.deleted_at.is_some(),
+    }
+}
+
+/// Đường dẫn tổ tiên của một thư mục (đường dẫn điều hướng).
+async fn folder_path(
+    pool: &sqlx::PgPool,
+    folder_id: Option<Uuid>,
+) -> Result<Vec<BreadCrumb>, AppError> {
+    let mut out = vec![];
+    let mut cur = folder_id;
+    while let Some(id) = cur {
+        let Some(f) = files::folder_of(pool, id).await? else {
+            break;
+        };
+        cur = f.parent_id;
+        out.push(BreadCrumb {
+            id: f.id.to_string(),
+            name: f.name,
+        });
+    }
+    out.reverse();
+    Ok(out)
+}
+
+/// Toàn bộ thư mục sống của người dùng kèm nhãn "Cha / Con" cho ô chọn di chuyển.
+async fn folder_options(
+    pool: &sqlx::PgPool,
+    owner: Uuid,
+) -> Result<Vec<(String, String)>, AppError> {
+    let rows: Vec<FolderRow> = sqlx::query_as(
+        "select id, parent_id, name, owner_id, deleted_at, deleted_by, created_at, updated_at
+         from folders where owner_id = $1 and deleted_at is null order by name",
+    )
+    .bind(owner)
+    .fetch_all(pool)
+    .await?;
+    let by_id: HashMap<Uuid, &FolderRow> = rows.iter().map(|f| (f.id, f)).collect();
+    let label = |mut id: Uuid, out: &mut String| {
+        let mut parts = vec![];
+        while let Some(f) = by_id.get(&id) {
+            parts.push(f.name.clone());
+            id = match f.parent_id {
+                Some(p) => p,
+                None => break,
+            };
+        }
+        parts.reverse();
+        out.push_str(&parts.join(" / "));
+    };
+    let mut out = vec![(String::new(), "— Kho gốc —".to_owned())];
+    for f in &rows {
+        let mut l = String::new();
+        label(f.id, &mut l);
+        out.push((f.id.to_string(), l));
+    }
+    Ok(out)
+}
+
+// ---------- trang kho tệp ----------
+
+#[derive(Deserialize, Default)]
+pub struct FilesPageQuery {
+    pub folder: Option<Uuid>,
+    pub trash: Option<String>,
+    pub q: Option<String>,
+    pub err: Option<String>,
+    pub ok: Option<String>,
+    /// Link chia sẻ vừa tạo (hiện đúng một lần).
+    pub shared: Option<String>,
+}
+
+pub async fn files_page(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Query(q): Query<FilesPageQuery>,
+) -> Result<Response, AppError> {
+    render_files_page(&state, &current, &q, None).await
+}
+
+async fn render_files_page(
+    state: &AppState,
+    current: &CurrentUser,
+    q: &FilesPageQuery,
+    share_link: Option<String>,
+) -> Result<Response, AppError> {
+    let owner = current.user.id;
+    let (folders, file_rows, mode) =
+        if let Some(query) = q.q.as_deref().filter(|s| !s.trim().is_empty()) {
+            (
+                vec![],
+                files::search_files(&state.pool, owner, query.trim()).await?,
+                "search",
+            )
+        } else if q.trash.as_deref() == Some("1") {
+            (
+                files::trashed_folders(&state.pool, owner).await?,
+                files::files_in(&state.pool, None, owner, true).await?,
+                "trash",
+            )
+        } else {
+            (
+                files::child_folders(&state.pool, q.folder, owner).await?,
+                files::files_in(&state.pool, q.folder, owner, false).await?,
+                "browse",
+            )
+        };
+    let breadcrumbs = folder_path(&state.pool, q.folder).await?;
+    let usage = files::user_usage(&state.pool, owner).await?;
+    let quota = files::effective_quota(&state.pool, owner, state.config.file_quota_mb).await?;
+    let file_items: Vec<FileItem> = file_rows.iter().map(file_item).collect();
+    let folder_items: Vec<FolderItem> = folders
+        .iter()
+        .map(|f| FolderItem {
+            id: f.id.to_string(),
+            name: f.name.clone(),
+            updated: f.updated_at.format("%d/%m/%Y").to_string(),
+        })
+        .collect();
+    Ok(HtmlTemplate(FilesPageTemplate {
+        user: user_view(current),
+        mode: mode.to_owned(),
+        folder: q.folder.map(|id| id.to_string()).unwrap_or_default(),
+        breadcrumbs,
+        folders: folder_items,
+        files: file_items,
+        folder_options: folder_options(&state.pool, owner).await?,
+        usage: files::human_bytes(usage),
+        quota: files::human_bytes(quota),
+        can_upload: current.can(authz::FILE_UPLOAD),
+        error: q.err.clone().unwrap_or_default(),
+        ok: q.ok.clone().unwrap_or_default(),
+        query: q.q.clone().unwrap_or_default(),
+        share_link: share_link.or_else(|| q.shared.clone()),
+    })
+    .into_response())
+}
+
+// ---------- upload (form web) ----------
+
+pub async fn upload_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    mut multipart: Multipart,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền tải tệp lên").into_response());
+    }
+    let mut folder_id = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!("{e}")))?
+    {
+        match field.name().unwrap_or("") {
+            "folder_id" => {
+                let raw = field
+                    .text()
+                    .await
+                    .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
+                folder_id = Uuid::parse_str(raw.trim()).ok();
+            }
+            "file" => {
+                let name = field.file_name().unwrap_or("tai-len").to_owned();
+                let content_type = field
+                    .content_type()
+                    .unwrap_or("application/octet-stream")
+                    .to_owned();
+                let stream = field_stream(field);
+                match upload_via_stream(
+                    &state,
+                    current.user.id,
+                    folder_id,
+                    &name,
+                    &content_type,
+                    stream,
+                )
+                .await
+                {
+                    Ok(f) => {
+                        tokio::spawn(files::process_new_file(
+                            state.pool.clone(),
+                            state.files.clone(),
+                            f.id,
+                        ));
+                        let _ = audit(
+                            &state.pool,
+                            Some(current.user.id),
+                            "file.uploaded",
+                            &f.name,
+                            serde_json::json!({ "file_id": f.id, "size": f.size, "via": "ui" }),
+                            None,
+                        )
+                        .await;
+                        return Ok(Redirect::to(&format!(
+                            "/app/files?folder={}&ok=uploaded",
+                            folder_id.unwrap_or_default()
+                        ))
+                        .into_response());
+                    }
+                    Err(e) => {
+                        return Ok(files_error(&state, &current, folder_id, false, e).await);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let q = FilesPageQuery {
+        err: Some("thiếu tệp".into()),
+        ..Default::default()
+    };
+    render_files_page(&state, &current, &q, None).await
+}
+
+/// Stream từ field multipart (web) — giống tầng API nhưng để tại đây cho gọn.
+fn field_stream(
+    field: axum::extract::multipart::Field<'_>,
+) -> impl futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send + '_ {
+    futures_util::stream::unfold(Some(field), |state| async move {
+        let mut field = state?;
+        match field.chunk().await {
+            Ok(Some(bytes)) => Some((Ok(bytes), Some(field))),
+            Ok(None) => None,
+            Err(e) => Some((Err(std::io::Error::other(e.to_string())), None)),
+        }
+    })
+}
+
+/// Ghi stream thành blob + tệp, trả về FileRow — dùng chung cho upload web.
+async fn upload_via_stream<S>(
+    state: &AppState,
+    user: Uuid,
+    folder_id: Option<Uuid>,
+    name: &str,
+    content_type: &str,
+    stream: S,
+) -> Result<FileRow, String>
+where
+    S: futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send,
+{
+    files::check_quota(
+        &state.pool,
+        user,
+        256 * 1024 * 1024,
+        state.config.file_quota_mb,
+    )
+    .await?;
+    let tmp_key = format!("blobs-tmp/{}", Uuid::new_v4());
+    let (checksum, size) = state.files.write_streamed(&tmp_key, stream).await?;
+    files::check_quota(&state.pool, user, size as i64, state.config.file_quota_mb).await?;
+    files::finalize_blob(&state.files, &tmp_key, &checksum).await?;
+    match files::store_content(
+        &state.pool,
+        user,
+        folder_id,
+        name,
+        &checksum,
+        size as i64,
+        content_type,
+        state.config.file_versions,
+    )
+    .await?
+    {
+        files::StoreOutcome::Created(f) => Ok(f),
+        files::StoreOutcome::NewVersion(f) => Ok(f),
+    }
+}
+
+// ---------- thao tác thư mục / tệp từ web ----------
+
+#[derive(Deserialize)]
+pub struct FolderForm {
+    pub name: String,
+    pub parent: Option<Uuid>,
+}
+
+pub async fn create_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    axum::Form(form): axum::Form<FolderForm>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let parent = form.parent;
+    match files::create_folder(&state.pool, current.user.id, parent, &form.name).await {
+        Ok(_) => Ok(
+            Redirect::to(&format!("/app/files?folder={}", parent.unwrap_or_default()))
+                .into_response(),
+        ),
+        Err(e) => {
+            let q = FilesPageQuery {
+                folder: parent,
+                err: Some(e),
+                ..Default::default()
+            };
+            let mut res = render_files_page(&state, &current, &q, None).await?;
+            *res.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+            Ok(res)
+        }
+    }
+}
+
+/// Render lại trang kho tệp kèm thông báo lỗi.
+async fn files_error(
+    state: &AppState,
+    current: &CurrentUser,
+    folder: Option<Uuid>,
+    trash: bool,
+    e: String,
+) -> Response {
+    let q = FilesPageQuery {
+        folder,
+        err: Some(e),
+        trash: trash.then(|| "1".into()),
+        ..Default::default()
+    };
+    let mut res = match render_files_page(state, current, &q, None).await {
+        Ok(r) => r,
+        Err(_) => return Redirect::to("/app/files").into_response(),
+    };
+    *res.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+    res
+}
+
+fn form_uuid(form: &HashMap<String, String>, key: &str) -> Option<Uuid> {
+    form.get(key).and_then(|v| Uuid::parse_str(v).ok())
+}
+
+fn form_back(form: &HashMap<String, String>) -> String {
+    form.get("back").cloned().unwrap_or_default()
+}
+
+async fn audit_op(state: &AppState, actor: Uuid, action: &str, detail: serde_json::Value) {
+    if let Err(e) = audit(&state.pool, Some(actor), action, "", detail, None).await {
+        tracing::warn!(%e, "không ghi được audit");
+    }
+}
+
+pub async fn rename_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let name = form.get("name").cloned().unwrap_or_default();
+    match files::rename_file(
+        &state.pool,
+        current.user.id,
+        id,
+        &name,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.renamed",
+                serde_json::json!({ "file_id": id }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files/{}", id)).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn move_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let folder = form_uuid(&form, "folder");
+    match files::move_file(
+        &state.pool,
+        current.user.id,
+        id,
+        folder,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.moved",
+                serde_json::json!({ "file_id": id, "folder_id": folder }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files/{}", id)).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn copy_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let folder = form_uuid(&form, "folder");
+    match files::copy_file(
+        &state.pool,
+        current.user.id,
+        id,
+        folder,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(_) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.copied",
+                serde_json::json!({ "file_id": id }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn trash_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    match files::trash_file(
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.trashed",
+                serde_json::json!({ "file_id": id }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn restore_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    match files::restore_file(
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.restored",
+                serde_json::json!({ "file_id": id }),
+            )
+            .await;
+            Ok(
+                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
+                    .into_response(),
+            )
+        }
+        Err(e) => Ok(files_error(&state, &current, None, true, e).await),
+    }
+}
+
+pub async fn purge_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    match files::purge_file(
+        &state.files,
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.purged",
+                serde_json::json!({ "file_id": id }),
+            )
+            .await;
+            Ok(
+                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
+                    .into_response(),
+            )
+        }
+        Err(e) => Ok(files_error(&state, &current, None, true, e).await),
+    }
+}
+
+pub async fn restore_version_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((id, version)): Path<(Uuid, i32)>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let _ = form;
+    match files::restore_version(
+        &state.pool,
+        current.user.id,
+        id,
+        version,
+        current.can(authz::FILE_MANAGE),
+        state.config.file_versions,
+    )
+    .await
+    {
+        Ok(_) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "file.version_restored",
+                serde_json::json!({ "file_id": id, "version": version }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files/{}", id)).into_response())
+        }
+        Err(e) => Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            HtmlTemplate(crate::templates::MessagePageTemplate {
+                user: user_view(&current),
+                title: "Không khôi phục được phiên bản".into(),
+                message: e,
+                back_url: format!("/app/files/{}", id),
+            }),
+        )
+            .into_response()),
+    }
+}
+
+pub async fn rename_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let name = form.get("name").cloned().unwrap_or_default();
+    match files::rename_folder(
+        &state.pool,
+        current.user.id,
+        id,
+        &name,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "folder.renamed",
+                serde_json::json!({ "folder_id": id }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn move_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let parent = form_uuid(&form, "folder");
+    match files::move_folder(
+        &state.pool,
+        current.user.id,
+        id,
+        parent,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "folder.moved",
+                serde_json::json!({ "folder_id": id, "parent_id": parent }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn copy_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let parent = form_uuid(&form, "folder");
+    match files::copy_folder(
+        &state.pool,
+        current.user.id,
+        id,
+        parent,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(_) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "folder.copied",
+                serde_json::json!({ "folder_id": id }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn trash_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    match files::trash_folder(
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(_) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "folder.trashed",
+                serde_json::json!({ "folder_id": id }),
+            )
+            .await;
+            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+        }
+        Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
+    }
+}
+
+pub async fn restore_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    match files::restore_folder(
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "folder.restored",
+                serde_json::json!({ "folder_id": id }),
+            )
+            .await;
+            Ok(
+                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
+                    .into_response(),
+            )
+        }
+        Err(e) => Ok(files_error(&state, &current, None, true, e).await),
+    }
+}
+
+pub async fn purge_folder_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::FILE_UPLOAD) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    match files::purge_folder(
+        &state.files,
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(_) => {
+            audit_op(
+                &state,
+                current.user.id,
+                "folder.purged",
+                serde_json::json!({ "folder_id": id }),
+            )
+            .await;
+            Ok(
+                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
+                    .into_response(),
+            )
+        }
+        Err(e) => Ok(files_error(&state, &current, None, true, e).await),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ShareForm {
+    pub password: Option<String>,
+    pub days: Option<String>,
+    #[serde(default)]
+    pub download_only: Option<String>,
+}
+
+pub async fn share_file_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<ShareForm>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::SHARE_CREATE) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền chia sẻ").into_response());
+    }
+    let expires = form
+        .days
+        .as_deref()
+        .and_then(|d| d.parse::<i64>().ok())
+        .filter(|d| *d > 0)
+        .map(|d| chrono::Utc::now() + chrono::Duration::days(d));
+    let password = form.password.as_deref().filter(|p| !p.is_empty());
+    let download_only = form.download_only.as_deref() == Some("1");
+    match files::create_share(
+        &state.pool,
+        current.user.id,
+        Some(id),
+        None,
+        expires,
+        password,
+        download_only,
+    )
+    .await
+    {
+        Ok((_, token)) => {
+            audit(
+                &state.pool,
+                Some(current.user.id),
+                "file.shared",
+                "",
+                serde_json::json!({ "file_id": id, "via": "ui" }),
+                None,
+            )
+            .await?;
+            let mut res = Redirect::to(&format!("/app/files/{id}?shared=/f/{token}"));
+            let _ = &mut res;
+            Ok(res.into_response())
+        }
+        Err(e) => Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            HtmlTemplate(crate::templates::MessagePageTemplate {
+                user: user_view(&current),
+                title: "Không tạo được chia sẻ".into(),
+                message: e,
+                back_url: format!("/app/files/{id}"),
+            }),
+        )
+            .into_response()),
+    }
+}
+
+pub async fn revoke_share_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::SHARE_CREATE) {
+        return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
+    }
+    let back = form
+        .get("back")
+        .cloned()
+        .unwrap_or_else(|| "/app/files".into());
+    match files::revoke_share(
+        &state.pool,
+        current.user.id,
+        id,
+        current.can(authz::FILE_MANAGE),
+    )
+    .await
+    {
+        Ok(()) => {
+            audit(
+                &state.pool,
+                Some(current.user.id),
+                "file.unshared",
+                "",
+                serde_json::json!({ "share_id": id }),
+                None,
+            )
+            .await?;
+            Ok(Redirect::to(&back).into_response())
+        }
+        Err(e) => Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            HtmlTemplate(crate::templates::MessagePageTemplate {
+                user: user_view(&current),
+                title: "Không thu hồi được".into(),
+                message: e,
+                back_url: back,
+            }),
+        )
+            .into_response()),
+    }
+}
+
+// ---------- trang chi tiết / preview ----------
+
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    pub shared: Option<String>,
+    pub err: Option<String>,
+}
+
+pub async fn file_preview_page(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    Query(q): Query<PreviewQuery>,
+) -> Result<Response, AppError> {
+    let Some(f) = files::file_of(&state.pool, id).await? else {
+        return Ok(not_found_page());
+    };
+    if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
+        return Ok(not_found_page());
+    }
+    let kind = content_kind(&f);
+    // văn bản hiển thị ngay trong trang (giới hạn 256 KB cho nhẹ)
+    let text_content = if kind == "text" {
+        match state.files.get(&files::blob_key(&f.checksum)).await {
+            Ok(bytes) => {
+                let s = String::from_utf8_lossy(&bytes);
+                Some(s.chars().take(262_144).collect::<String>())
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let versions = files::versions_of(&state.pool, id)
+        .await?
+        .into_iter()
+        .map(|v| VersionItem {
+            version: v.version,
+            size: files::human_bytes(v.size),
+            updated: v.created_at.format("%d/%m/%Y %H:%M").to_string(),
+            is_current: v.version == f.current_version,
+        })
+        .collect();
+    let shares = files::list_shares(&state.pool, current.user.id)
+        .await?
+        .into_iter()
+        .filter(|(s, _)| s.file_id == Some(id))
+        .map(|(s, name)| ShareItem {
+            id: s.id.to_string(),
+            name,
+            expires: s
+                .expires_at
+                .map(|e| e.format("%d/%m/%Y").to_string())
+                .unwrap_or_else(|| "không hết hạn".into()),
+            has_password: s.password_hash.is_some(),
+            download_only: s.download_only,
+        })
+        .collect();
+    Ok(HtmlTemplate(FilePreviewTemplate {
+        user: user_view(&current),
+        id: f.id.to_string(),
+        name: f.name.clone(),
+        size: files::human_bytes(f.size),
+        kind,
+        content_type: f.content_type.clone(),
+        checksum: f.checksum.clone(),
+        updated: f.updated_at.format("%d/%m/%Y %H:%M").to_string(),
+        is_trashed: f.deleted_at.is_some(),
+        text_content,
+        versions,
+        shares,
+        can_upload: current.can(authz::FILE_UPLOAD),
+        can_share: current.can(authz::SHARE_CREATE),
+        error: q.err.clone().unwrap_or_default(),
+        share_link: q.shared.clone(),
+        folder_options: folder_options(&state.pool, current.user.id).await?,
+        folder: f.folder_id.map(|i| i.to_string()).unwrap_or_default(),
+    })
+    .into_response())
+}
+
+// ---------- trang chia sẻ công khai /f/{token} ----------
+
+#[derive(Deserialize)]
+pub struct ShareQuery {
+    pub folder: Option<Uuid>,
+    pub err: Option<String>,
+}
+
+/// Cookie truy cập chia sẻ (cấp sau khi nhập đúng mật khẩu).
+fn share_cookie(share_id: Uuid, key: &str) -> String {
+    format!("zb_fs_{share_id}={key}; Path=/f/; HttpOnly; SameSite=Lax; Max-Age=86400")
+}
+
+fn cookie_key(headers: &HeaderMap, share_id: Uuid) -> Option<String> {
+    let raw = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    raw.split(';').find_map(|pair| {
+        let mut parts = pair.trim().splitn(2, '=');
+        let name = parts.next()?;
+        if name == format!("zb_fs_{share_id}") {
+            parts.next().map(str::to_owned)
+        } else {
+            None
+        }
+    })
+}
+
+pub async fn share_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Query(q): Query<ShareQuery>,
+) -> Result<Response, AppError> {
+    let Some(share) = files::resolve_share(&state.pool, &token).await else {
+        return Ok(not_found_page());
+    };
+    // cổng mật khẩu: đã có cookie hợp lệ thì xem thẳng, chưa thì hiện form
+    if share.password_hash.is_some() {
+        let granted = cookie_key(&headers, share.id)
+            .map(|key| files::share_access_ok(&share, &key))
+            .unwrap_or(false);
+        if !granted {
+            return Ok(HtmlTemplate(SharePublicTemplate {
+                token: token.clone(),
+                mode: "password".into(),
+                error: q.err.clone().unwrap_or_default(),
+                v: empty_share_ctx(),
+            })
+            .into_response());
+        }
+    }
+    render_share_content(&state, &share, &token, &q).await
+}
+
+fn empty_share_ctx() -> crate::templates::SharePublicCtx {
+    crate::templates::SharePublicCtx {
+        title: String::new(),
+        name: String::new(),
+        size: String::new(),
+        kind: "other",
+        text_content: None,
+        download_url: String::new(),
+        is_file: false,
+        breadcrumbs: vec![],
+        folders: vec![],
+        files: vec![],
+        expires: String::new(),
+        download_only: false,
+        has_password: false,
+    }
+}
+
+async fn render_share_content(
+    state: &AppState,
+    share: &ShareRow,
+    token: &str,
+    q: &ShareQuery,
+) -> Result<Response, AppError> {
+    let expires = share
+        .expires_at
+        .map(|e| e.format("%d/%m/%Y").to_string())
+        .unwrap_or_else(|| "không hết hạn".into());
+    let base_ctx = crate::templates::SharePublicCtx {
+        title: String::new(),
+        name: String::new(),
+        size: String::new(),
+        kind: "other",
+        text_content: None,
+        download_url: format!("/f/{token}/download"),
+        is_file: share.file_id.is_some(),
+        breadcrumbs: vec![],
+        folders: vec![],
+        files: vec![],
+        expires,
+        download_only: share.download_only,
+        has_password: share.password_hash.is_some(),
+    };
+    if let Some(file_id) = share.file_id {
+        let Some(f) = files::file_of(&state.pool, file_id).await? else {
+            return Ok(not_found_page());
+        };
+        if f.deleted_at.is_some() {
+            return Ok(not_found_page());
+        }
+        let kind = content_kind(&f);
+        let text_content = if kind == "text" && !share.download_only {
+            match state.files.get(&files::blob_key(&f.checksum)).await {
+                Ok(bytes) => {
+                    let s = String::from_utf8_lossy(&bytes);
+                    Some(s.chars().take(262_144).collect::<String>())
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let ctx = crate::templates::SharePublicCtx {
+            title: f.name.clone(),
+            name: f.name.clone(),
+            size: files::human_bytes(f.size),
+            kind,
+            text_content,
+            ..base_ctx
+        };
+        return Ok(HtmlTemplate(SharePublicTemplate {
+            token: token.to_owned(),
+            mode: "content".into(),
+            error: q.err.clone().unwrap_or_default(),
+            v: ctx,
+        })
+        .into_response());
+    }
+    // chia sẻ thư mục: liệt kê con trong phạm vi chia sẻ
+    let root = share.folder_id.unwrap();
+    let current = match q.folder {
+        Some(f) if files::folder_in_share(&state.pool, share, Some(f)).await? => f,
+        _ => root,
+    };
+    let folder = files::folder_of(&state.pool, current)
+        .await?
+        .ok_or_else(|| AppError(anyhow::anyhow!("thư mục không tồn tại")))?;
+    // breadcrumb trong phạm vi chia sẻ: đi ngược từ thư mục hiện tại về gốc chia sẻ
+    let mut breadcrumbs: Vec<BreadCrumb> = vec![];
+    {
+        let mut cur = Some(current);
+        while let Some(id) = cur {
+            let Some(f) = files::folder_of(&state.pool, id).await? else {
+                break;
+            };
+            breadcrumbs.push(BreadCrumb {
+                id: f.id.to_string(),
+                name: f.name.clone(),
+            });
+            if id == root {
+                break;
+            }
+            cur = f.parent_id;
+        }
+        breadcrumbs.reverse();
+    }
+    let folders: Vec<FolderItem> =
+        files::child_folders(&state.pool, Some(current), folder.owner_id)
+            .await?
+            .iter()
+            .map(|f| FolderItem {
+                id: f.id.to_string(),
+                name: f.name.clone(),
+                updated: String::new(),
+            })
+            .collect();
+    let file_rows = files::files_in(&state.pool, Some(current), folder.owner_id, false).await?;
+    let files_list: Vec<FileItem> = file_rows.iter().map(file_item).collect();
+    let ctx = crate::templates::SharePublicCtx {
+        title: folder.name.clone(),
+        name: folder.name.clone(),
+        breadcrumbs,
+        folders,
+        files: files_list,
+        ..base_ctx
+    };
+    Ok(HtmlTemplate(SharePublicTemplate {
+        token: token.to_owned(),
+        mode: "content".into(),
+        error: q.err.clone().unwrap_or_default(),
+        v: ctx,
+    })
+    .into_response())
+}
+
+/// POST mật khẩu: đúng thì cấp cookie truy cập rồi về trang chia sẻ.
+pub async fn share_password_submit(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    let Some(share) = files::resolve_share(&state.pool, &token).await else {
+        return Ok(not_found_page());
+    };
+    let Some(hash) = share.password_hash.clone() else {
+        return Ok(Redirect::to(&format!("/f/{token}")).into_response());
+    };
+    let password = form.get("password").cloned().unwrap_or_default();
+    if !crate::auth::verify_password(&password, &hash) {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            HtmlTemplate(SharePublicTemplate {
+                token: token.clone(),
+                mode: "password".into(),
+                error: "Mật khẩu không đúng.".into(),
+                v: empty_share_ctx(),
+            }),
+        )
+            .into_response());
+    }
+    let key = files::grant_share_access(&state.pool, &share)
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!(e)))?;
+    let mut res = Redirect::to(&format!("/f/{token}")).into_response();
+    if let Ok(hv) = HeaderValue::from_str(&share_cookie(share.id, &key)) {
+        res.headers_mut().append(header::SET_COOKIE, hv);
+    }
+    Ok(res)
+}
+
+/// Tải xuống qua link chia sẻ: tệp chia sẻ trực tiếp hoặc tệp trong thư mục chia sẻ.
+pub async fn share_download(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    let Some(share) = files::resolve_share(&state.pool, &token).await else {
+        return Ok(not_found_page());
+    };
+    // cổng mật khẩu: phải có cookie đã cấp
+    if share.password_hash.is_some() {
+        let ok = cookie_key(&headers, share.id)
+            .map(|key| files::share_access_ok(&share, &key))
+            .unwrap_or(false);
+        if !ok {
+            return Ok(Redirect::to(&format!("/f/{token}")).into_response());
+        }
+    }
+    // tệp đích: chia sẻ trực tiếp hoặc tệp trong cây thư mục được chia sẻ
+    let f = if let Some(fid) = share.file_id {
+        files::file_of(&state.pool, fid).await?
+    } else if let Some(raw) = q.get("file").and_then(|v| Uuid::parse_str(v).ok()) {
+        let Some(f) = files::file_of(&state.pool, raw).await? else {
+            return Ok(not_found_page());
+        };
+        let in_share = match f.folder_id {
+            Some(_) => {
+                // tệp phải nằm trong cây thư mục chia sẻ
+                let Some(root) = share.folder_id else {
+                    return Ok(not_found_page());
+                };
+                let mut cur = f.folder_id;
+                let mut found = false;
+                while let Some(id) = cur {
+                    if id == root {
+                        found = true;
+                        break;
+                    }
+                    cur = files::folder_of(&state.pool, id)
+                        .await?
+                        .and_then(|x| x.parent_id);
+                }
+                found
+            }
+            None => false,
+        };
+        if !in_share {
+            return Ok(not_found_page());
+        }
+        Some(f)
+    } else {
+        None
+    };
+    let Some(f) = f else {
+        return Ok(not_found_page());
+    };
+    if f.deleted_at.is_some() {
+        return Ok(not_found_page());
+    }
+    let stream = state
+        .files
+        .get_stream(&files::blob_key(&f.checksum))
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!(e)))?;
+    let mut res = axum::response::Response::new(axum::body::Body::from_stream(stream));
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&f.content_type)
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    let encoded: String = f
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    // download_only ép tải xuống; không thì cho phép xem inline khi client yêu cầu.
+    let force_download =
+        share.download_only || q.get("disposition").map(|d| d != "inline").unwrap_or(true);
+    let disposition = if force_download {
+        "attachment"
+    } else {
+        "inline"
+    };
+    if let Ok(hv) = HeaderValue::from_str(&format!(
+        "{disposition}; filename=\"{encoded}\"; filename*=UTF-8''{}",
+        files::url_encode(&f.name)
+    )) {
+        h.insert(header::CONTENT_DISPOSITION, hv);
+    }
+    Ok(res)
+}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}{{ v.title }} · ZentBase{% endblock %}
+
+{% block content %}
+{% if mode == "password" %}
+<div class="login">
+    <a class="login-brand" href="/">
+        <span class="logo" aria-hidden="true">Z</span>
+        <span class="wordmark">ZentBase</span>
+    </a>
+    <section class="login-card">
+        <h1>Nội dung được bảo vệ bằng mật khẩu</h1>
+        <p class="muted">Nhập mật khẩu để mở link chia sẻ.</p>
+        {% if !error.is_empty() %}
+        <p class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/f/{{ token }}" class="form">
+            <label>Mật khẩu
+                <input type="password" name="password" required autofocus autocomplete="current-password">
+            </label>
+            <button type="submit" class="btn-primary">Mở</button>
+        </form>
+    </section>
+</div>
+{% else %}
+<div class="share-banner">
+    <span class="brand-mini" aria-hidden="true">Z</span>
+    Chia sẻ qua ZentBase{% if !v.expires.is_empty() %} · hết hạn {{ v.expires }}{% endif %}
+    {% if v.download_only %} · chỉ tải xuống{% endif %}
+</div>
+<main class="container">
+    <div class="page-head">
+        <h1>{{ v.title }}</h1>
+        {% if v.is_file %}
+        <p class="muted">{{ v.size }}</p>
+        {% endif %}
+    </div>
+
+    {% if !error.is_empty() %}
+    <p class="error">{{ error }}</p>
+    {% endif %}
+
+    {% if v.is_file %}
+    <p>
+        <a class="btn-ghost" href="{{ v.download_url }}{% if !v.download_only %}?disposition=inline{% endif %}"
+           {% if v.download_only %}download{% endif %}>Tải xuống</a>
+    </p>
+    {% if !v.download_only %}
+    {% if v.kind == "image" %}
+    <div class="preview-image"><img src="{{ v.download_url }}?disposition=inline" alt="{{ v.title }}"></div>
+    {% else if v.kind == "pdf" %}
+    <iframe class="preview-frame" src="{{ v.download_url }}?disposition=inline" title="{{ v.title }}"></iframe>
+    {% else if v.kind == "text" %}
+    {% match v.text_content %}
+    {% when Some with (t) %}<pre class="preview-text">{{ t }}</pre>
+    {% when None %}<p class="muted">Không đọc được nội dung.</p>
+    {% endmatch %}
+    {% endif %}
+    {% else %}
+    <p class="muted">Chủ tệp chỉ cho phép tải xuống.</p>
+    {% endif %}
+    {% else %}
+    <nav class="breadcrumbs" aria-label="Đường dẫn trong thư mục chia sẻ">
+        {% for b in v.breadcrumbs %}
+        {% if !loop.first %}<span aria-hidden="true">/</span>{% endif %}
+        <a href="/f/{{ token }}?folder={{ b.id }}">{{ b.name }}</a>
+        {% endfor %}
+    </nav>
+
+    {% if !v.folders.is_empty() %}
+    <section class="card pad">
+        <h2>Thư mục</h2>
+        <div class="share-folders">
+            {% for f in v.folders %}
+            <a class="folder-link" href="/f/{{ token }}?folder={{ f.id }}">📁 {{ f.name }}</a>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <section class="card pad">
+        <h2>Tệp</h2>
+        {% if v.files.is_empty() %}
+        <p class="muted">Chưa có tệp nào trong thư mục này.</p>
+        {% else %}
+        <div class="table-wrap">
+            <table class="table">
+                <thead><tr><th>Tên</th><th>Dung lượng</th><th></th></tr></thead>
+                <tbody>
+                    {% for f in v.files %}
+                    <tr>
+                        <td>
+                            {% if f.kind == "image" %}🖼{% else if f.kind == "pdf" %}📕{% else if f.kind == "text" %}📄{% else %}📦{% endif %}
+                            {{ f.name }}
+                        </td>
+                        <td class="muted">{{ f.size }}</td>
+                        <td><a class="linklike" href="/f/{{ token }}/download?file={{ f.id }}">Tải xuống</a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </section>
+    {% endif %}
+</main>
+{% endif %}
+{% endblock %}

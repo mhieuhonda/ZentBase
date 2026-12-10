@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::api;
+use crate::api_files;
 use crate::auth::{self};
 use crate::authz::{
     self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
@@ -30,6 +31,7 @@ use crate::templates::{
     NotFoundTemplate, RegisterTemplate, SessionView, UserOption, UserView,
 };
 use crate::web_data;
+use crate::web_files;
 use crate::web_views;
 
 /// Giới hạn dò: tối đa 10 lần đăng nhập và 5 lần đăng ký mỗi 5 phút cho một IP.
@@ -207,6 +209,66 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/tables/{table_id}/recompute",
             post(api::recompute_table),
         )
+        // G5 — API tệp / thư mục / upload chia khối / chia sẻ / quota.
+        .merge(api_files::router())
+        // G5 — trang web kho tệp + link chia sẻ công khai.
+        .route("/app/files", get(web_files::files_page))
+        .route("/app/files/upload", post(web_files::upload_submit))
+        .route("/app/files/{id}", get(web_files::file_preview_page))
+        .route("/app/files/{id}/raw", get(api_files::raw_file))
+        .route("/app/files/{id}/thumbnail", get(api_files::thumbnail))
+        .route("/app/files/{id}/download", get(api_files::download_file))
+        .route(
+            "/app/files/{id}/rename",
+            post(web_files::rename_file_submit),
+        )
+        .route("/app/files/{id}/move", post(web_files::move_file_submit))
+        .route("/app/files/{id}/copy", post(web_files::copy_file_submit))
+        .route("/app/files/{id}/trash", post(web_files::trash_file_submit))
+        .route(
+            "/app/files/{id}/restore",
+            post(web_files::restore_file_submit),
+        )
+        .route("/app/files/{id}/purge", post(web_files::purge_file_submit))
+        .route("/app/files/{id}/share", post(web_files::share_file_submit))
+        .route(
+            "/app/files/{id}/versions/{version}/restore",
+            post(web_files::restore_version_submit),
+        )
+        .route("/app/folders", post(web_files::create_folder_submit))
+        .route(
+            "/app/folders/{id}/rename",
+            post(web_files::rename_folder_submit),
+        )
+        .route(
+            "/app/folders/{id}/move",
+            post(web_files::move_folder_submit),
+        )
+        .route(
+            "/app/folders/{id}/copy",
+            post(web_files::copy_folder_submit),
+        )
+        .route(
+            "/app/folders/{id}/trash",
+            post(web_files::trash_folder_submit),
+        )
+        .route(
+            "/app/folders/{id}/restore",
+            post(web_files::restore_folder_submit),
+        )
+        .route(
+            "/app/folders/{id}/purge",
+            post(web_files::purge_folder_submit),
+        )
+        .route(
+            "/app/shares/{id}/revoke",
+            post(web_files::revoke_share_submit),
+        )
+        .route(
+            "/f/{token}",
+            get(web_files::share_page).post(web_files::share_password_submit),
+        )
+        .route("/f/{token}/download", get(web_files::share_download))
         // G4 — API dạng xem: CRUD, chia sẻ, khóa và bản ghi theo view.
         .route(
             "/api/v1/tables/{table_id}/views",

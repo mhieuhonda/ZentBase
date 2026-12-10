@@ -157,6 +157,11 @@ impl PermKey for RecordEdit {
     const KEY: &'static str = RECORD_EDIT;
 }
 
+pub struct FileUpload;
+impl PermKey for FileUpload {
+    const KEY: &'static str = FILE_UPLOAD;
+}
+
 pub struct ShareCreate;
 impl PermKey for ShareCreate {
     const KEY: &'static str = SHARE_CREATE;
@@ -340,6 +345,25 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("view.locked", "Khóa dạng xem"),
     ("view.unlocked", "Mở khóa dạng xem"),
     ("share.submitted", "Ghi qua biểu mẫu công khai"),
+    ("file.uploaded", "Tải tệp lên"),
+    ("file.version_added", "Thêm phiên bản tệp"),
+    ("file.version_restored", "Khôi phục phiên bản tệp"),
+    ("file.renamed", "Đổi tên tệp"),
+    ("file.moved", "Di chuyển tệp"),
+    ("file.copied", "Sao chép tệp"),
+    ("file.trashed", "Bỏ tệp vào thùng rác"),
+    ("file.restored", "Khôi phục tệp"),
+    ("file.purged", "Xoá vĩnh viễn tệp"),
+    ("folder.created", "Tạo thư mục"),
+    ("folder.renamed", "Đổi tên thư mục"),
+    ("folder.moved", "Di chuyển thư mục"),
+    ("folder.copied", "Sao chép thư mục"),
+    ("folder.trashed", "Bỏ thư mục vào thùng rác"),
+    ("folder.restored", "Khôi phục thư mục"),
+    ("folder.purged", "Xoá vĩnh viễn thư mục"),
+    ("file.shared", "Tạo link chia sẻ tệp"),
+    ("file.unshared", "Thu hồi link chia sẻ"),
+    ("member.quota_set", "Đặt quota người dùng"),
 ];
 
 #[cfg(test)]

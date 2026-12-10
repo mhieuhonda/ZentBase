@@ -22,10 +22,15 @@ services:
     environment:
       DATABASE_URL: postgres://zentbase:zentbase@db:5432/zentbase
       ZB_LISTEN_ADDR: 0.0.0.0:8080
+      ZB_STORAGE: local
+      ZB_STORAGE_DIR: /app/data/storage
       RUST_LOG: zentbase=info,tower_http=info
+    volumes:
+      - file-data:/app/data/storage
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   db-data:
+  file-data:

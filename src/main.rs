@@ -1,6 +1,7 @@
 //! ZentBase — nền tảng tự host hợp nhất quản lý tệp và dữ liệu có cấu trúc.
 
 mod api;
+mod api_files;
 mod auth;
 mod authz;
 mod compute;
@@ -16,6 +17,7 @@ mod state;
 mod templates;
 mod views;
 mod web_data;
+mod web_files;
 mod web_views;
 
 use std::net::SocketAddr;

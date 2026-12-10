@@ -1,0 +1,154 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ name }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ name }}</h1>
+    <p class="muted">{{ size }} · {{ content_type }} · cập nhật {{ updated }} · sha256 <code>{{ checksum }}</code>
+        {% if is_trashed %}· <span class="badge">đang ở thùng rác</span>{% endif %}
+    </p>
+    <p><a class="btn-ghost" href="/app/files?folder={{ folder }}">← Về kho tệp</a></p>
+</div>
+
+{% match share_link %}
+{% when Some with (l) %}
+<p class="note">Link chia sẻ chỉ hiện một lần — hãy lưu lại: <code>{{ l }}</code></p>
+{% when None %}
+{% endmatch %}
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+<div class="view-toolbar">
+    <a class="btn-ghost" href="/app/files/{{ id }}/download">Tải xuống</a>
+    <a class="btn-ghost" href="/app/files/{{ id }}/raw" target="_blank">Mở thô</a>
+    {% if can_upload %}
+    <details class="menu">
+        <summary class="btn-ghost">Thao tác</summary>
+        <div class="menu-body">
+            <form method="post" action="/app/files/{{ id }}/rename">
+                <input type="text" name="name" value="{{ name }}" maxlength="180" required>
+                <button type="submit" class="linklike">Đổi tên</button>
+            </form>
+            <form method="post" action="/app/files/{{ id }}/move">
+                <select name="folder" aria-label="Dời đến">
+                    {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
+                </select>
+                <button type="submit" class="linklike">Di chuyển</button>
+            </form>
+            <form method="post" action="/app/files/{{ id }}/copy">
+                <select name="folder" aria-label="Sao chép đến">
+                    {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
+                </select>
+                <button type="submit" class="linklike">Sao chép</button>
+            </form>
+            {% if is_trashed %}
+            <form method="post" action="/app/files/{{ id }}/restore">
+                <button type="submit" class="linklike">Khôi phục từ thùng rác</button>
+            </form>
+            <form method="post" action="/app/files/{{ id }}/purge"
+                  onsubmit="return confirm('Xoá vĩnh viễn tệp này?')">
+                <button type="submit" class="linklike danger">Xoá hẳn</button>
+            </form>
+            {% else %}
+            <form method="post" action="/app/files/{{ id }}/trash">
+                <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
+            </form>
+            {% endif %}
+        </div>
+    </details>
+    {% endif %}
+</div>
+
+<section class="card pad">
+    <h2>Xem trước</h2>
+    {% if is_trashed %}
+    <p class="muted">Tệp đang ở trong thùng rác.</p>
+    {% else if kind == "image" %}
+    <div class="preview-image"><img src="/app/files/{{ id }}/raw" alt="{{ name }}"></div>
+    {% else if kind == "pdf" %}
+    <iframe class="preview-frame" src="/app/files/{{ id }}/raw" title="{{ name }}"></iframe>
+    {% else if kind == "text" %}
+    {% match text_content %}
+    {% when Some with (t) %}<pre class="preview-text">{{ t }}</pre>
+    {% when None %}<p class="muted">Không đọc được nội dung.</p>
+    {% endmatch %}
+    {% else %}
+    <p class="muted">Không có bản xem trước cho loại tệp này — hãy tải xuống để mở.</p>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>Phiên bản</h2>
+    {% if versions.is_empty() %}
+    <p class="muted">Chưa có phiên bản nào.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Phiên bản</th><th>Dung lượng</th><th>Thời điểm</th><th></th></tr></thead>
+            <tbody>
+                {% for v in versions %}
+                <tr>
+                    <td>{% if v.is_current %}<strong>{{ v.version }} (hiện tại)</strong>{% else %}{{ v.version }}{% endif %}</td>
+                    <td class="muted">{{ v.size }}</td>
+                    <td class="muted">{{ v.updated }}</td>
+                    <td class="cell-actions">
+                        <a class="linklike" href="/app/files/{{ id }}/download?version={{ v.version }}">Tải xuống</a>
+                        {% if can_upload && !v.is_current %}
+                        <form method="post" action="/app/files/{{ id }}/versions/{{ v.version }}/restore" class="inline-form">
+                            <button type="submit" class="linklike">Khôi phục</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>Chia sẻ bằng link</h2>
+    {% if !shares.is_empty() %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Đối tượng</th><th>Hết hạn</th><th>Tuỳ chọn</th><th></th></tr></thead>
+            <tbody>
+                {% for s in shares %}
+                <tr>
+                    <td>{{ s.name }}</td>
+                    <td class="muted">{{ s.expires }}</td>
+                    <td class="muted">
+                        {% if s.has_password %}mật khẩu{% endif %}
+                        {% if s.download_only %}chỉ tải xuống{% endif %}
+                    </td>
+                    <td>
+                        <form method="post" action="/app/shares/{{ s.id }}/revoke" class="inline-form">
+                            <input type="hidden" name="back" value="/app/files/{{ id }}">
+                            <button type="submit" class="linklike danger">Thu hồi</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% if can_share %}
+    <form method="post" action="/app/files/{{ id }}/share" class="share-form">
+        <label class="filter-bar">Hết hạn sau (ngày, bỏ trống = không hết hạn)
+            <input type="number" name="days" min="1" max="3650">
+        </label>
+        <label class="filter-bar">Mật khẩu (tuỳ chọn)
+            <input type="password" name="password" minlength="4" autocomplete="new-password">
+        </label>
+        <label class="check-row"><input type="checkbox" name="download_only" value="1"> Chỉ cho phép tải xuống</label>
+        <button type="submit" class="btn-primary">Tạo link chia sẻ</button>
+    </form>
+    {% else %}
+    <p class="muted">Bạn không có quyền tạo link chia sẻ.</p>
+    {% endif %}
+</section>
+{% endblock %}
