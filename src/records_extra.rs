@@ -1,0 +1,111 @@
+//! Thùng rác, khôi phục và siêu dữ liệu bảng theo người dùng (G3).
+//!
+//! Soft delete bản ghi = điền `deleted_at`; thùng rác liệt kê theo bảng,
+//! khôi phục xoá `deleted_at`. `table_prefs` lưu thứ tự cột và độ rộng
+//! riêng của từng người dùng cho từng bảng.
+
+use serde_json::Value;
+use sqlx::AssertSqlSafe;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::data::{load_schema, TableSchema};
+use crate::error::AppError;
+
+/// Đưa bản ghi vào thùng rác (soft delete). Trả về false nếu không tìm thấy
+/// bản ghi sống tương ứng.
+pub async fn trash_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Result<bool, AppError> {
+    let physical = &schema.table.physical_name;
+    let result = sqlx::query(AssertSqlSafe(format!(
+        "update {physical} set deleted_at = now() where id = $1::uuid and deleted_at is null"
+    )))
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Khôi phục bản ghi từ thùng rác. Trả về false nếu bản ghi không trong rác.
+pub async fn restore_record(
+    pool: &PgPool,
+    schema: &TableSchema,
+    id: Uuid,
+) -> Result<bool, AppError> {
+    let physical = &schema.table.physical_name;
+    let result = sqlx::query(AssertSqlSafe(format!(
+        "update {physical} set deleted_at = null where id = $1::uuid and deleted_at is not null"
+    )))
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Xoá vĩnh viễn một bản ghi đang nằm trong thùng rác.
+pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Result<bool, AppError> {
+    let physical = &schema.table.physical_name;
+    let result = sqlx::query(AssertSqlSafe(format!(
+        "delete from {physical} where id = $1::uuid and deleted_at is not null"
+    )))
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+// ---------- siêu dữ liệu bảng theo người dùng ----------
+
+/// Đọc prefs của một người dùng cho một bảng; thiếu thì trả object rỗng.
+pub async fn get_table_prefs(pool: &PgPool, user: Uuid, table_id: Uuid) -> Result<Value, AppError> {
+    let prefs: Option<Value> =
+        sqlx::query_scalar("select prefs from table_prefs where user_id = $1 and table_id = $2")
+            .bind(user)
+            .bind(table_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(prefs.unwrap_or_else(|| serde_json::json!({})))
+}
+
+/// Ghi prefs (đè toàn bộ) của một người dùng cho một bảng.
+pub async fn set_table_prefs(
+    pool: &PgPool,
+    user: Uuid,
+    table_id: Uuid,
+    prefs: &Value,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "insert into table_prefs (user_id, table_id, prefs, updated_at)
+         values ($1, $2, $3, now())
+         on conflict (user_id, table_id) do update set prefs = $3, updated_at = now()",
+    )
+    .bind(user)
+    .bind(table_id)
+    .bind(prefs)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Nạp schema rồi thực hiện trash / restore / purge theo id bản ghi.
+pub async fn trash_record_by_id(
+    pool: &PgPool,
+    table_id: Uuid,
+    record_id: Uuid,
+) -> Result<Result<bool, String>, AppError> {
+    match load_schema(pool, table_id).await? {
+        Some(schema) => Ok(Ok(trash_record(pool, &schema, record_id).await?)),
+        None => Ok(Err("bảng không tồn tại".into())),
+    }
+}
+
+/// Wrapper tiện cho route: khôi phục bản ghi.
+pub async fn restore_record_by_id(
+    pool: &PgPool,
+    table_id: Uuid,
+    record_id: Uuid,
+) -> Result<Result<bool, String>, AppError> {
+    match load_schema(pool, table_id).await? {
+        Some(schema) => Ok(Ok(restore_record(pool, &schema, record_id).await?)),
+        None => Ok(Err("bảng không tồn tại".into())),
+    }
+}

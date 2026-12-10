@@ -147,6 +147,11 @@ impl PermKey for ReadAudit {
     const KEY: &'static str = AUDIT_READ;
 }
 
+pub struct BaseCreate;
+impl PermKey for BaseCreate {
+    const KEY: &'static str = BASE_CREATE;
+}
+
 impl<P: PermKey> FromRequestParts<AppState> for Access<P> {
     type Rejection = Response;
 

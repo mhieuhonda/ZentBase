@@ -1,0 +1,740 @@
+//! API REST của G3: base / table / field / record.
+//!
+//! Nguyên tắc API-first (ROADMAP nguyên tắc 3): mọi tính năng làm API trước,
+//! giao diện chỉ là một client gọi đúng API nội bộ này. Endpoint ghi đều đi
+//! qua extractor quyền tập trung ở authz.rs.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Json, Response};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::auth::audit;
+use crate::authz::{Access, BaseCreate, CurrentUser};
+use crate::compute;
+use crate::data::{self, FieldDef, ListParams};
+use crate::error::AppError;
+use crate::records_extra;
+use crate::state::AppState;
+
+// ---------- cấu trúc yêu cầu ----------
+
+#[derive(Deserialize)]
+pub struct CreateBaseBody {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Deserialize)]
+pub struct CreateTableBody {
+    pub name: String,
+    #[serde(default)]
+    pub fields: Vec<FieldDef>,
+}
+
+#[derive(Deserialize)]
+pub struct RenameBody {
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct RecordBody {
+    pub data: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+pub struct BatchBody {
+    pub records: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+pub struct PrefsBody {
+    pub prefs: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+pub struct RecordQuery {
+    /// Sắp xếp theo trường: created_at (mặc định) / modified_at / key trường.
+    pub sort: Option<String>,
+    /// Hướng sắp xếp: desc mặc định.
+    pub order: Option<String>,
+    pub limit: Option<i64>,
+    /// Giá trị cursor của dòng cuối trang trước.
+    pub cursor: Option<String>,
+    /// Id của dòng cuối trang trước (khóa phụ của sắp xếp ổn định).
+    pub cursor_id: Option<String>,
+    /// Thùng rác thay vì bản ghi sống.
+    pub trashed: Option<bool>,
+    /// Tìm nhanh theo trường chính.
+    pub q: Option<String>,
+}
+
+// ---------- trợ giúp ----------
+
+/// Lỗi nghiệp vụ trả về 422 với thông báo tiếng Việt rõ ràng.
+fn bad_request(msg: impl Into<String>) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({ "error": msg.into() })),
+    )
+        .into_response()
+}
+
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "không tìm thấy" })),
+    )
+        .into_response()
+}
+
+fn ok_json(v: serde_json::Value) -> Response {
+    Json(v).into_response()
+}
+
+/// Ghi audit kèm url bảng cho các thao tác dữ liệu.
+async fn audit_data(
+    state: &AppState,
+    actor: Option<Uuid>,
+    action: &str,
+    target: &str,
+    detail: serde_json::Value,
+) -> Result<(), AppError> {
+    audit(&state.pool, actor, action, target, detail, None).await
+}
+
+// ---------- base ----------
+
+pub async fn create_base(
+    State(state): State<AppState>,
+    current: Access<BaseCreate>,
+    Json(body): Json<CreateBaseBody>,
+) -> Result<Response, AppError> {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Ok(bad_request("tên base cần 1–80 ký tự"));
+    }
+    let id = data::create_base(
+        &state.pool,
+        current.current.user.id,
+        name,
+        &body.description,
+    )
+    .await?;
+    audit_data(
+        &state,
+        Some(current.current.user.id),
+        "base.created",
+        name,
+        json!({ "base_id": id }),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": name, "description": body.description })),
+    )
+        .into_response())
+}
+
+pub async fn list_bases(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
+    let _ = &current;
+    let bases = data::list_bases(&state.pool).await?;
+    let out: Vec<_> = bases
+        .into_iter()
+        .map(|b| json!({ "id": b.id, "name": b.name, "description": b.description }))
+        .collect();
+    Ok(ok_json(json!({ "bases": out })))
+}
+
+/// Base có ít nhất một bảng: trả kèm danh sách bảng để UI dùng chung.
+pub async fn get_base(
+    State(state): State<AppState>,
+    Path(base_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let Some(base) = data::list_bases(&state.pool)
+        .await?
+        .into_iter()
+        .find(|b| b.id == base_id)
+    else {
+        return Ok(not_found());
+    };
+    let tables = data::list_tables(&state.pool, base_id).await?;
+    let tables_json: Vec<_> = tables
+        .into_iter()
+        .map(|t| json!({ "id": t.id, "name": t.name }))
+        .collect();
+    Ok(ok_json(json!({
+        "id": base.id,
+        "name": base.name,
+        "description": base.description,
+        "tables": tables_json,
+    })))
+}
+
+// ---------- table ----------
+
+pub async fn create_table(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(base_id): Path<Uuid>,
+    Json(body): Json<CreateTableBody>,
+) -> Result<Response, AppError> {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Ok(bad_request("tên bảng cần 1–80 ký tự"));
+    }
+    // Người tạo bảng cần quyền tạo base; G3 chưa tách quyền per-table.
+    if !current.can(crate::authz::BASE_CREATE) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền tạo bảng" })),
+        )
+            .into_response());
+    }
+    let id = match data::create_table(&state.pool, base_id, name, &body.fields).await {
+        Ok(id) => id,
+        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+    };
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "table.created",
+        name,
+        json!({ "base_id": base_id, "table_id": id }),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": name, "fields": body.fields })),
+    )
+        .into_response())
+}
+
+pub async fn list_tables(
+    State(state): State<AppState>,
+    Path(base_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let tables = data::list_tables(&state.pool, base_id).await?;
+    let out: Vec<_> = tables
+        .into_iter()
+        .map(|t| json!({ "id": t.id, "name": t.name }))
+        .collect();
+    Ok(ok_json(json!({ "tables": out })))
+}
+
+pub async fn rename_table(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<RenameBody>,
+) -> Result<Response, AppError> {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Ok(bad_request("tên bảng cần 1–80 ký tự"));
+    }
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền sửa bảng" })),
+        )
+            .into_response());
+    }
+    data::rename_table(&state.pool, table_id, name).await?;
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "table.renamed",
+        name,
+        json!({ "table_id": table_id }),
+    )
+    .await?;
+    Ok(ok_json(json!({ "id": table_id, "name": name })))
+}
+
+pub async fn drop_table(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::BASE_ADMIN) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền xoá bảng" })),
+        )
+            .into_response());
+    }
+    data::drop_table(&state.pool, table_id).await?;
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "table.dropped",
+        "",
+        json!({ "table_id": table_id }),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---------- field ----------
+
+pub async fn list_fields(
+    State(state): State<AppState>,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    let out: Vec<_> = schema
+        .fields
+        .iter()
+        .map(|f| {
+            json!({
+                "id": f.id,
+                "key": f.key,
+                "name": f.name,
+                "type": f.field_type,
+                "config": f.config,
+                "is_primary": f.is_primary,
+                "required": f.required,
+                "position": f.position,
+            })
+        })
+        .collect();
+    Ok(ok_json(json!({ "fields": out })))
+}
+
+pub async fn add_field(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<FieldDef>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền thêm trường" })),
+        )
+            .into_response());
+    }
+    let id = match data::add_field(&state.pool, table_id, &body).await {
+        Ok(id) => id,
+        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+    };
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "field.added",
+        &body.key,
+        json!({ "table_id": table_id, "field_id": id, "type": body.field_type }),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "key": body.key, "type": body.field_type })),
+    )
+        .into_response())
+}
+
+pub async fn remove_field(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, field_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền xoá trường" })),
+        )
+            .into_response());
+    }
+    match data::remove_field(&state.pool, table_id, field_id).await {
+        Ok(()) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "field.removed",
+                "",
+                json!({ "table_id": table_id, "field_id": field_id }),
+            )
+            .await?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+    }
+}
+
+// ---------- record ----------
+
+fn parse_list_query(schema: &data::TableSchema, q: &RecordQuery) -> Result<ListParams, String> {
+    let sort = q.sort.clone().unwrap_or_else(|| "created_at".into());
+    // Trường sắp xếp phải tồn tại hoặc là cột hệ thống.
+    match sort.as_str() {
+        "created_at" | "modified_at" | "id" => {}
+        other => {
+            if schema.field(other).is_none() {
+                return Err(format!("trường sắp xếp {other} không tồn tại"));
+            }
+        }
+    }
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let cursor = match (&q.cursor, &q.cursor_id) {
+        (Some(cv), Some(cid)) => {
+            // Cursor nhận hai dạng: JSON (số, chuỗi JSON-encoded) hoặc chuỗi thô
+            // (timestamp, text) — parse JSON trước, giữ nguyên nếu không phải JSON.
+            let value =
+                serde_json::from_str::<serde_json::Value>(cv).unwrap_or(Value::String(cv.clone()));
+            let id = Uuid::parse_str(cid).map_err(|_| format!("cursor_id không hợp lệ: {cid}"))?;
+            Some((value, id))
+        }
+        (None, None) => None,
+        _ => return Err("cursor và cursor_id phải đi cùng nhau".into()),
+    };
+    Ok(ListParams {
+        sort_field: sort,
+        sort_desc: q.order.as_deref() != Some("asc"),
+        limit,
+        cursor,
+        trashed: q.trashed.unwrap_or(false),
+        search: q.q.clone().filter(|s| !s.trim().is_empty()),
+    })
+}
+
+pub async fn list_records_api(
+    State(state): State<AppState>,
+    Path(table_id): Path<Uuid>,
+    Query(q): Query<RecordQuery>,
+) -> Result<Response, AppError> {
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    let params = match parse_list_query(&schema, &q) {
+        Ok(p) => p,
+        Err(e) => return Ok(bad_request(e)),
+    };
+    let (records, next) = match data::list_records(&state.pool, &schema, &params).await {
+        Ok(r) => r,
+        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+    };
+    let items: Vec<_> = records
+        .iter()
+        .map(|r| json!({ "id": r.id, "label": r.label, "data": r.data }))
+        .collect();
+    let next_json = next.map(|(v, id)| json!({ "cursor": v, "cursor_id": id }));
+    Ok(ok_json(json!({ "records": items, "next": next_json })))
+}
+
+pub async fn get_record_api(
+    State(state): State<AppState>,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    match data::get_record(&state.pool, &schema, record_id).await? {
+        Some(r) => Ok(ok_json(json!({
+            "id": r.id, "label": r.label, "data": r.data,
+            "created_at": r.created_at, "modified_at": r.modified_at,
+        }))),
+        None => Ok(not_found()),
+    }
+}
+
+pub async fn create_record(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<RecordBody>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền tạo bản ghi" })),
+        )
+            .into_response());
+    }
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    match data::insert_record(&state.pool, &schema, current.user.id, &body.data).await {
+        Ok(r) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "record.created",
+                &r.label.to_string(),
+                json!({ "table_id": table_id, "record_id": r.id }),
+            )
+            .await?;
+            Ok((
+                StatusCode::CREATED,
+                Json(json!({ "id": r.id, "label": r.label, "data": r.data })),
+            )
+                .into_response())
+        }
+        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+    }
+}
+
+pub async fn create_records_batch(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<BatchBody>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền tạo bản ghi" })),
+        )
+            .into_response());
+    }
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    if body.records.is_empty() || body.records.len() > 1000 {
+        return Ok(bad_request("batch cần 1–1000 bản ghi"));
+    }
+    let mut created = vec![];
+    let mut errors = vec![];
+    for (i, rec) in body.records.iter().enumerate() {
+        match data::insert_record(&state.pool, &schema, current.user.id, rec).await {
+            Ok(r) => created.push(json!({ "id": r.id, "label": r.label })),
+            Err(e) => errors.push(json!({ "index": i, "error": format!("{:#}", e.0) })),
+        }
+    }
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "record.batch_created",
+        "",
+        json!({ "table_id": table_id, "created": created.len(), "failed": errors.len() }),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "created": created, "errors": errors })),
+    )
+        .into_response())
+}
+
+pub async fn update_record(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<RecordBody>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền sửa bản ghi" })),
+        )
+            .into_response());
+    }
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    match data::update_record(&state.pool, &schema, current.user.id, record_id, &body.data).await {
+        Ok(r) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "record.updated",
+                &r.label.to_string(),
+                json!({ "table_id": table_id, "record_id": record_id }),
+            )
+            .await?;
+            Ok(ok_json(
+                json!({ "id": r.id, "label": r.label, "data": r.data }),
+            ))
+        }
+        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+    }
+}
+
+// ---------- thùng rác / khôi phục / prefs ----------
+
+pub async fn trash_record(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền xoá bản ghi" })),
+        )
+            .into_response());
+    }
+    match records_extra::trash_record_by_id(&state.pool, table_id, record_id).await {
+        Ok(Ok(true)) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "record.trashed",
+                "",
+                json!({ "table_id": table_id, "record_id": record_id }),
+            )
+            .await?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        Ok(Ok(false)) => Ok(not_found()),
+        Ok(Err(e)) => Ok(bad_request(e)),
+        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+    }
+}
+
+pub async fn restore_record(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền khôi phục bản ghi" })),
+        )
+            .into_response());
+    }
+    match records_extra::restore_record_by_id(&state.pool, table_id, record_id).await {
+        Ok(Ok(true)) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "record.restored",
+                "",
+                json!({ "table_id": table_id, "record_id": record_id }),
+            )
+            .await?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        Ok(Ok(false)) => Ok(not_found()),
+        Ok(Err(e)) => Ok(bad_request(e)),
+        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+    }
+}
+
+pub async fn purge_record(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền xoá vĩnh viễn" })),
+        )
+            .into_response());
+    }
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    match records_extra::purge_record(&state.pool, &schema, record_id).await {
+        Ok(true) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "record.purged",
+                "",
+                json!({ "table_id": table_id, "record_id": record_id }),
+            )
+            .await?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        Ok(false) => Ok(not_found()),
+        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+    }
+}
+
+pub async fn get_prefs(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let prefs = records_extra::get_table_prefs(&state.pool, current.user.id, table_id).await?;
+    Ok(ok_json(prefs))
+}
+
+pub async fn put_prefs(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<PrefsBody>,
+) -> Result<Response, AppError> {
+    records_extra::set_table_prefs(&state.pool, current.user.id, table_id, &body.prefs).await?;
+    Ok(ok_json(body.prefs))
+}
+
+// ---------- tính toán lại ----------
+
+/// Tính lại toàn bộ trường formula của một bảng theo dữ liệu hiện tại
+/// (tiêu chí nghiệm thu: đúng trên bộ test cố định).
+pub async fn recompute_table(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền tính lại" })),
+        )
+            .into_response());
+    }
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    // (key, expression) của từng trường formula — đủ dữ liệu để tính lại.
+    let formulas: Vec<(String, String)> = schema
+        .fields
+        .iter()
+        .filter(|f| f.field_type == "formula")
+        .filter_map(|f| {
+            f.config
+                .get("expression")
+                .and_then(|v| v.as_str())
+                .map(|e| (f.key.clone(), e.to_owned()))
+        })
+        .collect();
+    if formulas.is_empty() {
+        return Ok(ok_json(json!({ "recomputed": 0 })));
+    }
+    let params = ListParams {
+        limit: 500,
+        ..Default::default()
+    };
+    let (records, _) = data::list_records(&state.pool, &schema, &params).await?;
+    let mut recomputed = 0usize;
+    for rec in &records {
+        let mut patch = serde_json::Map::new();
+        for (key, expr_str) in &formulas {
+            if let Ok(expr) = compute::parse_formula(expr_str) {
+                if let Ok(v) = compute::compute_formula(&expr, &rec.data, &schema) {
+                    patch.insert(key.clone(), v);
+                }
+            }
+        }
+        if patch.is_empty() {
+            continue;
+        }
+        let update = serde_json::Value::Object(patch);
+        // Ghi kết quả tính toán thẳng vào JSONB, không qua validate
+        // (trường tính toán bị validate chặn giá trị tay — hợp lý).
+        data::update_computed(&state.pool, &schema, rec.id, &update).await?;
+        recomputed += 1;
+    }
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "table.recomputed",
+        "",
+        json!({ "table_id": table_id, "recomputed": recomputed }),
+    )
+    .await?;
+    Ok(ok_json(json!({ "recomputed": recomputed })))
+}

@@ -7,7 +7,7 @@ use axum::extract::{ConnectInfo, Form, Path, Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use serde::Deserialize;
 use serde_json::json;
@@ -15,6 +15,7 @@ use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::api;
 use crate::auth::{self};
 use crate::authz::{
     self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
@@ -60,6 +61,57 @@ pub fn router(state: AppState) -> Router {
             get(invite_page).post(invite_register_submit),
         )
         .route("/invite/{token}/accept", post(invite_accept_submit))
+        // G3 — API dữ liệu: base / table / field / record.
+        .route("/api/v1/bases", get(api::list_bases).post(api::create_base))
+        .route(
+            "/api/v1/bases/{base_id}/tables",
+            get(api::list_tables).post(api::create_table),
+        )
+        .route("/api/v1/bases/{base_id}", get(api::get_base))
+        .route(
+            "/api/v1/tables/{table_id}",
+            get(api::list_fields)
+                .delete(api::drop_table)
+                .patch(api::rename_table),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/fields",
+            get(api::list_fields).post(api::add_field),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/fields/{field_id}",
+            delete(api::remove_field),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records",
+            get(api::list_records_api).post(api::create_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/batch",
+            post(api::create_records_batch),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}",
+            get(api::get_record_api)
+                .put(api::update_record)
+                .delete(api::trash_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/restore",
+            post(api::restore_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/purge",
+            post(api::purge_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/prefs",
+            get(api::get_prefs).put(api::put_prefs),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/recompute",
+            post(api::recompute_table),
+        )
         .nest_service("/static", ServeDir::new("static"))
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())

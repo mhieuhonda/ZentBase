@@ -52,6 +52,11 @@ pub fn new_session_token() -> String {
     hex_encode(&bytes)
 }
 
+/// Sinh chuỗi hex từ bytes; dùng chung cho token phiên và tên bảng vật lý.
+pub fn hex32(bytes: &[u8]) -> String {
+    hex_encode(bytes)
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
