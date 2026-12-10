@@ -1,0 +1,196 @@
+/* ZentBase — design system tối giản.
+   Nền giấy ấm, chữ mực, một màu nhấn xanh lục đậm; không gradient trang trí.
+   Tương thích điện thoại và máy tính qua clamp() và lưới linh hoạt. */
+
+:root {
+    --bg: #f6f5f1;
+    --surface: #fffefb;
+    --ink: #22211d;
+    --muted: #726f65;
+    --line: #e4e1d7;
+    --accent: #0d7a5c;
+    --accent-strong: #0a5e47;
+    --accent-soft: #e3efe9;
+    --danger: #b3402f;
+    --radius: 12px;
+    --shadow: 0 1px 2px rgb(34 33 29 / 0.06), 0 8px 24px rgb(34 33 29 / 0.05);
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --font-serif: Georgia, "Times New Roman", serif;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #161614;
+        --surface: #1e1e1b;
+        --ink: #eceae4;
+        --muted: #9d9a90;
+        --line: #2e2d29;
+        --accent: #35a285;
+        --accent-strong: #46b89a;
+        --accent-soft: #22352e;
+        --danger: #d4695a;
+        --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.3);
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.55;
+}
+
+h1 {
+    font-size: clamp(1.25rem, 3.5vw, 1.5rem);
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    margin: 0 0 0.35rem;
+}
+
+.muted {
+    color: var(--muted);
+}
+
+/* ---- Bố cục đăng nhập ---- */
+
+.login {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.75rem;
+    padding: clamp(1rem, 4vw, 2.5rem);
+}
+
+.login-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+}
+
+.logo {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-serif);
+    font-size: 1.45rem;
+    font-weight: 700;
+}
+
+.wordmark {
+    font-family: var(--font-serif);
+    font-size: clamp(1.3rem, 4.5vw, 1.6rem);
+    letter-spacing: 0.01em;
+}
+
+.login-card {
+    width: min(380px, 100%);
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    padding: clamp(1.5rem, 4vw, 2rem);
+}
+
+.login-card .muted {
+    margin: 0 0 1.4rem;
+}
+
+.login-foot {
+    font-size: 0.85rem;
+}
+
+/* ---- Thành phần dùng chung ---- */
+
+.card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.btn-google {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0.7rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 550;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-google:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+}
+
+.btn-google:active {
+    transform: translateY(1px);
+}
+
+.btn-ghost {
+    display: inline-block;
+    padding: 0.5rem 0.9rem;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    color: var(--accent);
+    font-weight: 550;
+    text-decoration: none;
+}
+
+.btn-ghost:hover {
+    background: var(--accent-soft);
+}
+
+.btn-google:focus-visible,
+.btn-ghost:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.note {
+    margin: 1rem 0 0;
+    padding: 0.65rem 0.85rem;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-size: 0.875rem;
+}
+
+@media (max-width: 380px) {
+    .login-card {
+        border-left: 3px solid var(--accent);
+        border-top-width: 1px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .btn-google,
+    .btn-ghost {
+        transition: none;
+    }
+}

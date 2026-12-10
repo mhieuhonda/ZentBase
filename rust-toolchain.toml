@@ -1,0 +1,3 @@
+# Khóa phiên bản Rust của toàn dự án.
+[toolchain]
+channel = "1.100.0"
