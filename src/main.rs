@@ -8,6 +8,7 @@ mod config;
 mod data;
 mod error;
 mod fields;
+mod files;
 mod ratelimit;
 mod records_extra;
 mod routes;
@@ -51,11 +52,26 @@ async fn main() -> anyhow::Result<()> {
         .context("migration thất bại")?;
 
     let addr = config.listen_addr.clone();
+    let file_store = files::FileStore::from_config(&config).map_err(|e| anyhow::anyhow!(e))?;
     let state = AppState {
         pool,
         config: Arc::new(config),
         rate_limiter: Arc::new(ratelimit::RateLimiter::default()),
+        files: Arc::new(file_store),
     };
+    // Worker nền: dọn phiên upload treo mỗi giờ.
+    {
+        let pool = state.pool.clone();
+        let store = state.files.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                if let Err(e) = files::sweep_stale_uploads(&store, &pool, 24).await {
+                    tracing::warn!(%e, "dọn phiên upload treo lỗi");
+                }
+            }
+        });
+    }
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

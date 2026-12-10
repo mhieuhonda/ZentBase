@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::files::FileStore;
 use crate::ratelimit::RateLimiter;
 
 #[derive(Clone)]
@@ -10,4 +11,6 @@ pub struct AppState {
     pub pool: sqlx::PgPool,
     pub config: Arc<Config>,
     pub rate_limiter: Arc<RateLimiter>,
+    /// Kho tệp dùng chung (local hoặc S3) của G5.
+    pub files: Arc<FileStore>,
 }

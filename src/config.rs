@@ -15,6 +15,21 @@ pub struct Config {
     pub invite_ttl_secs: u64,
     /// Vai toàn cục gắn cho tài khoản đăng ký mở (mặc định `member`).
     pub default_role: String,
+    // ---- G5: kho tệp ----
+    /// local | s3 — backend lưu trữ tệp.
+    pub storage: String,
+    /// Thư mục gốc của kho tệp khi chạy local (mặc định `data/storage`).
+    pub storage_dir: String,
+    pub s3_bucket: String,
+    /// Endpoint tuỳ chọn cho S3 tương thích (MinIO…); bỏ trống dùng AWS thật.
+    pub s3_endpoint: String,
+    pub s3_region: String,
+    pub s3_access_key: String,
+    pub s3_secret_key: String,
+    /// Quota mặc định mỗi người dùng (MB) khi users.quota_bytes null.
+    pub file_quota_mb: i64,
+    /// Số phiên bản tệp giữ lại cho mỗi tệp.
+    pub file_versions: i32,
 }
 
 /// Các vai hợp lệ cho `ZB_DEFAULT_ROLE`; khớp với seed trong migration 0003.
@@ -54,6 +69,20 @@ impl Config {
                 .unwrap_or(false),
             invite_ttl_secs: invite_hours.max(1) * 3600,
             default_role,
+            storage: get("ZB_STORAGE").unwrap_or_else(|| "local".into()),
+            storage_dir: get("ZB_STORAGE_DIR").unwrap_or_else(|| "data/storage".into()),
+            s3_bucket: get("ZB_S3_BUCKET").unwrap_or_default(),
+            s3_endpoint: get("ZB_S3_ENDPOINT").unwrap_or_default(),
+            s3_region: get("ZB_S3_REGION").unwrap_or_else(|| "us-east-1".into()),
+            s3_access_key: get("ZB_S3_ACCESS_KEY").unwrap_or_default(),
+            s3_secret_key: get("ZB_S3_SECRET_KEY").unwrap_or_default(),
+            file_quota_mb: get("ZB_FILE_QUOTA_MB")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(10_240),
+            file_versions: get("ZB_FILE_VERSIONS")
+                .and_then(|v| v.parse().ok())
+                .filter(|v| (1..=100).contains(v))
+                .unwrap_or(5),
         })
     }
 }
