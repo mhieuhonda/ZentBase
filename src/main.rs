@@ -13,6 +13,7 @@ mod records_extra;
 mod routes;
 mod state;
 mod templates;
+mod web_data;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

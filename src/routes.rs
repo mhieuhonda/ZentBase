@@ -29,6 +29,7 @@ use crate::templates::{
     InviteAcceptTemplate, InviteInvalidTemplate, LoginTemplate, MemberView, MembersTemplate,
     NotFoundTemplate, RegisterTemplate, SessionView, UserOption, UserView,
 };
+use crate::web_data;
 
 /// Giới hạn dò: tối đa 10 lần đăng nhập và 5 lần đăng ký mỗi 5 phút cho một IP.
 const LOGIN_ATTEMPTS: usize = 10;
@@ -61,7 +62,29 @@ pub fn router(state: AppState) -> Router {
             get(invite_page).post(invite_register_submit),
         )
         .route("/invite/{token}/accept", post(invite_accept_submit))
-        // G3 — API dữ liệu: base / table / field / record.
+        // G3 — trang web dữ liệu (server-rendered trên cùng tầng data).
+        .route(
+            "/app/bases",
+            get(web_data::bases_page).post(web_data::create_base_submit),
+        )
+        .route("/app/bases/{base_id}", get(web_data::base_detail_page))
+        .route(
+            "/app/bases/{base_id}/tables",
+            post(web_data::create_table_submit),
+        )
+        .route("/app/tables/{table_id}", get(web_data::table_page))
+        .route(
+            "/app/tables/{table_id}/records",
+            post(web_data::create_record_submit),
+        )
+        .route(
+            "/app/tables/{table_id}/records/{record_id}/trash",
+            post(web_data::trash_record_submit),
+        )
+        .route(
+            "/app/tables/{table_id}/records/{record_id}/restore",
+            post(web_data::restore_record_submit),
+        )
         .route("/api/v1/bases", get(api::list_bases).post(api::create_base))
         .route(
             "/api/v1/bases/{base_id}/tables",

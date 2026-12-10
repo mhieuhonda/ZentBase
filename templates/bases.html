@@ -1,0 +1,56 @@
+{% extends "shell.html" %}
+
+{% block title %}Dữ liệu · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Dữ liệu</h1>
+    <p class="muted">Base, bảng và bản ghi — quản lý dữ liệu có cấu trúc.</p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+{% if !ok.is_empty() %}
+<p class="note">Đã tạo base {{ created_name }}.</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>Tạo base mới</h2>
+    <form method="post" action="/app/bases" class="form">
+        <label>Tên base
+            <input type="text" name="name" required maxlength="80" placeholder="Kho hàng, Dự án A…">
+        </label>
+        <label>Mô tả
+            <input type="text" name="description" maxlength="200" placeholder="Không bắt buộc">
+        </label>
+        <button type="submit" class="btn-primary">Tạo base</button>
+    </form>
+</section>
+
+<section class="card pad">
+    <h2>Base của bạn</h2>
+    {% if bases.is_empty() %}
+    <p class="muted">Chưa có base nào — tạo base đầu tiên ở trên.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Tên</th><th>Mô tả</th><th>Số bảng</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for b in bases %}
+                <tr>
+                    <td><strong>{{ b.name }}</strong></td>
+                    <td class="muted">{{ b.description }}</td>
+                    <td>{{ b.table_count }}</td>
+                    <td><a class="btn-ghost" href="/app/bases/{{ b.id }}">Mở</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

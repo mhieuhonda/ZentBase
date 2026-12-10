@@ -1,0 +1,109 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ table_name }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ table_name }}</h1>
+    <p class="muted">{{ field_count }} trường · {% if trashed %}thùng rác{% else %}{{ record_count }} bản ghi{% endif %}</p>
+    <p>
+        <a class="btn-ghost" href="/app/bases/{{ base_id }}">← {{ base_name }}</a>
+        {% if trashed %}
+        <a class="btn-ghost" href="/app/tables/{{ table_id }}">Bản ghi đang sống</a>
+        {% else %}
+        <a class="btn-ghost" href="/app/tables/{{ table_id }}?trashed=1">Thùng rác ({{ trashed_count }})</a>
+        {% endif %}
+    </p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if !ok.is_empty() %}
+<p class="note">{{ ok_message }}</p>
+{% endif %}
+
+{% if !trashed %}
+<section class="card pad">
+    <h2>Thêm bản ghi</h2>
+    <form method="post" action="/app/tables/{{ table_id }}/records" class="form">
+        {% for f in fields %}
+        {% if f.editable %}
+        <label>{{ f.name }}{% if f.required %} *{% endif %}
+            {% match f.input_kind %}
+            {% when "text" %}
+            <input type="text" name="{{ f.key }}" {% if f.required %}required{% endif %} placeholder="{{ f.hint }}">
+            {% when "number" %}
+            <input type="number" step="any" name="{{ f.key }}" {% if f.required %}required{% endif %} placeholder="{{ f.hint }}">
+            {% when "date" %}
+            <input type="date" name="{{ f.key }}" {% if f.required %}required{% endif %}>
+            {% when "datetime" %}
+            <input type="datetime-local" name="{{ f.key }}" {% if f.required %}required{% endif %}>
+            {% when "checkbox" %}
+            <input type="checkbox" name="{{ f.key }}" value="true">
+            {% when "select" %}
+            <select name="{{ f.key }}">
+                <option value="">—</option>
+                {% for o in f.options %}
+                <option value="{{ o }}">{{ o }}</option>
+                {% endfor %}
+            </select>
+            {% when "textarea" %}
+            <textarea name="{{ f.key }}" rows="3" placeholder="{{ f.hint }}"></textarea>
+            {% when _ %}
+            <input type="text" name="{{ f.key }}" {% if f.required %}required{% endif %} placeholder="{{ f.hint }}">
+            {% endmatch %}
+        </label>
+        {% endif %}
+        {% endfor %}
+        <button type="submit" class="btn-primary">Thêm bản ghi</button>
+    </form>
+</section>
+{% endif %}
+
+<section class="card pad">
+    <h2>{% if trashed %}Thùng rác{% else %}Bản ghi{% endif %}</h2>
+    {% if records.is_empty() %}
+    <p class="muted">{% if trashed %}Thùng rác trống.{% else %}Chưa có bản ghi nào.{% endif %}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    {% for h in headers %}<th>{{ h }}</th>{% endfor %}
+                    <th>Hành động</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in records %}
+                <tr>
+                    {% for c in r.cells %}
+                    <td>{% match c %}
+                        {% when Some with (v) %}{{ v }}
+                        {% when None %}<span class="muted">—</span>
+                    {% endmatch %}</td>
+                    {% endfor %}
+                    <td>
+                        {% if trashed %}
+                        <form method="post" action="/app/tables/{{ table_id }}/records/{{ r.id }}/restore" class="inline-form">
+                            <button type="submit" class="linklike">Khôi phục</button>
+                        </form>
+                        {% else %}
+                        <form method="post" action="/app/tables/{{ table_id }}/records/{{ r.id }}/trash" class="inline-form">
+                            <button type="submit" class="linklike">Xoá</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% match next_cursor %}
+    {% when Some with (c) %}
+    <p><a class="btn-ghost" href="/app/tables/{{ table_id }}{% if trashed %}?trashed=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}">Bản ghi cũ hơn →</a></p>
+    {% when None %}
+    {% endmatch %}
+    {% endif %}
+</section>
+{% endblock %}

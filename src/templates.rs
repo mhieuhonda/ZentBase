@@ -174,3 +174,62 @@ pub struct SessionView {
 #[derive(Template)]
 #[template(path = "not_found.html")]
 pub struct NotFoundTemplate;
+
+// ---------- G3: trang dữ liệu ----------
+
+#[derive(Template)]
+#[template(path = "bases.html")]
+pub struct BaseListTemplate {
+    pub user: UserView,
+    pub bases: Vec<BaseTableCount>,
+    pub error: String,
+    pub ok: String,
+    pub created_name: String,
+}
+
+#[derive(Template)]
+#[template(path = "base_detail.html")]
+pub struct BaseDetailView {
+    pub user: UserView,
+    pub base_id: String,
+    pub base_name: String,
+    pub base_description: String,
+    pub tables: Vec<BaseTableCount>,
+    pub error: String,
+}
+
+#[derive(Template)]
+#[template(path = "table_view.html")]
+pub struct TableViewTemplate {
+    pub user: UserView,
+    pub table_id: String,
+    pub table_name: String,
+    pub base_id: String,
+    pub base_name: String,
+    pub field_count: usize,
+    pub record_count: i64,
+    pub trashed_count: i64,
+    pub trashed: bool,
+    pub fields: Vec<crate::web_data::GridField>,
+    pub headers: Vec<String>,
+    pub records: Vec<GridRow>,
+    /// Giá trị cursor của dòng cuối trang (chuỗi) + id dòng.
+    pub next_cursor: Option<(String, String)>,
+    pub error: String,
+    pub ok: String,
+    pub ok_message: String,
+}
+
+/// Một dòng của grid bản ghi.
+pub struct GridRow {
+    pub id: String,
+    pub cells: Vec<Option<String>>,
+}
+
+/// Một base kèm số bảng (trang danh sách) hoặc một bảng kèm số bản ghi.
+pub struct BaseTableCount {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub table_count: i64,
+}
