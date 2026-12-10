@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use axum::extract::{ConnectInfo, Form, State};
+use axum::extract::{ConnectInfo, Form, Path, Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
@@ -13,20 +13,29 @@ use serde::Deserialize;
 use serde_json::json;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
+use uuid::Uuid;
 
-use crate::auth::{self, CurrentUser};
+use crate::auth::{self};
+use crate::authz::{
+    self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
+    ROLE_OWNER,
+};
 use crate::error::AppError;
 use crate::ratelimit;
 use crate::state::AppState;
 use crate::templates::{
-    AccountTemplate, DashboardTemplate, HtmlTemplate, LoginTemplate, NotFoundTemplate,
-    RegisterTemplate, SessionView, UserView,
+    AccountTemplate, AuditTemplate, AuditView, DashboardTemplate, HtmlTemplate,
+    InviteAcceptTemplate, InviteInvalidTemplate, LoginTemplate, MemberView, MembersTemplate,
+    NotFoundTemplate, RegisterTemplate, SessionView, UserOption, UserView,
 };
 
 /// Giới hạn dò: tối đa 10 lần đăng nhập và 5 lần đăng ký mỗi 5 phút cho một IP.
 const LOGIN_ATTEMPTS: usize = 10;
 const REGISTER_ATTEMPTS: usize = 5;
 const ATTEMPT_WINDOW: Duration = Duration::from_secs(300);
+
+/// Số dòng mỗi trang audit log; nạp một dòng dư để biết còn trang sau (cursor).
+const AUDIT_PAGE_SIZE: i64 = 100;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -38,6 +47,19 @@ pub fn router(state: AppState) -> Router {
         .route("/logout-all", post(logout_all))
         .route("/app", get(dashboard))
         .route("/app/account", get(account))
+        .route("/app/account/password", post(change_password))
+        // G2 — quản trị thành viên và audit log, được chặn qua extractor Access<P>.
+        .route("/app/admin/members", get(members_page).post(invite_submit))
+        .route("/app/admin/members/role", post(role_submit))
+        .route("/app/admin/members/activate", post(activate_submit))
+        .route("/app/admin/members/deactivate", post(deactivate_submit))
+        .route("/app/admin/audit", get(audit_page))
+        // G2 — luồng nhận lời mời (công khai qua đường link an toàn).
+        .route(
+            "/invite/{token}",
+            get(invite_page).post(invite_register_submit),
+        )
+        .route("/invite/{token}/accept", post(invite_accept_submit))
         .nest_service("/static", ServeDir::new("static"))
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())
@@ -277,18 +299,18 @@ async fn register_submit(
     .bind(is_first)
     .fetch_one(&state.pool)
     .await?;
-    assign_role(
-        &state.pool,
-        user_id,
-        if is_first { "owner" } else { "member" },
-    )
-    .await?;
+    let role_key = if is_first {
+        ROLE_OWNER
+    } else {
+        state.config.default_role.as_str()
+    };
+    assign_role(&state.pool, user_id, role_key).await?;
     auth::audit(
         &state.pool,
         Some(user_id),
         "auth.register",
         &username,
-        json!({ "first_user": is_first }),
+        json!({ "first_user": is_first, "role": role_key }),
         ip.as_deref(),
     )
     .await?;
@@ -351,13 +373,20 @@ async fn logout_all(
 
 async fn dashboard(current: CurrentUser) -> Result<impl IntoResponse, AppError> {
     Ok(HtmlTemplate(DashboardTemplate {
-        user: user_view(&current.user),
+        user: user_view(&current),
     }))
+}
+
+#[derive(Deserialize)]
+struct AccountQuery {
+    ok: Option<String>,
+    err: Option<String>,
 }
 
 async fn account(
     State(state): State<AppState>,
     current: CurrentUser,
+    Query(q): Query<AccountQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     // host(ip) trả về text để không cần feature ipnet; id đổi tên là ip_output tránh đè cột ip.
     let rows = sqlx::query_as::<_, SessionListRow>(
@@ -382,16 +411,886 @@ async fn account(
         .collect();
 
     Ok(HtmlTemplate(AccountTemplate {
-        user: user_view(&current.user),
+        user: user_view(&current),
         sessions,
+        ok: q.ok.unwrap_or_default(),
+        err: q.err.unwrap_or_default(),
     }))
+}
+
+#[derive(Deserialize)]
+struct PasswordForm {
+    current_password: String,
+    new_password: String,
+    confirm_password: String,
+}
+
+/// Đổi mật khẩu: xác minh mật khẩu hiện tại, thu hồi mọi phiên khác sau khi đổi.
+async fn change_password(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    current: CurrentUser,
+    Form(form): Form<PasswordForm>,
+) -> Result<Response, AppError> {
+    let ip = client_ip(&headers, &addr);
+    // Đổi mật khẩu là cánh cửa nhạy cảm: giới hạn số lần thử như đăng nhập.
+    if !state.rate_limiter.check(
+        &ratelimit::action_key(addr.ip(), "password"),
+        LOGIN_ATTEMPTS,
+        ATTEMPT_WINDOW,
+    ) {
+        auth::audit(
+            &state.pool,
+            Some(current.user.id),
+            "auth.login_limited",
+            "",
+            json!({ "via": "password" }),
+            ip.as_deref(),
+        )
+        .await?;
+        return Ok(Redirect::to("/app/account?err=limited").into_response());
+    }
+
+    let stored: Option<String> =
+        sqlx::query_scalar("select password_hash from users where id = $1")
+            .bind(current.user.id)
+            .fetch_one(&state.pool)
+            .await
+            .ok();
+    if !stored
+        .as_deref()
+        .map(|h| auth::verify_password(&form.current_password, h))
+        .unwrap_or(false)
+    {
+        auth::audit(
+            &state.pool,
+            Some(current.user.id),
+            "auth.password_change_failed",
+            &current.user.username,
+            json!({ "reason": "wrong_current" }),
+            ip.as_deref(),
+        )
+        .await?;
+        return Ok(Redirect::to("/app/account?err=wrong_current").into_response());
+    }
+    if auth::valid_password(&form.new_password).is_err() {
+        return Ok(Redirect::to("/app/account?err=weak").into_response());
+    }
+    if form.new_password != form.confirm_password {
+        return Ok(Redirect::to("/app/account?err=mismatch").into_response());
+    }
+
+    let new_hash = auth::hash_password(&form.new_password)?;
+    sqlx::query("update users set password_hash = $2, updated_at = now() where id = $1")
+        .bind(current.user.id)
+        .bind(&new_hash)
+        .execute(&state.pool)
+        .await?;
+    // Thu hồi toàn bộ phiên khác; phiên đang thực hiện đổi mật khẩu được giữ lại.
+    auth::revoke_all_sessions(&state.pool, current.user.id, Some(current.user.session_id)).await?;
+    auth::audit(
+        &state.pool,
+        Some(current.user.id),
+        "auth.password_changed",
+        &current.user.username,
+        json!({}),
+        ip.as_deref(),
+    )
+    .await?;
+    Ok(Redirect::to("/app/account?ok=password_changed").into_response())
 }
 
 async fn not_found() -> impl IntoResponse {
     (StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate))
 }
 
+// ---------- G2: quản trị thành viên ----------
+
+#[derive(Deserialize)]
+struct MembersQuery {
+    ok: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InviteForm {
+    email: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct RoleForm {
+    user_id: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct UserIdForm {
+    user_id: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct MemberRow {
+    id: Uuid,
+    username: String,
+    email: String,
+    display_name: String,
+    is_active: bool,
+    role_key: String,
+    role_name: String,
+    last_login_at: Option<chrono::DateTime<chrono::Utc>>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+const MEMBERS_SQL: &str = "select u.id, u.username, u.email, u.display_name, u.is_active,
+        coalesce(r.key, 'member') as role_key, coalesce(r.name, 'Thành viên') as role_name,
+        u.last_login_at, u.created_at
+ from users u
+ left join lateral (
+     select ro.key, ro.name
+     from user_roles ur
+     join roles ro on ro.id = ur.role_id
+     where ur.user_id = u.id and ur.base_id is null
+     order by case ro.key
+         when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end
+     limit 1
+ ) r on true";
+
+async fn members_page(
+    State(state): State<AppState>,
+    current: Access<ManageMembers>,
+    Query(q): Query<MembersQuery>,
+) -> Result<Response, AppError> {
+    render_members(
+        &state,
+        &current.current,
+        None,
+        String::new(),
+        String::new(),
+        q.ok.unwrap_or_default(),
+    )
+    .await
+}
+
+async fn render_members(
+    state: &AppState,
+    current: &CurrentUser,
+    invite_link: Option<String>,
+    invite_email: String,
+    error: String,
+    ok: String,
+) -> Result<Response, AppError> {
+    let rows = sqlx::query_as::<_, MemberRow>(MEMBERS_SQL)
+        .fetch_all(&state.pool)
+        .await?;
+    let members = rows
+        .into_iter()
+        .map(|r| {
+            let name_for_strong = if r.display_name.trim().is_empty() {
+                r.username.clone()
+            } else {
+                r.display_name.clone()
+            };
+            MemberView {
+                id: r.id.to_string(),
+                username: r.username,
+                display_name: name_for_strong,
+                email: r.email,
+                is_owner: r.role_key == ROLE_OWNER,
+                role_key: r.role_key,
+                role_name: r.role_name,
+                is_active: r.is_active,
+                last_login: fmt_time_opt(r.last_login_at),
+                joined: fmt_time(r.created_at),
+            }
+        })
+        .collect();
+    Ok(HtmlTemplate(MembersTemplate {
+        user: user_view(current),
+        members,
+        invite_link,
+        invite_email,
+        invite_ttl_hours: (state.config.invite_ttl_secs / 3600) as i64,
+        error,
+        ok,
+    })
+    .into_response())
+}
+
+async fn invite_submit(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    current: Access<ManageMembers>,
+    Form(form): Form<InviteForm>,
+) -> Result<Response, AppError> {
+    let ip = client_ip(&headers, &addr);
+    let actor_role = actor_role(&current.current);
+    let email = form.email.trim().to_owned();
+
+    let redisplay = |error: String| {
+        render_members(
+            &state,
+            &current.current,
+            None,
+            String::new(),
+            error,
+            String::new(),
+        )
+    };
+
+    if let Err(msg) = auth::valid_email(&email) {
+        return redisplay(msg.to_owned()).await;
+    }
+    let Some(role_id) = role_id_by_key(&state.pool, &form.role).await? else {
+        return redisplay("Vai không hợp lệ.".into()).await;
+    };
+    // Chỉ owner được tạo lời mời với vai owner — chặn ở cả handler, không chỉ ở UI.
+    if form.role == ROLE_OWNER && actor_role != ROLE_OWNER {
+        let res = authz::deny(
+            &state.pool,
+            Some(current.current.user.id),
+            authz::MEMBER_INVITE,
+            "/app/admin/members",
+            &DenyReason::OwnerGrantRequired,
+            ip.as_deref(),
+        )
+        .await;
+        return Ok(res);
+    }
+
+    let token = auth::new_session_token();
+    let invite_id: Uuid = sqlx::query_scalar(
+        "insert into invite_tokens (token_hash, email, role_id, created_by, expires_at)
+         values ($1, $2, $3, $4, now() + make_interval(secs => $5))
+         returning id",
+    )
+    .bind(auth::token_hash(&token))
+    .bind(&email)
+    .bind(role_id)
+    .bind(current.current.user.id)
+    .bind(state.config.invite_ttl_secs as i32)
+    .fetch_one(&state.pool)
+    .await?;
+    auth::audit(
+        &state.pool,
+        Some(current.current.user.id),
+        "member.invite",
+        &email,
+        json!({ "role": form.role, "invite_id": invite_id }),
+        ip.as_deref(),
+    )
+    .await?;
+
+    render_members(
+        &state,
+        &current.current,
+        Some(format!("/invite/{token}")),
+        email,
+        String::new(),
+        String::new(),
+    )
+    .await
+}
+
+async fn role_submit(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    current: Access<ManageMembers>,
+    Form(form): Form<RoleForm>,
+) -> Result<Response, AppError> {
+    let ip = client_ip(&headers, &addr);
+    let actor_role = actor_role(&current.current);
+
+    let Ok(target_id) = Uuid::parse_str(form.user_id.trim()) else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    let Some(target) = fetch_member(&state.pool, target_id).await? else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    let Some(new_role_id) = role_id_by_key(&state.pool, form.role.trim()).await? else {
+        return Ok(Redirect::to("/app/admin/members").into_response());
+    };
+
+    if let Err(reason) = authz::can_set_role(&actor_role, &target.role_key, form.role.trim()) {
+        return Ok(authz::deny(
+            &state.pool,
+            Some(current.current.user.id),
+            MEMBER_MANAGE,
+            "/app/admin/members/role",
+            &reason,
+            ip.as_deref(),
+        )
+        .await);
+    }
+
+    // Một người dùng giữ đúng một vai toàn cục: thay thế trong cùng một transaction.
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("delete from user_roles where user_id = $1 and base_id is null")
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("insert into user_roles (user_id, role_id) values ($1, $2)")
+        .bind(target_id)
+        .bind(new_role_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    auth::audit(
+        &state.pool,
+        Some(current.current.user.id),
+        "member.role_changed",
+        &target.username,
+        json!({ "from": target.role_key, "to": form.role.trim() }),
+        ip.as_deref(),
+    )
+    .await?;
+    Ok(Redirect::to("/app/admin/members?ok=role_changed").into_response())
+}
+
+async fn activate_submit(
+    State(state): State<AppState>,
+    current: Access<ManageMembers>,
+    Form(form): Form<UserIdForm>,
+) -> Result<Response, AppError> {
+    set_member_active(state, current, form, true).await
+}
+
+async fn deactivate_submit(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    current: Access<ManageMembers>,
+    Form(form): Form<UserIdForm>,
+) -> Result<Response, AppError> {
+    let ip = client_ip(&headers, &addr);
+    let actor_role = actor_role(&current.current);
+
+    let Ok(target_id) = Uuid::parse_str(form.user_id.trim()) else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    let Some(target) = fetch_member(&state.pool, target_id).await? else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    if let Err(reason) = authz::can_deactivate(&actor_role, &target.role_key) {
+        return Ok(authz::deny(
+            &state.pool,
+            Some(current.current.user.id),
+            MEMBER_MANAGE,
+            "/app/admin/members/deactivate",
+            &reason,
+            ip.as_deref(),
+        )
+        .await);
+    }
+
+    // Vô hiệu hoá kéo theo thu hồi mọi phiên đang chạy của người đó.
+    sqlx::query("update users set is_active = false, updated_at = now() where id = $1")
+        .bind(target_id)
+        .execute(&state.pool)
+        .await?;
+    auth::revoke_all_sessions(&state.pool, target_id, None).await?;
+    auth::audit(
+        &state.pool,
+        Some(current.current.user.id),
+        "member.deactivated",
+        &target.username,
+        json!({ "user_id": target_id }),
+        ip.as_deref(),
+    )
+    .await?;
+    Ok(Redirect::to("/app/admin/members?ok=deactivated").into_response())
+}
+
+async fn set_member_active(
+    state: AppState,
+    current: Access<ManageMembers>,
+    form: UserIdForm,
+    active: bool,
+) -> Result<Response, AppError> {
+    let Ok(target_id) = Uuid::parse_str(form.user_id.trim()) else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    let Some(target) = fetch_member(&state.pool, target_id).await? else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    sqlx::query("update users set is_active = $2, updated_at = now() where id = $1")
+        .bind(target_id)
+        .bind(active)
+        .execute(&state.pool)
+        .await?;
+    auth::audit(
+        &state.pool,
+        Some(current.current.user.id),
+        if active {
+            "member.activated"
+        } else {
+            "member.deactivated"
+        },
+        &target.username,
+        json!({ "user_id": target_id }),
+        None,
+    )
+    .await?;
+    let ok = if active { "activated" } else { "deactivated" };
+    Ok(Redirect::to(&format!("/app/admin/members?ok={ok}")).into_response())
+}
+
+// ---------- G2: nhật ký kiểm tra ----------
+
+#[derive(Deserialize)]
+struct AuditQuery {
+    user: Option<String>,
+    action: Option<String>,
+    before: Option<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+struct AuditRow {
+    id: i64,
+    action: String,
+    target: String,
+    detail: serde_json::Value,
+    ip_host: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    actor: Option<String>,
+}
+
+async fn audit_page(
+    State(state): State<AppState>,
+    current: Access<ReadAudit>,
+    Query(q): Query<AuditQuery>,
+) -> Result<Response, AppError> {
+    let (user_filter, filter_user) = match q.user.as_deref() {
+        Some(u) if u != "all" => match Uuid::parse_str(u) {
+            Ok(id) => (Some(id), u.to_owned()),
+            Err(_) => (None, "all".to_owned()),
+        },
+        _ => (None, "all".to_owned()),
+    };
+    let (action_filter, filter_action) = match q.action.as_deref() {
+        Some(a) if a != "all" => (Some(a.to_owned()), a.to_owned()),
+        _ => (None, "all".to_owned()),
+    };
+
+    // Cursor theo id: nạp một dòng dư để biết còn "bản ghi cũ hơn" hay không.
+    let rows = sqlx::query_as::<_, AuditRow>(
+        "select a.id, a.action, a.target, a.detail, host(a.ip) as ip_host, a.created_at, u.username as actor
+         from audit_log a
+         left join users u on u.id = a.actor_id
+         where ($1::uuid is null or a.actor_id = $1)
+           and ($2::text is null or a.action = $2)
+           and ($3::bigint is null or a.id < $3)
+         order by a.id desc
+         limit $4",
+    )
+    .bind(user_filter)
+    .bind(action_filter)
+    .bind(q.before)
+    .bind(AUDIT_PAGE_SIZE + 1)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let next_cursor = if rows.len() as i64 > AUDIT_PAGE_SIZE {
+        rows.last().map(|r| r.id)
+    } else {
+        None
+    };
+    let entries = rows
+        .into_iter()
+        .take(AUDIT_PAGE_SIZE as usize)
+        .map(|r| {
+            let label = authz::action_label(&r.action).to_owned();
+            AuditView {
+                time: fmt_time(r.created_at),
+                actor: r.actor.unwrap_or_else(|| "—".into()),
+                action: r.action,
+                label,
+                target: if r.target.is_empty() {
+                    "—".into()
+                } else {
+                    r.target
+                },
+                ip: r.ip_host.unwrap_or_else(|| "—".into()),
+                detail: compact_detail(&r.detail),
+            }
+        })
+        .collect();
+
+    let user_rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, username from users order by username")
+            .fetch_all(&state.pool)
+            .await?;
+    let users = user_rows
+        .into_iter()
+        .map(|(id, username)| UserOption {
+            id: id.to_string(),
+            username,
+        })
+        .collect();
+
+    Ok(HtmlTemplate(AuditTemplate {
+        user: user_view(&current.current),
+        entries,
+        users,
+        actions: AUDIT_ACTIONS,
+        filter_user,
+        filter_action,
+        next_cursor,
+    })
+    .into_response())
+}
+
+// ---------- G2: nhận lời mời ----------
+
+#[derive(sqlx::FromRow)]
+struct InviteRow {
+    id: Uuid,
+    email: String,
+    role_id: Uuid,
+    role_key: String,
+    role_name: String,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    used_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Deserialize)]
+struct InviteRegisterForm {
+    username: String,
+    password: String,
+}
+
+/// Trạng thái lời mời: dùng được / đã dùng / đã hết hạn / không tồn tại.
+enum InviteState {
+    Valid(InviteRow),
+    Used,
+    Expired,
+    Unknown,
+}
+
+async fn invite_state(pool: &sqlx::PgPool, token: &str) -> Result<InviteState, AppError> {
+    let row = sqlx::query_as::<_, InviteRow>(
+        "select i.id, i.email, i.role_id, r.key as role_key, r.name as role_name,
+                i.expires_at, i.used_at
+         from invite_tokens i
+         join roles r on r.id = i.role_id
+         where i.token_hash = $1",
+    )
+    .bind(auth::token_hash(token))
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(InviteState::Unknown);
+    };
+    if row.used_at.is_some() {
+        return Ok(InviteState::Used);
+    }
+    if row.expires_at < chrono::Utc::now() {
+        return Ok(InviteState::Expired);
+    }
+    Ok(InviteState::Valid(row))
+}
+
+fn invite_invalid(status: StatusCode) -> Response {
+    let mut res = HtmlTemplate(InviteInvalidTemplate).into_response();
+    *res.status_mut() = status;
+    res
+}
+
+async fn invite_page(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let row = match invite_state(&state.pool, &token).await? {
+        InviteState::Valid(row) => row,
+        InviteState::Used => return Ok(invite_invalid(StatusCode::GONE)),
+        InviteState::Expired => return Ok(invite_invalid(StatusCode::GONE)),
+        InviteState::Unknown => return Ok(invite_invalid(StatusCode::NOT_FOUND)),
+    };
+
+    let current = auth::session_user(&state.pool, &headers, &state.config).await?;
+    let logged_in = current.is_some();
+    let email_mismatch = current
+        .map(|u| !u.email.eq_ignore_ascii_case(&row.email))
+        .unwrap_or(false);
+
+    Ok(HtmlTemplate(InviteAcceptTemplate {
+        token,
+        invite_email: row.email,
+        role_name: row.role_name,
+        logged_in,
+        email_mismatch,
+        error: String::new(),
+        username: String::new(),
+    })
+    .into_response())
+}
+
+async fn invite_register_submit(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Form(form): Form<InviteRegisterForm>,
+) -> Result<Response, AppError> {
+    let ip = client_ip(&headers, &addr);
+    let redisplay = |row: InviteRow, error: String, username: String| {
+        HtmlTemplate(InviteAcceptTemplate {
+            token: token.clone(),
+            invite_email: row.email.clone(),
+            role_name: row.role_name.clone(),
+            logged_in: false,
+            email_mismatch: false,
+            error,
+            username,
+        })
+        .into_response()
+    };
+
+    let row = match invite_state(&state.pool, &token).await? {
+        InviteState::Valid(row) => row,
+        InviteState::Used => return Ok(invite_invalid(StatusCode::GONE)),
+        InviteState::Expired => return Ok(invite_invalid(StatusCode::GONE)),
+        InviteState::Unknown => return Ok(invite_invalid(StatusCode::NOT_FOUND)),
+    };
+
+    if !state.rate_limiter.check(
+        &ratelimit::action_key(addr.ip(), "invite"),
+        REGISTER_ATTEMPTS,
+        ATTEMPT_WINDOW,
+    ) {
+        auth::audit(
+            &state.pool,
+            None,
+            "auth.register_limited",
+            "",
+            json!({ "via": "invite" }),
+            ip.as_deref(),
+        )
+        .await?;
+        let mut res = redisplay(
+            row,
+            "Quá nhiều lần thử. Hãy đợi vài phút rồi dùng lại đường link.".into(),
+            String::new(),
+        );
+        *res.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+        return Ok(res);
+    }
+
+    let username = form.username.trim().to_owned();
+    if let Err(msg) = auth::valid_username(&username) {
+        return Ok(redisplay(row, msg.to_owned(), username));
+    }
+    if let Err(msg) = auth::valid_password(&form.password) {
+        return Ok(redisplay(row, msg.to_owned(), username));
+    }
+    if username_taken(&state.pool, &username).await? {
+        return Ok(redisplay(
+            row,
+            "Tên người dùng đã được sử dụng.".into(),
+            username,
+        ));
+    }
+
+    let hash = auth::hash_password(&form.password)?;
+    // Một transaction: tạo tài khoản, gắn vai và đánh dấu lời mời đã dùng.
+    let mut tx = state.pool.begin().await?;
+    let user_id: Uuid = sqlx::query_scalar(
+        "insert into users (username, email, password_hash, is_bootstrap_admin)
+         values ($1, $2, $3, false) returning id",
+    )
+    .bind(&username)
+    .bind(&row.email)
+    .bind(&hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("insert into user_roles (user_id, role_id) values ($1, $2)")
+        .bind(user_id)
+        .bind(row.role_id)
+        .execute(&mut *tx)
+        .await?;
+    let marked = sqlx::query(
+        "update invite_tokens set used_at = now(), used_by = $2 where id = $1 and used_at is null",
+    )
+    .bind(row.id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    if marked == 0 {
+        // Lời mời vừa bị dùng bởi một request khác — không tạo phiên cho tài khoản mới.
+        return Ok(invite_invalid(StatusCode::GONE));
+    }
+
+    let agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect::<String>();
+    let session = auth::create_session(
+        &state.pool,
+        user_id,
+        &agent,
+        ip.as_deref(),
+        state.config.session_ttl_secs,
+    )
+    .await?;
+    auth::audit(
+        &state.pool,
+        Some(user_id),
+        "member.invite_accepted",
+        &row.email,
+        json!({ "role": row.role_key, "invite_id": row.id, "via": "register" }),
+        ip.as_deref(),
+    )
+    .await?;
+
+    let mut res = Redirect::to("/app").into_response();
+    set_cookie(&mut res, &auth::session_cookie(&session, &state.config));
+    Ok(res)
+}
+
+async fn invite_accept_submit(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
+    let ip = client_ip(&headers, &addr);
+    let actor_role = actor_role(&current);
+
+    let row = match invite_state(&state.pool, &token).await? {
+        InviteState::Valid(row) => row,
+        InviteState::Used => return Ok(invite_invalid(StatusCode::GONE)),
+        InviteState::Expired => return Ok(invite_invalid(StatusCode::GONE)),
+        InviteState::Unknown => return Ok(invite_invalid(StatusCode::NOT_FOUND)),
+    };
+
+    // Chỉ người dùng có đúng email được mời mới nhận được vai từ link này.
+    if !current.user.email.eq_ignore_ascii_case(&row.email) {
+        return Ok(authz::deny(
+            &state.pool,
+            Some(current.user.id),
+            authz::MEMBER_INVITE,
+            "/invite",
+            &DenyReason::OwnerGrantRequired,
+            ip.as_deref(),
+        )
+        .await);
+    }
+    // Owner giữ nguyên vai: một lời mời không thể giật vai chủ sở hữu.
+    if let Err(reason) = authz::can_set_role(&actor_role, &actor_role, &row.role_key) {
+        return Ok(authz::deny(
+            &state.pool,
+            Some(current.user.id),
+            authz::MEMBER_INVITE,
+            "/invite",
+            &reason,
+            ip.as_deref(),
+        )
+        .await);
+    }
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("delete from user_roles where user_id = $1 and base_id is null")
+        .bind(current.user.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("insert into user_roles (user_id, role_id) values ($1, $2)")
+        .bind(current.user.id)
+        .bind(row.role_id)
+        .execute(&mut *tx)
+        .await?;
+    let marked = sqlx::query(
+        "update invite_tokens set used_at = now(), used_by = $2 where id = $1 and used_at is null",
+    )
+    .bind(row.id)
+    .bind(current.user.id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    if marked == 0 {
+        return Ok(invite_invalid(StatusCode::GONE));
+    }
+
+    auth::audit(
+        &state.pool,
+        Some(current.user.id),
+        "member.invite_accepted",
+        &row.email,
+        json!({ "role": row.role_key, "invite_id": row.id, "via": "login" }),
+        ip.as_deref(),
+    )
+    .await?;
+    Ok(Redirect::to("/app").into_response())
+}
+
 // ---------- trợ giúp ----------
+
+/// Vai toàn cục hiện tại của người dùng; thiếu vai coi như member (không nên xảy ra).
+fn actor_role(current: &CurrentUser) -> String {
+    current
+        .user
+        .role_key
+        .clone()
+        .unwrap_or_else(|| "member".to_owned())
+}
+
+/// Lấy thông tin một thành viên theo id, dùng chung cho đổi vai và vô hiệu hoá.
+const MEMBER_ONE_SQL: &str = "select u.id, u.username, u.email, u.display_name, u.is_active,
+        coalesce(r.key, 'member') as role_key, coalesce(r.name, 'Thành viên') as role_name,
+        u.last_login_at, u.created_at
+ from users u
+ left join lateral (
+     select ro.key, ro.name
+     from user_roles ur
+     join roles ro on ro.id = ur.role_id
+     where ur.user_id = u.id and ur.base_id is null
+     order by case ro.key
+         when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end
+     limit 1
+ ) r on true
+ where u.id = $1";
+
+async fn fetch_member(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<MemberRow>, AppError> {
+    let row = sqlx::query_as::<_, MemberRow>(MEMBER_ONE_SQL)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row)
+}
+
+/// Chi tiết audit log hiển thị gọn: chuỗi JSON, cắt ở 60 ký tự.
+fn compact_detail(v: &serde_json::Value) -> String {
+    let s = v.to_string();
+    if s.chars().count() > 60 {
+        format!("{}…", s.chars().take(60).collect::<String>())
+    } else {
+        s
+    }
+}
+
+/// Định dạng thời gian; thiếu thời gian hiển thị gạch ngang.
+fn fmt_time_opt(t: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    t.map(fmt_time).unwrap_or_else(|| "—".to_owned())
+}
+
+/// Tra cứu id vai theo key; trả None nếu key không tồn tại trong bảng roles.
+async fn role_id_by_key(pool: &sqlx::PgPool, key: &str) -> Result<Option<Uuid>, AppError> {
+    let row: Option<Uuid> = sqlx::query_scalar("select id from roles where key = $1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row)
+}
 
 /// IP thật của client: ưu tiên X-Forwarded-For khi đứng sau reverse proxy.
 /// Proxy phải được cấu hình dọn header này — chốt lại ở G11.
@@ -419,12 +1318,19 @@ fn status_page<T: askama::Template>(status: StatusCode, template: T) -> Response
     res
 }
 
-fn user_view(u: &auth::SessionUserRow) -> UserView {
+fn user_view(current: &CurrentUser) -> UserView {
+    let u = &current.user;
     UserView {
         username: u.username.clone(),
         email: u.email.clone(),
         display_name: u.display_name.clone(),
-        is_admin: u.is_bootstrap_admin,
+        role_name: u
+            .role_name
+            .clone()
+            .unwrap_or_else(|| "Thành viên".to_owned()),
+        role_key: u.role_key.clone().unwrap_or_else(|| "member".to_owned()),
+        can_manage_members: current.can(authz::MEMBER_MANAGE),
+        can_read_audit: current.can(authz::AUDIT_READ),
     }
 }
 

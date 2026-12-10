@@ -1,0 +1,382 @@
+//! Tầng kiểm tra quyền tập trung (G2): mọi handler khai báo quyền cần thiết qua
+//! extractor `Access<P>`; quy tắc phân vai và thông báo bị chặn cũng nằm duy nhất ở đây.
+//! Không handler nào tự viết logic quyền rời rạc.
+
+use std::collections::HashSet;
+use std::marker::PhantomData;
+use std::net::SocketAddr;
+
+use axum::extract::ConnectInfo;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::auth::{self, SessionUserRow};
+use crate::state::AppState;
+use crate::templates::{ForbiddenTemplate, HtmlTemplate};
+
+// ---------- permission keys ----------
+
+// Từ vựng permission key dùng chung toàn hệ thống: một số key sẽ được handler của
+// G3–G5 sử dụng khi có tài nguyên tương ứng; giữ tại đây để mọi key có một nguồn định nghĩa.
+#[allow(dead_code)]
+pub const MEMBER_MANAGE: &str = "member.manage";
+#[allow(dead_code)]
+pub const MEMBER_INVITE: &str = "member.invite";
+#[allow(dead_code)]
+pub const AUDIT_READ: &str = "audit.read";
+#[allow(dead_code)]
+pub const BASE_CREATE: &str = "base.create";
+#[allow(dead_code)]
+pub const BASE_ADMIN: &str = "base.admin";
+#[allow(dead_code)]
+pub const RECORD_EDIT: &str = "record.edit";
+#[allow(dead_code)]
+pub const FILE_UPLOAD: &str = "file.upload";
+#[allow(dead_code)]
+pub const FILE_MANAGE: &str = "file.manage";
+#[allow(dead_code)]
+pub const SHARE_CREATE: &str = "share.create";
+#[allow(dead_code)]
+pub const APP_USE: &str = "app.use";
+
+/// Toàn bộ permission key của hệ thống — dùng để kiểm tra chéo trong unit test.
+#[allow(dead_code)]
+pub const ALL_PERMISSIONS: &[&str] = &[
+    MEMBER_MANAGE,
+    MEMBER_INVITE,
+    AUDIT_READ,
+    BASE_CREATE,
+    BASE_ADMIN,
+    RECORD_EDIT,
+    FILE_UPLOAD,
+    FILE_MANAGE,
+    SHARE_CREATE,
+    APP_USE,
+];
+
+#[allow(dead_code)]
+pub const ROLE_OWNER: &str = "owner";
+#[allow(dead_code)]
+pub const ROLE_ADMIN: &str = "admin";
+#[allow(dead_code)]
+pub const ROLE_MEMBER: &str = "member";
+#[allow(dead_code)]
+pub const ROLE_VIEWER: &str = "viewer";
+
+/// Các vai hệ thống hợp lệ (dùng khi xác nhận vai mới từ form mời / đổi vai).
+#[allow(dead_code)]
+pub const SYSTEM_ROLES: &[&str] = &[ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER];
+
+// ---------- extractor ----------
+
+/// Người dùng đã đăng nhập kèm bộ quyền toàn cục; chưa đăng nhập sẽ bị chuyển sang trang đăng nhập.
+pub struct CurrentUser {
+    pub user: SessionUserRow,
+    pub perms: HashSet<String>,
+}
+
+impl CurrentUser {
+    /// Người dùng có quyền `key` ở mức toàn cục?
+    pub fn can(&self, key: &str) -> bool {
+        self.perms.contains(key)
+    }
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = Redirect;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        match auth::session_user(&state.pool, &parts.headers, &state.config).await {
+            Ok(Some(user)) => match load_permissions(&state.pool, user.id).await {
+                Ok(perms) => Ok(CurrentUser { user, perms }),
+                Err(err) => {
+                    tracing::error!(?err, "lỗi nạp quyền người dùng");
+                    Err(Redirect::to("/login"))
+                }
+            },
+            Ok(None) => Err(Redirect::to("/login")),
+            Err(err) => {
+                tracing::error!(?err, "lỗi tra cứu phiên");
+                Err(Redirect::to("/login"))
+            }
+        }
+    }
+}
+
+/// Bộ quyền toàn cục của một người dùng (hợp của mọi vai gắn ở mức hệ thống).
+pub async fn load_permissions(pool: &PgPool, user_id: Uuid) -> anyhow::Result<HashSet<String>> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "select distinct p.key
+         from user_roles ur
+         join role_permissions rp on rp.role_id = ur.role_id
+         join permissions p on p.id = rp.permission_id
+         where ur.user_id = $1 and ur.base_id is null",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Khai báo quyền cần thiết ngay ở chữ ký handler; thiếu quyền → 403 + ghi audit.
+pub struct Access<P: PermKey> {
+    pub current: CurrentUser,
+    _marker: PhantomData<P>,
+}
+
+/// Trait gắn một permission key với kiểu marker dùng ở extractor.
+pub trait PermKey {
+    const KEY: &'static str;
+}
+
+pub struct ManageMembers;
+impl PermKey for ManageMembers {
+    const KEY: &'static str = MEMBER_MANAGE;
+}
+
+pub struct ReadAudit;
+impl PermKey for ReadAudit {
+    const KEY: &'static str = AUDIT_READ;
+}
+
+impl<P: PermKey> FromRequestParts<AppState> for Access<P> {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let current = match CurrentUser::from_request_parts(parts, state).await {
+            Ok(current) => current,
+            Err(redirect) => return Err(redirect.into_response()),
+        };
+        if !current.can(P::KEY) {
+            let ip = client_ip(parts);
+            // Nguyên tắc 9: mọi lỗi phân quyền đều ghi audit log, kể cả khi bị từ chối.
+            let _ = auth::audit(
+                &state.pool,
+                Some(current.user.id),
+                "access.denied",
+                parts.uri.path(),
+                json!({ "required": P::KEY, "reason": "missing_permission" }),
+                ip.as_deref(),
+            )
+            .await;
+            return Err(forbidden_page());
+        }
+        Ok(Access {
+            current,
+            _marker: PhantomData,
+        })
+    }
+}
+
+// ---------- quy tắc phân vai (thuần logic, dễ kiểm thử) ----------
+
+/// Lý do một thao tác phân quyền bị chặn; ánh xạ tới chi tiết audit log.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DenyReason {
+    /// Tài khoản owner không thể bị người khác (kể cả owner khác) đổi vai hoặc vô hiệu hoá.
+    OwnerImmutable,
+    /// Chỉ owner mới được trao vai owner cho người khác.
+    OwnerGrantRequired,
+}
+
+impl DenyReason {
+    pub fn detail(&self) -> &'static str {
+        match self {
+            DenyReason::OwnerImmutable => "owner_immutable",
+            DenyReason::OwnerGrantRequired => "owner_grant_required",
+        }
+    }
+
+    pub fn message(&self) -> &'static str {
+        match self {
+            DenyReason::OwnerImmutable => "Không thể thay đổi vai của chủ sở hữu hệ thống.",
+            DenyReason::OwnerGrantRequired => "Chỉ chủ sở hữu mới có thể trao vai chủ sở hữu.",
+        }
+    }
+}
+
+/// Cho phép đổi vai của `target` thành `new_role` không, xét theo vai của người thực hiện.
+/// Vai owner là "bất biến": không ai đổi vai hay giật quyền chủ sở hữu được.
+pub fn can_set_role(actor_role: &str, target_role: &str, new_role: &str) -> Result<(), DenyReason> {
+    if target_role == ROLE_OWNER {
+        return Err(DenyReason::OwnerImmutable);
+    }
+    if new_role == ROLE_OWNER && actor_role != ROLE_OWNER {
+        return Err(DenyReason::OwnerGrantRequired);
+    }
+    Ok(())
+}
+
+/// Cho phép vô hiệu hoá tài khoản `target` không? Vai của người thực hiện không
+/// thay đổi quy tắc (quyền vào đường đã được chặn bởi permission key `member.manage`).
+pub fn can_deactivate(_actor_role: &str, target_role: &str) -> Result<(), DenyReason> {
+    if target_role == ROLE_OWNER {
+        return Err(DenyReason::OwnerImmutable);
+    }
+    Ok(())
+}
+
+// ---------- trợ giúp ----------
+
+/// Trả về trang 403 chuẩn; đã ghi audit trước đó ở nơi phát hiện lỗi.
+pub fn forbidden_page() -> Response {
+    (StatusCode::FORBIDDEN, HtmlTemplate(ForbiddenTemplate)).into_response()
+}
+
+/// Ghi audit `access.denied` rồi trả về trang 403 — dùng cho các quy tắc nghiệp vụ
+/// bị chặn ở handler (khác với thiếu permission key ở extractor).
+pub async fn deny(
+    pool: &PgPool,
+    actor: Option<Uuid>,
+    required: &str,
+    path: &str,
+    reason: &DenyReason,
+    ip: Option<&str>,
+) -> Response {
+    let _ = auth::audit(
+        pool,
+        actor,
+        "access.denied",
+        path,
+        json!({ "required": required, "reason": reason.detail() }),
+        ip,
+    )
+    .await;
+    forbidden_page()
+}
+
+/// IP thật của client, ưu tiên X-Forwarded-For (đọc từ extension của request).
+pub fn client_ip(parts: &Parts) -> Option<String> {
+    if let Some(xff) = parts
+        .headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(first) = xff.split(',').next() {
+            let candidate = first.trim();
+            if !candidate.is_empty() {
+                return Some(candidate.to_owned());
+            }
+        }
+    }
+    parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip().to_string())
+}
+
+/// Nhãn tiếng Việt cho từng loại hành động trong audit log; hành động lạ giữ nguyên key.
+pub fn action_label(action: &str) -> &str {
+    AUDIT_ACTIONS
+        .iter()
+        .find(|(key, _)| *key == action)
+        .map(|(_, label)| *label)
+        .unwrap_or(action)
+}
+
+/// Danh sách hành động cho bộ lọc trang audit (theo thứ tự nhóm xác thực → thành viên → truy cập).
+pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
+    ("auth.login", "Đăng nhập"),
+    ("auth.login_failed", "Đăng nhập thất bại"),
+    ("auth.login_limited", "Đăng nhập bị chặn tạm thời"),
+    ("auth.logout", "Đăng xuất"),
+    ("auth.logout_all", "Đăng xuất mọi thiết bị"),
+    ("auth.register", "Đăng ký tài khoản"),
+    ("auth.register_limited", "Đăng ký bị chặn tạm thời"),
+    ("auth.password_changed", "Đổi mật khẩu"),
+    ("auth.password_change_failed", "Đổi mật khẩu thất bại"),
+    ("member.invite", "Mời thành viên"),
+    ("member.invite_accepted", "Chấp nhận lời mời"),
+    ("member.role_changed", "Đổi vai"),
+    ("member.deactivated", "Vô hiệu hoá thành viên"),
+    ("member.activated", "Kích hoạt lại thành viên"),
+    ("access.denied", "Bị từ chối quyền"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_permission_keys_are_unique_and_documented() {
+        let mut seen = HashSet::new();
+        for key in ALL_PERMISSIONS {
+            assert!(!key.is_empty(), "permission key không được rỗng");
+            assert!(seen.insert(*key), "permission key trùng nhau: {key}");
+        }
+        assert_eq!(ALL_PERMISSIONS.len(), 10);
+    }
+
+    #[test]
+    fn permkey_markers_map_to_their_keys() {
+        assert_eq!(<ManageMembers as PermKey>::KEY, MEMBER_MANAGE);
+        assert_eq!(<ReadAudit as PermKey>::KEY, AUDIT_READ);
+    }
+
+    #[test]
+    fn owner_role_is_immutable_for_everyone() {
+        // Không ai — kể cả owner — được đổi vai hoặc vô hiệu hoá owner.
+        for actor in [ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER] {
+            assert_eq!(
+                can_set_role(actor, ROLE_OWNER, ROLE_ADMIN),
+                Err(DenyReason::OwnerImmutable)
+            );
+            assert_eq!(
+                can_deactivate(actor, ROLE_OWNER),
+                Err(DenyReason::OwnerImmutable)
+            );
+        }
+    }
+
+    #[test]
+    fn only_owner_grants_owner_role() {
+        assert!(can_set_role(ROLE_OWNER, ROLE_MEMBER, ROLE_OWNER).is_ok());
+        assert_eq!(
+            can_set_role(ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER),
+            Err(DenyReason::OwnerGrantRequired)
+        );
+        assert_eq!(
+            can_set_role(ROLE_MEMBER, ROLE_MEMBER, ROLE_OWNER),
+            Err(DenyReason::OwnerGrantRequired)
+        );
+    }
+
+    #[test]
+    fn admin_manages_everything_below_owner() {
+        // Quản trị viên đổi vai / vô hiệu hoá member và viewer thoải mái.
+        assert!(can_set_role(ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER).is_ok());
+        assert!(can_set_role(ROLE_ADMIN, ROLE_VIEWER, ROLE_ADMIN).is_ok());
+        assert!(can_deactivate(ROLE_ADMIN, ROLE_MEMBER).is_ok());
+        // Member thường không có member.manage nhưng nếu lỡ có key này
+        // thì vẫn không được phép đụng vào tầng owner.
+        assert!(can_deactivate(ROLE_MEMBER, ROLE_MEMBER).is_ok());
+    }
+
+    #[test]
+    fn deny_reasons_have_audit_details_and_messages() {
+        for reason in [DenyReason::OwnerImmutable, DenyReason::OwnerGrantRequired] {
+            assert!(!reason.detail().is_empty());
+            assert!(!reason.message().is_empty());
+        }
+    }
+
+    #[test]
+    fn action_labels_cover_every_logged_action() {
+        for (key, label) in AUDIT_ACTIONS {
+            assert!(!label.is_empty(), "hành động {key} chưa có nhãn tiếng Việt");
+            assert_eq!(action_label(key), *label);
+        }
+        assert_eq!(action_label("khong-biet"), "khong-biet");
+    }
+}

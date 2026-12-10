@@ -1,0 +1,111 @@
+{% extends "shell.html" %}
+
+{% block title %}Thành viên · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Thành viên</h1>
+    <p class="muted">Quản lý tài khoản, vai và lời mời vào hệ thống.</p>
+</div>
+
+{% if ok == "role_changed" %}
+<p class="note">Đã đổi vai của thành viên.</p>
+{% else if ok == "deactivated" %}
+<p class="note">Đã vô hiệu hoá thành viên và thu hồi mọi phiên đăng nhập của họ.</p>
+{% else if ok == "activated" %}
+<p class="note">Đã kích hoạt lại thành viên.</p>
+{% endif %}
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>Mời thành viên mới</h2>
+    <p class="hint muted">Tạo đường link mời an toàn — dùng được một lần, hết hạn sau {{ invite_ttl_hours }} giờ. Gửi link cho người được mời qua kênh riêng.</p>
+    <form method="post" action="/app/admin/members" class="form">
+        <label>Email người được mời
+            <input type="email" name="email" required autocomplete="email" placeholder="nguoi-moi@congty.vn">
+        </label>
+        <label>Vai sẽ nhận
+            <select name="role">
+                {% if user.role_key == "owner" %}<option value="owner">Chủ sở hữu</option>{% endif %}
+                <option value="admin">Quản trị viên</option>
+                <option value="member" selected>Thành viên</option>
+                <option value="viewer">Người xem</option>
+            </select>
+        </label>
+        <button type="submit" class="btn-primary">Tạo đường link mời</button>
+    </form>
+
+    {% match invite_link %}
+    {% when Some with (link) %}
+    <div class="invite-link">
+        <span class="muted">Link mời cho <strong>{{ invite_email }}</strong>:</span>
+        <code>{{ link }}</code>
+    </div>
+    <p class="hint muted">Hãy sao chép ngay — link không được hiển thị lại lần nữa.</p>
+    {% when None %}
+    {% endmatch %}
+</section>
+
+<section class="card pad">
+    <h2>Danh sách thành viên</h2>
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Thành viên</th><th>Vai</th><th>Trạng thái</th><th>Đăng nhập gần nhất</th><th>Hành động</th></tr>
+            </thead>
+            <tbody>
+                {% for m in members %}
+                <tr>
+                    <td>
+                        <strong>{{ m.display_name }}</strong>
+                        <span class="muted">@{{ m.username }} · {{ m.email }}</span>
+                    </td>
+                    <td>
+                        {% if m.is_owner %}
+                        <span class="badge badge-accent">{{ m.role_name }}</span>
+                        {% else %}
+                        <form method="post" action="/app/admin/members/role" class="row-form">
+                            <input type="hidden" name="user_id" value="{{ m.id }}">
+                            <select name="role">
+                                {% if user.role_key == "owner" %}<option value="owner"{% if m.role_key == "owner" %} selected{% endif %}>Chủ sở hữu</option>{% endif %}
+                                <option value="admin"{% if m.role_key == "admin" %} selected{% endif %}>Quản trị viên</option>
+                                <option value="member"{% if m.role_key == "member" %} selected{% endif %}>Thành viên</option>
+                                <option value="viewer"{% if m.role_key == "viewer" %} selected{% endif %}>Người xem</option>
+                            </select>
+                            <button type="submit" class="btn-ghost">Lưu</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if m.is_active %}
+                        <span class="badge badge-accent">Hoạt động</span>
+                        {% else %}
+                        <span class="badge">Đã vô hiệu</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ m.last_login }}</td>
+                    <td>
+                        {% if m.is_owner %}
+                        <span class="muted">—</span>
+                        {% else if m.is_active %}
+                        <form method="post" action="/app/admin/members/deactivate" class="inline-form">
+                            <input type="hidden" name="user_id" value="{{ m.id }}">
+                            <button type="submit" class="btn-danger">Vô hiệu hoá</button>
+                        </form>
+                        {% else %}
+                        <form method="post" action="/app/admin/members/activate" class="inline-form">
+                            <input type="hidden" name="user_id" value="{{ m.id }}">
+                            <button type="submit" class="btn-ghost">Kích hoạt lại</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

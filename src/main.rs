@@ -1,6 +1,7 @@
 //! ZentBase — nền tảng tự host hợp nhất quản lý tệp và dữ liệu có cấu trúc.
 
 mod auth;
+mod authz;
 mod config;
 mod error;
 mod ratelimit;

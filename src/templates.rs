@@ -48,14 +48,73 @@ pub struct DashboardTemplate {
 pub struct AccountTemplate {
     pub user: UserView,
     pub sessions: Vec<SessionView>,
+    /// Mã kết quả thành công (flash qua query string), ví dụ password_changed.
+    pub ok: String,
+    /// Mã lỗi của form đổi mật khẩu (wrong_current / weak / mismatch / limited).
+    pub err: String,
 }
+
+#[derive(Template)]
+#[template(path = "members.html")]
+pub struct MembersTemplate {
+    pub user: UserView,
+    pub members: Vec<MemberView>,
+    /// Link mời vừa tạo, hiển thị đúng một lần ngay sau khi tạo.
+    pub invite_link: Option<String>,
+    /// Email của lời mời vừa tạo, để người quản trị đối chiếu trước khi gửi.
+    pub invite_email: String,
+    /// Tuổi thọ link mời (giờ) lấy từ cấu hình, chỉ để hiển thị.
+    pub invite_ttl_hours: i64,
+    pub error: String,
+    /// Mã thông báo kết quả cho các thao tác đổi vai / vô hiệu hoá (flash qua query string).
+    pub ok: String,
+}
+
+#[derive(Template)]
+#[template(path = "audit.html")]
+pub struct AuditTemplate {
+    pub user: UserView,
+    pub entries: Vec<AuditView>,
+    pub users: Vec<UserOption>,
+    pub actions: &'static [(&'static str, &'static str)],
+    pub filter_user: String,
+    pub filter_action: String,
+    /// id của dòng cuối trang hiện tại, dùng làm con trỏ "trang sau".
+    pub next_cursor: Option<i64>,
+}
+
+#[derive(Template)]
+#[template(path = "invite_accept.html")]
+pub struct InviteAcceptTemplate {
+    pub token: String,
+    pub invite_email: String,
+    pub role_name: String,
+    pub logged_in: bool,
+    /// Đã đăng nhập nhưng email không khớp email được mời → không hiện nút chấp nhận.
+    pub email_mismatch: bool,
+    pub error: String,
+    pub username: String,
+}
+
+#[derive(Template)]
+#[template(path = "invite_invalid.html")]
+pub struct InviteInvalidTemplate;
+
+#[derive(Template)]
+#[template(path = "forbidden.html")]
+pub struct ForbiddenTemplate;
 
 /// Thông tin người dùng hiển thị trên shell.
 pub struct UserView {
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub is_admin: bool,
+    /// Tên vai toàn cục (Chủ sở hữu / Quản trị viên / Thành viên / Người xem).
+    pub role_name: String,
+    /// Key của vai hiện tại (owner / admin / member / viewer) — dùng cho logic template.
+    pub role_key: String,
+    pub can_manage_members: bool,
+    pub can_read_audit: bool,
 }
 
 impl UserView {
@@ -73,6 +132,40 @@ impl UserView {
         self.name().chars().next().unwrap_or('?')
     }
 }
+
+/// Một dòng trong danh sách thành viên của trang quản trị.
+pub struct MemberView {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub email: String,
+    pub role_key: String,
+    pub role_name: String,
+    pub is_owner: bool,
+    pub is_active: bool,
+    pub last_login: String,
+    pub joined: String,
+}
+
+/// Một dòng nhật ký kiểm tra trên trang xem audit log.
+pub struct AuditView {
+    pub time: String,
+    pub actor: String,
+    pub action: String,
+    pub label: String,
+    pub target: String,
+    pub ip: String,
+    pub detail: String,
+}
+
+/// Một lựa chọn người dùng trong bộ lọc audit log.
+pub struct UserOption {
+    pub id: String,
+    pub username: String,
+}
+
+/// Một lựa chọn hành động trong bộ lọc audit log (key + nhãn tiếng Việt).
+pub type ActionOption = (&'static str, &'static str);
 
 /// Một dòng trong danh sách phiên đăng nhập của tài khoản.
 pub struct SessionView {

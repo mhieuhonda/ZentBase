@@ -492,3 +492,116 @@ h1 {
         min-width: 0;
     }
 }
+
+/* ---- G2: phân quyền (nav quản trị, link mời, bộ lọc audit, form trong bảng) ---- */
+
+.topbar-nav {
+    display: flex;
+    gap: 0.9rem;
+}
+
+.topbar-nav a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 0.92rem;
+    font-weight: 550;
+}
+
+.topbar-nav a:hover,
+.topbar-nav a:focus-visible {
+    color: var(--accent);
+}
+
+.role-chip {
+    flex-shrink: 0;
+}
+
+.invite-link {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+    margin-top: 0.9rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 10px;
+    background: var(--accent-soft);
+}
+
+.invite-link code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.85rem;
+    word-break: break-all;
+}
+
+.filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.7rem;
+    margin-bottom: 1rem;
+}
+
+.filter-bar label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    font-weight: 550;
+    color: var(--muted);
+}
+
+.filter-bar select,
+.form select {
+    padding: 0.5rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+}
+
+.filter-bar select:focus-visible,
+.form select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.row-form {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0;
+}
+
+.row-form select {
+    padding: 0.35rem 0.45rem;
+    font-size: 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+}
+
+.row-form select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+    .role-chip {
+        display: none;
+    }
+
+    .topbar-nav {
+        gap: 0.6rem;
+    }
+
+    .topbar-nav a {
+        font-size: 0.85rem;
+    }
+
+    .row-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}

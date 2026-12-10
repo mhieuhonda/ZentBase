@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}Lời mời · ZentBase{% endblock %}
+
+{% block content %}
+<main class="login">
+    <div class="login-brand">
+        <span class="logo" aria-hidden="true">Z</span>
+        <span class="wordmark">ZentBase</span>
+    </div>
+
+    <section class="card login-card">
+        <h1>Lời mời vào ZentBase</h1>
+        <p class="muted"><strong>{{ invite_email }}</strong> được mời tham gia với vai <strong>{{ role_name }}</strong>.</p>
+
+        {% if !error.is_empty() %}
+        <p class="error">{{ error }}</p>
+        {% endif %}
+
+        {% if logged_in %}
+            {% if email_mismatch %}
+            <p class="note">Bạn đang đăng nhập bằng một email khác. Hãy đăng xuất rồi đăng nhập bằng đúng email được mời, hoặc mở lại đường link sau khi đã đăng nhập đúng.</p>
+            {% else %}
+            <form method="post" action="/invite/{{ token }}/accept" class="form">
+                <button type="submit" class="btn-primary">Chấp nhận lời mời</button>
+            </form>
+            {% endif %}
+        {% else %}
+        <form method="post" action="/invite/{{ token }}" class="form">
+            <label>Tên người dùng
+                <input type="text" name="username" value="{{ username }}" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false">
+            </label>
+            <label>Mật khẩu
+                <input type="password" name="password" required minlength="10" autocomplete="new-password">
+            </label>
+            <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Email dùng để đăng nhập là {{ invite_email }}.</p>
+            <button type="submit" class="btn-primary">Tạo tài khoản và tham gia</button>
+        </form>
+        <p class="alt">Đã có tài khoản với email này? <a href="/login">Đăng nhập</a> rồi mở lại đường link.</p>
+        {% endif %}
+    </section>
+
+    <footer class="login-foot muted">Tệp và dữ liệu, một nơi duy nhất.</footer>
+</main>
+{% endblock %}

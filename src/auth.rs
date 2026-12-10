@@ -2,11 +2,8 @@
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use axum::extract::FromRequestParts;
 use axum::http::header::COOKIE;
-use axum::http::request::Parts;
 use axum::http::HeaderMap;
-use axum::response::Redirect;
 use chrono::{DateTime, Utc};
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
@@ -15,7 +12,6 @@ use uuid::Uuid;
 
 use crate::config::Config;
 use crate::error::AppError;
-use crate::state::AppState;
 
 pub const SESSION_COOKIE: &str = "zb_session";
 
@@ -121,9 +117,14 @@ pub struct SessionUserRow {
     pub username: String,
     pub email: String,
     pub display_name: String,
+    /// Cờ bootstrap (G1); từ G2 vai thật đọc từ user_roles, giữ để đối chiếu và báo cáo.
+    #[allow(dead_code)]
     pub is_bootstrap_admin: bool,
     pub session_id: Uuid,
     pub expires_at: DateTime<Utc>,
+    /// Vai toàn cục có thứ bậc cao nhất của người dùng (owner > admin > member > viewer).
+    pub role_key: Option<String>,
+    pub role_name: Option<String>,
 }
 
 /// Tra cứu phiên còn hiệu lực từ token cookie; đồng thời gia hạn trượt khi gần hết hạn.
@@ -137,9 +138,19 @@ pub async fn session_user(
     };
     let row = sqlx::query_as::<_, SessionUserRow>(
         "select u.id, u.username, u.email, u.display_name, u.is_bootstrap_admin,
-                s.id as session_id, s.expires_at
+                s.id as session_id, s.expires_at,
+                r.key as role_key, r.name as role_name
          from sessions s
          join users u on u.id = s.user_id
+         left join lateral (
+             select ro.key, ro.name
+             from user_roles ur
+             join roles ro on ro.id = ur.role_id
+             where ur.user_id = u.id and ur.base_id is null
+             order by case ro.key
+                 when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end
+             limit 1
+         ) r on true
          where s.token_hash = $1
            and s.revoked_at is null
            and s.expires_at > now()
@@ -377,30 +388,5 @@ mod tests {
         assert!(valid_password("du-doan-roi-2026").is_ok());
         assert!(valid_password("ngan1").is_err());
         assert!(valid_password("password123").is_err());
-    }
-}
-
-// ---------- extractor ----------
-
-/// Người dùng đã đăng nhập; thiếu phiên hợp lệ sẽ bị chuyển về trang đăng nhập.
-pub struct CurrentUser {
-    pub user: SessionUserRow,
-}
-
-impl FromRequestParts<AppState> for CurrentUser {
-    type Rejection = Redirect;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        match session_user(&state.pool, &parts.headers, &state.config).await {
-            Ok(Some(user)) => Ok(CurrentUser { user }),
-            Ok(None) => Err(Redirect::to("/login")),
-            Err(err) => {
-                tracing::error!(?err, "lỗi tra cứu phiên");
-                Err(Redirect::to("/login"))
-            }
-        }
     }
 }

@@ -1,0 +1,61 @@
+{% extends "shell.html" %}
+
+{% block title %}Nhật ký kiểm tra · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Nhật ký kiểm tra</h1>
+    <p class="muted">Ai làm gì, với đối tượng nào, khi nào và từ đâu — chỉ người có quyền mới xem được.</p>
+</div>
+
+<section class="card pad">
+    <form method="get" action="/app/admin/audit" class="filter-bar">
+        <label>Người dùng
+            <select name="user">
+                <option value="all"{% if filter_user == "all" %} selected{% endif %}>Tất cả</option>
+                {% for u in users %}
+                <option value="{{ u.id }}"{% if filter_user == u.id %} selected{% endif %}>{{ u.username }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Hành động
+            <select name="action">
+                <option value="all"{% if filter_action == "all" %} selected{% endif %}>Tất cả</option>
+                {% for a in actions %}
+                <option value="{{ a.0 }}"{% if filter_action == a.0 %} selected{% endif %}>{{ a.1 }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button type="submit" class="btn-ghost">Lọc</button>
+    </form>
+
+    {% if entries.is_empty() %}
+    <p class="muted">Không có bản ghi nào khớp bộ lọc.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Thời gian</th><th>Ai</th><th>Hành động</th><th>Đối tượng</th><th>IP</th><th>Chi tiết</th></tr>
+            </thead>
+            <tbody>
+                {% for e in entries %}
+                <tr>
+                    <td>{{ e.time }}</td>
+                    <td>{{ e.actor }}</td>
+                    <td>{{ e.label }}</td>
+                    <td>{{ e.target }}</td>
+                    <td>{{ e.ip }}</td>
+                    <td><span class="muted">{{ e.detail }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% match next_cursor %}
+    {% when Some with (cursor) %}
+    <a class="btn-ghost" href="/app/admin/audit?user={{ filter_user }}&amp;action={{ filter_action }}&amp;before={{ cursor }}">Bản ghi cũ hơn →</a>
+    {% when None %}
+    {% endmatch %}
+    {% endif %}
+</section>
+{% endblock %}

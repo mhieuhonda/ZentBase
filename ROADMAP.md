@@ -74,10 +74,10 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] `docker compose up` dựng toàn hệ thống từ máy trắng, không cần bước thủ công nào.
-- [ ] CI xanh trên main; fmt và build là bắt buộc.
-- [ ] `/health` phản ánh đúng trạng thái kết nối PostgreSQL.
-- [ ] Design system có bộ token (màu, khoảng cách, chữ) và ít nhất các thành phần: nút, ô nhập, thẻ, biểu mẫu — dùng lại được ở mọi màn hình sau.
+- [x] `docker compose up` dựng toàn hệ thống từ máy trắng, không cần bước thủ công nào.
+- [x] CI xanh trên main; fmt và build là bắt buộc.
+- [x] `/health` phản ánh đúng trạng thái kết nối PostgreSQL.
+- [x] Design system có bộ token (màu, khoảng cách, chữ) và ít nhất các thành phần: nút, ô nhập, thẻ, biểu mẫu — dùng lại được ở mọi màn hình sau.
 
 ### G1 — Đăng nhập / đăng ký bằng biểu mẫu & quản lý phiên
 
@@ -96,10 +96,10 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Đăng ký → đăng nhập → đăng xuất chạy được trên môi trường thật; người dùng đầu tiên nhận vai owner.
-- [ ] Mật khẩu chỉ tồn tại dưới dạng băm Argon2id; mật khẩu yếu hoặc phổ biến bị từ chối với thông báo rõ.
-- [ ] Phiên bị thu hồi đúng khi đăng xuất mọi thiết bị và sau khi đổi mật khẩu.
-- [ ] Rate limit chặn được dò mật khẩu máy móc; audit log ghi đủ luồng xác thực.
+- [x] Đăng ký → đăng nhập → đăng xuất chạy được trên môi trường thật; người dùng đầu tiên nhận vai owner.
+- [x] Mật khẩu chỉ tồn tại dưới dạng băm Argon2id; mật khẩu yếu hoặc phổ biến bị từ chối với thông báo rõ.
+- [x] Phiên bị thu hồi đúng khi đăng xuất mọi thiết bị và sau khi đổi mật khẩu.
+- [x] Rate limit chặn được dò mật khẩu máy móc; audit log ghi đủ luồng xác thực.
 
 ### G2 — Hệ phân quyền đầy đủ
 
@@ -116,9 +116,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Mọi endpoint ghi đều bị chặn đúng khi thiếu quyền, kể cả gọi trực tiếp không qua UI.
-- [ ] Mời thành viên bằng link dùng được và hết hạn đúng cấu hình.
-- [ ] Audit log ghi đủ thao tác ghi và các lần từ chối quyền; chỉ admin mới xem được.
+- [x] Mọi endpoint ghi đều bị chặn đúng khi thiếu quyền, kể cả gọi trực tiếp không qua UI.
+- [x] Mời thành viên bằng link dùng được và hết hạn đúng cấu hình.
+- [x] Audit log ghi đủ thao tác ghi và các lần từ chối quyền; chỉ admin mới xem được.
 
 ### G3 — Lõi dữ liệu (base / bảng / trường / bản ghi)
 

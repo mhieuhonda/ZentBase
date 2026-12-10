@@ -15,6 +15,13 @@
             <span class="wordmark-sm">ZentBase</span>
         </a>
         <div class="topbar-actions">
+            <span class="badge role-chip" title="Vai hiện tại của bạn">{{ user.role_name }}</span>
+            {% if user.can_manage_members || user.can_read_audit %}
+            <nav class="topbar-nav" aria-label="Quản trị">
+                {% if user.can_manage_members %}<a href="/app/admin/members">Thành viên</a>{% endif %}
+                {% if user.can_read_audit %}<a href="/app/admin/audit">Nhật ký</a>{% endif %}
+            </nav>
+            {% endif %}
             <a class="user-chip" href="/app/account" title="Tài khoản">
                 <span class="avatar" aria-hidden="true">{{ user.initial() }}</span>
                 <span class="user-name">{{ user.name() }}</span>

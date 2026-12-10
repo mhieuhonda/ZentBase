@@ -56,6 +56,11 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 | `.kv` | Danh sách thuộc tính hai cột (nhãn muted / giá trị đậm) |
 | `.avatar` | Chấm tròn chữ cái đại diện người dùng |
 | `.inline-form` | Form nhúng trong dòng (nút đăng xuất ở topbar) |
+| `.role-chip` | Chip vai hiện tại ở topbar (dùng lại `.badge`); ẩn trên ≤560px |
+| `.topbar-nav` | Nhóm liên kết quản trị ở topbar (Thành viên, Nhật ký), chỉ hiện khi có quyền |
+| `.invite-link` | Hộp nền nhạt hiển thị đường link mời vừa tạo (dùng đúng một lần) |
+| `.filter-bar` | Hàng bộ lọc của trang audit: nhãn nhỏ phía trên `select` |
+| `.row-form` | Form chọn vai đặt trong ô bảng (select + nút Lưu) |
 
 ## Quy tắc
 

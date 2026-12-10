@@ -8,13 +8,43 @@
     <p class="muted">Thông tin đăng nhập và các phiên đang hoạt động.</p>
 </div>
 
+{% if ok == "password_changed" %}
+<p class="note">Đã đổi mật khẩu. Mọi phiên khác đã bị đăng xuất.</p>
+{% endif %}
+{% if err == "wrong_current" %}
+<p class="error">Mật khẩu hiện tại không đúng.</p>
+{% else if err == "weak" %}
+<p class="error">Mật khẩu mới chưa đạt chính sách: ít nhất 10 ký tự và tránh mật khẩu phổ biến.</p>
+{% else if err == "mismatch" %}
+<p class="error">Mật khẩu mới và ô xác nhận không khớp.</p>
+{% else if err == "limited" %}
+<p class="error">Quá nhiều lần thử. Hãy đợi vài phút rồi thử lại.</p>
+{% endif %}
+
 <section class="card pad">
     <h2>Thông tin</h2>
     <dl class="kv">
         <div><dt>Tên người dùng</dt><dd>{{ user.username }}</dd></div>
         <div><dt>Email</dt><dd>{{ user.email }}</dd></div>
-        <div><dt>Vai trò</dt><dd>{% if user.is_admin %}Chủ sở hữu{% else %}Thành viên{% endif %}</dd></div>
+        <div><dt>Vai trò</dt><dd>{{ user.role_name }}</dd></div>
     </dl>
+</section>
+
+<section class="card pad">
+    <h2>Đổi mật khẩu</h2>
+    <form method="post" action="/app/account/password" class="form">
+        <label>Mật khẩu hiện tại
+            <input type="password" name="current_password" required autocomplete="current-password">
+        </label>
+        <label>Mật khẩu mới
+            <input type="password" name="new_password" required minlength="10" autocomplete="new-password">
+        </label>
+        <label>Xác nhận mật khẩu mới
+            <input type="password" name="confirm_password" required minlength="10" autocomplete="new-password">
+        </label>
+        <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Sau khi đổi, mọi thiết bị khác sẽ bị đăng xuất.</p>
+        <button type="submit" class="btn-primary">Đổi mật khẩu</button>
+    </form>
 </section>
 
 <section class="card pad">
