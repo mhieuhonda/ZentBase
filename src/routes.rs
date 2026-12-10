@@ -30,6 +30,7 @@ use crate::templates::{
     NotFoundTemplate, RegisterTemplate, SessionView, UserOption, UserView,
 };
 use crate::web_data;
+use crate::web_views;
 
 /// Giới hạn dò: tối đa 10 lần đăng nhập và 5 lần đăng ký mỗi 5 phút cho một IP.
 const LOGIN_ATTEMPTS: usize = 10;
@@ -72,6 +73,77 @@ pub fn router(state: AppState) -> Router {
             "/app/bases/{base_id}/tables",
             post(web_data::create_table_submit),
         )
+        // G4 — dạng xem dữ liệu: bảng chuyển hướng sang view đầu tiên.
+        .route("/app/tables/{table_id}", get(web_views::table_redirect))
+        .route(
+            "/app/tables/{table_id}/views",
+            post(web_views::create_view_submit),
+        )
+        .route("/app/views/{view_id}", get(web_views::view_page))
+        .route("/app/views/{view_id}/rows", get(web_views::rows_fragment))
+        .route(
+            "/app/views/{view_id}/config",
+            get(web_views::config_page).post(web_views::config_save),
+        )
+        .route(
+            "/app/views/{view_id}/display",
+            get(web_views::display_page).post(web_views::display_save),
+        )
+        .route(
+            "/app/views/{view_id}/rename",
+            post(web_views::rename_view_submit),
+        )
+        .route(
+            "/app/views/{view_id}/delete",
+            post(web_views::delete_view_submit),
+        )
+        .route(
+            "/app/views/{view_id}/lock",
+            post(web_views::lock_view_submit),
+        )
+        .route(
+            "/app/views/{view_id}/share",
+            post(web_views::share_view_submit),
+        )
+        .route(
+            "/app/views/{view_id}/export.csv",
+            get(web_views::export_csv),
+        )
+        .route(
+            "/app/views/{view_id}/panel/close",
+            get(web_views::panel_close),
+        )
+        .route(
+            "/app/views/{view_id}/records/new/panel",
+            get(web_views::record_new_get).post(web_views::record_new_save),
+        )
+        .route(
+            "/app/views/{view_id}/form/submit",
+            post(web_views::form_submit),
+        )
+        .route(
+            "/app/views/{view_id}/records/{record_id}/cell/{field_key}",
+            get(web_views::cell_edit_get).post(web_views::cell_save),
+        )
+        .route(
+            "/app/views/{view_id}/records/{record_id}/panel",
+            get(web_views::record_panel_get).post(web_views::record_panel_save),
+        )
+        .route(
+            "/app/views/{view_id}/records/{record_id}/move",
+            post(web_views::move_record),
+        )
+        .route(
+            "/app/views/{view_id}/records/{record_id}/trash",
+            post(web_views::trash_record),
+        )
+        .route(
+            "/app/views/{view_id}/records/{record_id}/restore",
+            post(web_views::restore_record),
+        )
+        // G4 — link chia sẻ chỉ đọc và biểu mẫu công khai (không cần đăng nhập).
+        .route("/share/{token}", get(web_views::share_page))
+        .route("/share/{token}/submit", post(web_views::share_form_submit))
         // G3 (cũ) — form ghi bản ghi vẫn dùng được cho bookmark / tích hợp sẵn.
         .route(
             "/app/tables/{table_id}/records",

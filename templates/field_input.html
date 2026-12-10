@@ -1,0 +1,30 @@
+{% match f.input_kind %}
+{% when "text" %}
+<input type="text" name="{{ f.key }}" value="{{ f.value }}" {% if f.required %}required{% endif %}>
+{% when "number" %}
+<input type="number" step="1" name="{{ f.key }}" value="{{ f.value }}" {% if f.required %}required{% endif %}>
+{% when "decimal" %}
+<input type="number" step="any" name="{{ f.key }}" value="{{ f.value }}" {% if f.required %}required{% endif %}>
+{% when "date" %}
+<input type="date" name="{{ f.key }}" value="{{ f.value }}" {% if f.required %}required{% endif %}>
+{% when "datetime" %}
+<input type="datetime-local" name="{{ f.key }}" value="{{ f.value_local }}" {% if f.required %}required{% endif %}>
+{% when "checkbox" %}
+<label class="check-row"><input type="checkbox" name="{{ f.key }}" value="true" {% if f.value == "true" %}checked{% endif %}> Có</label>
+{% when "select" %}
+<select name="{{ f.key }}" {% if f.required %}required{% endif %}>
+    <option value="">—</option>
+    {% for o in f.options %}<option value="{{ o.0 }}" {% if o.1 %}selected{% endif %}>{{ o.0 }}</option>{% endfor %}
+</select>
+{% when "multi" %}
+<input type="text" name="{{ f.key }}" value="{{ f.value }}" placeholder="lựa chọn 1, lựa chọn 2">
+{% when "user" %}
+<select name="{{ f.key }}">
+    <option value="">—</option>
+    {% for u in f.user_options %}<option value="{{ u.0 }}" {% if u.2 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+</select>
+{% when "textarea" %}
+<textarea name="{{ f.key }}" rows="3">{{ f.value }}</textarea>
+{% when _ %}
+<input type="text" name="{{ f.key }}" value="{{ f.value }}" {% if f.required %}required{% endif %}>
+{% endmatch %}

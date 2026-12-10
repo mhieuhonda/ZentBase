@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="login">
+    <a class="login-brand" href="/">
+        <span class="logo" aria-hidden="true">Z</span>
+        <span class="wordmark">ZentBase</span>
+    </a>
+    <section class="login-card">
+        <h1>{{ title }}</h1>
+        {% if !description.is_empty() %}
+        <p class="muted">{{ description }}</p>
+        {% endif %}
+        {% if !error.is_empty() %}
+        <p class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/share/{{ token }}/submit" class="form">
+            <input type="hidden" name="t0" value="{{ t0 }}">
+            <input type="text" name="website" class="hp-field" tabindex="-1" autocomplete="off" aria-hidden="true">
+            {% for f in fields %}
+            <label>{{ f.name }}{% if f.required %} *{% endif %}
+                {% include "field_input.html" %}
+            </label>
+            {% endfor %}
+            <button type="submit" class="btn-primary">Gửi</button>
+        </form>
+        <p class="hint muted login-foot">Biểu mẫu công khai của bảng {{ table_name }}.</p>
+    </section>
+</div>
+{% endblock %}

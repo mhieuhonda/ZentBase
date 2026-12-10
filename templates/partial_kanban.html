@@ -1,0 +1,33 @@
+{% if v.kanban.needs_config %}
+<p class="note">Kanban cần chọn trường nhóm (single select hoặc người dùng) trong phần cấu hình.</p>
+{% else %}
+<div class="kanban">
+    {% for col in v.kanban.columns %}
+    <section class="kanban-col">
+        <header class="kanban-head"><strong>{{ col.label }}</strong> <span class="badge">{{ col.count }}</span></header>
+        {% for card in col.cards %}
+        <div class="kanban-card">
+            {% if !v.read_only %}
+            <a class="card-label" href="/app/views/{{ v.view_id }}/records/{{ card.record_id }}/panel"
+               hx-get="/app/views/{{ v.view_id }}/records/{{ card.record_id }}/panel"
+               hx-target="#panel-host" hx-swap="innerHTML">{{ card.label }}</a>
+            {% else %}
+            <strong>{{ card.label }}</strong>
+            {% endif %}
+            <p class="muted">{{ card.subtitle }}</p>
+            {% if !v.read_only && v.can_edit %}
+            <form method="post" action="/app/views/{{ v.view_id }}/records/{{ card.record_id }}/move" class="row-form">
+                <select name="value" aria-label="Chuyển sang nhóm">
+                    {% for o in card.move_options %}
+                    <option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" class="linklike">Chuyển</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </section>
+    {% endfor %}
+</div>
+{% endif %}

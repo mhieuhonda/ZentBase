@@ -1,0 +1,171 @@
+{% extends "shell.html" %}
+
+{% block title %}Cấu hình {{ view_name }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Cấu hình: {{ view_name }} <span class="badge">{{ view_type_label }}</span></h1>
+    <p class="muted">Bảng {{ table_name }}{% if is_locked %} · đã khóa — chỉ quản trị viên được sửa cấu hình{% endif %}</p>
+    <p><a class="btn-ghost" href="/app/views/{{ view_id }}">← Về dạng xem</a></p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+{% if !can_edit %}
+<p class="error">Dạng xem này đã bị khóa cấu hình; chỉ quản trị viên được sửa.</p>
+{% else %}
+<form method="get" action="/app/views/{{ view_id }}/config" class="card pad config-form">
+    <h2>Bộ lọc — chồng lên nhau, tất cả cùng áp dụng</h2>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Trường</th><th>Điều kiện</th><th>Giá trị</th><th></th></tr></thead>
+            <tbody>
+                {% for r in filter_rows %}
+                <tr>
+                    <td>
+                        <select name="f{{ loop.index0 }}_field"
+                                hx-get="/app/views/{{ view_id }}/config" hx-include="closest form"
+                                hx-target="body" hx-swap="outerHTML" hx-trigger="change">
+                            <option value="">— chọn trường —</option>
+                            {% for o in r.field_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        <select name="f{{ loop.index0 }}_op">
+                            {% for o in r.ops %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        {% if r.needs_value %}
+                        {% if r.value_is_user %}
+                        <select name="f{{ loop.index0 }}_value">
+                            <option value="">—</option>
+                            {% for u in r.user_options %}<option value="{{ u.0 }}" {% if u.2 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+                        </select>
+                        {% else if r.input_kind == "select" %}
+                        <select name="f{{ loop.index0 }}_value">
+                            <option value="">—</option>
+                            {% for o in r.options %}<option value="{{ o.0 }}" {% if o.1 %}selected{% endif %}>{{ o.0 }}</option>{% endfor %}
+                        </select>
+                        {% else if r.input_kind == "multi" %}
+                        <select name="f{{ loop.index0 }}_value">
+                            <option value="">—</option>
+                            {% for o in r.options %}<option value="{{ o.0 }}" {% if o.1 %}selected{% endif %}>{{ o.0 }}</option>{% endfor %}
+                        </select>
+                        {% else if r.input_kind == "date" %}
+                        <input type="date" name="f{{ loop.index0 }}_value" value="{{ r.value }}">
+                        {% else if r.input_kind == "number" || r.input_kind == "decimal" %}
+                        <input type="number" step="any" name="f{{ loop.index0 }}_value" value="{{ r.value }}">
+                        {% else %}
+                        <input type="text" name="f{{ loop.index0 }}_value" value="{{ r.value }}">
+                        {% endif %}
+                        {% else %}
+                        <span class="muted">—</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <button type="submit" name="del_filter" value="{{ loop.index0 }}" class="linklike">Xoá</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p><button type="submit" name="add_filter" value="1" class="btn-ghost">＋ Thêm điều kiện</button></p>
+
+    <h2>Sắp xếp — chồng theo thứ tự, id luôn là khóa phụ</h2>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Trường</th><th>Hướng</th><th></th></tr></thead>
+            <tbody>
+                {% for r in sort_rows %}
+                <tr>
+                    <td>
+                        <select name="s{{ loop.index0 }}_field">
+                            <option value="">— chọn trường —</option>
+                            {% for o in r.field_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        <select name="s{{ loop.index0 }}_dir">
+                            <option value="asc" {% if r.dir != "desc" %}selected{% endif %}>Tăng dần ↑</option>
+                            <option value="desc" {% if r.dir == "desc" %}selected{% endif %}>Giảm dần ↓</option>
+                        </select>
+                    </td>
+                    <td>
+                        <button type="submit" name="del_sort" value="{{ loop.index0 }}" class="linklike">Xoá</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p><button type="submit" name="add_sort" value="1" class="btn-ghost">＋ Thêm mức sắp xếp</button></p>
+
+    {% if view_type == "grid" || view_type == "kanban" %}
+    <h2>Nhóm</h2>
+    <label class="filter-bar">Nhóm theo trường
+        <select name="group_field">
+            {% for o in group_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+        </select>
+    </label>
+    {% endif %}
+
+    {% if view_type == "gallery" %}
+    <h2>Thẻ thư viện</h2>
+    <label class="filter-bar">Trường attachment hiển thị làm thẻ
+        <select name="card_field">
+            {% for o in card_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+        </select>
+    </label>
+    {% endif %}
+
+    {% if view_type == "calendar" %}
+    <h2>Lịch</h2>
+    <label class="filter-bar">Trường ngày đặt sự kiện
+        <select name="date_field">
+            {% for o in date_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+        </select>
+    </label>
+    {% endif %}
+
+    {% if view_type == "form" %}
+    <h2>Biểu mẫu</h2>
+    <fieldset class="form-picks">
+        <legend>Trường cho phép nhập</legend>
+        {% for f in form_fields %}
+        <label class="check-row"><input type="checkbox" name="ff_{{ f.key }}" value="1" {% if f.checked %}checked{% endif %}> {{ f.name }}</label>
+        {% endfor %}
+    </fieldset>
+    <label class="filter-bar">Tiêu đề
+        <input type="text" name="form_title" value="{{ form_title }}" maxlength="80">
+    </label>
+    <label class="filter-bar">Mô tả
+        <input type="text" name="form_description" value="{{ form_description }}" maxlength="300">
+    </label>
+    <label class="check-row"><input type="checkbox" name="form_public" value="1" {% if form_public %}checked{% endif %}> Cho phép nhập qua link chia sẻ công khai</label>
+    {% endif %}
+
+    <p>
+        <button type="submit" formmethod="post" formaction="/app/views/{{ view_id }}/config" class="btn-primary">Lưu cấu hình</button>
+    </p>
+</form>
+
+<form method="post" action="/app/views/{{ view_id }}/rename" class="card pad config-form">
+    <h2>Đổi tên dạng xem</h2>
+    <div class="row-form">
+        <input type="text" name="name" value="{{ view_name }}" maxlength="80" required>
+        <button type="submit" class="btn-ghost">Đổi tên</button>
+    </div>
+</form>
+
+<form method="post" action="/app/views/{{ view_id }}/delete" class="card pad config-form"
+      onsubmit="return confirm('Xoá dạng xem này? Bộ lọc và cấu hình sẽ mất, dữ liệu bảng giữ nguyên.')">
+    <h2>Xoá dạng xem</h2>
+    <p class="muted">Xoá dạng xem không làm mất bản ghi — chỉ mất cấu hình hiển thị.</p>
+    <button type="submit" class="btn-danger">Xoá dạng xem</button>
+</form>
+{% endif %}
+{% endblock %}

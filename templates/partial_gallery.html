@@ -1,0 +1,23 @@
+{% if !v.gallery.has_card %}
+<p class="note">Thư viện hiển thị đẹp nhất với một trường attachment — chọn trường thẻ trong phần cấu hình. Hiện hiển thị nhãn bản ghi.</p>
+{% endif %}
+{% if v.gallery.cards.is_empty() %}
+<p class="muted">Chưa có bản ghi nào khớp bộ lọc.</p>
+{% else %}
+<div class="gallery">
+    {% for c in v.gallery.cards %}
+    <article class="gallery-card">
+        {% if !v.read_only %}
+        <a class="card-label" href="/app/views/{{ v.view_id }}/records/{{ c.record_id }}/panel"
+           hx-get="/app/views/{{ v.view_id }}/records/{{ c.record_id }}/panel"
+           hx-target="#panel-host" hx-swap="innerHTML">{{ c.label }}</a>
+        {% else %}
+        <strong>{{ c.label }}</strong>
+        {% endif %}
+        <div class="file-chips">
+            {% for file in c.files %}<span class="badge">{{ file }}</span>{% endfor %}
+        </div>
+    </article>
+    {% endfor %}
+</div>
+{% endif %}

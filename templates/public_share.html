@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}{{ v.table_name }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="share-banner">
+    <span class="brand-mini" aria-hidden="true">Z</span>
+    Chỉ đọc — được chia sẻ qua link công khai từ ZentBase
+</div>
+<main class="container">
+    <div class="page-head">
+        <h1>{{ v.table_name }} <span class="badge">{{ v.view_type_label }}</span></h1>
+        <p class="muted">{{ v.view_name }}</p>
+    </div>
+
+    {% if v.view_type == "grid" %}{% include "partial_grid.html" %}{% endif %}
+    {% if v.view_type == "kanban" %}{% include "partial_kanban.html" %}{% endif %}
+    {% if v.view_type == "gallery" %}{% include "partial_gallery.html" %}{% endif %}
+    {% if v.view_type == "calendar" %}{% include "partial_calendar.html" %}{% endif %}
+</main>
+{% endblock %}

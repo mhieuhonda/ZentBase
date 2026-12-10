@@ -62,6 +62,26 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 | `.filter-bar` | Hàng bộ lọc của trang audit: nhãn nhỏ phía trên `select` |
 | `.row-form` | Form chọn vai đặt trong ô bảng (select + nút Lưu) |
 
+## Thành phần G4 — dạng xem dữ liệu
+
+| Lớp | Dùng cho |
+| --- | --- |
+| `.view-tabs` / `.view-tab` (+ `.active`) / `.view-new` | Hàng tab dạng xem của một bảng + form thêm view mới |
+| `.view-toolbar` | Thanh công cụ của trang view (Cấu hình, Hiển thị, Xuất CSV, chia sẻ, khóa) |
+| `.chips` / `.chip` | Tóm tắt bộ lọc – sắp xếp – nhóm đang áp dụng |
+| `.grid-table` (+ `.row-compact` / `.row-tall`) | Lưới bản ghi; chiều cao hàng theo tùy chọn người dùng |
+| `.cell.editable` / `.cell-form` / `.cell-actions` | Ô sửa trực tiếp qua HTMX (hover nền nhấn, form trong ô) |
+| `.group-row` | Hàng tiêu đề nhóm trong grid (nền accent-soft) |
+| `.load-more` | Nút "Tải thêm" theo khối (href dự phòng khi JS tắt) |
+| `.panel` / `.panel-head` | Panel chi tiết bản ghi trượt từ phải; full-width trên mobile |
+| `.kanban` / `.kanban-col` / `.kanban-card` / `.card-label` | Bảng kanban cuộn ngang, thẻ có form chuyển nhóm |
+| `.gallery` / `.gallery-card` / `.file-chips` | Thư viện thẻ; chip tên tệp đính kèm |
+| `.cal-grid` / `.cal-cell` (+ `.out`, `.today`) / `.cal-event` / `.cal-nav` / `.cal-weekday` | Lịch tháng 7 cột (tuần từ thứ Hai), sự kiện dạng chip |
+| `.form-picks` / `.check-row` / `.plain-list` | Chọn trường cho biểu mẫu, ô kiểm, danh sách gọn |
+| `.hp-field` | Bẫy honeypot của biểu mẫu công khai (ẩn ngoài màn hình) |
+| `.share-banner` / `.brand-mini` | Dải "Chỉ đọc" trên trang chia sẻ công khai |
+| `.config-form` | Trình chỉnh cấu hình view: bảng dòng lọc / sắp xếp + các ô chọn |
+
 ## Quy tắc
 
 1. Một màu nhấn duy nhất; màu sắc không dùng để trang trí, chỉ để chỉ hướng tương tác.

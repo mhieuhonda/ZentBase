@@ -1,0 +1,41 @@
+<td class="cell editing">
+    <form class="cell-form" method="post" action="/app/views/{{ view_id }}/records/{{ record_id }}/cell/{{ f.key }}"
+          hx-post="/app/views/{{ view_id }}/records/{{ record_id }}/cell/{{ f.key }}"
+          hx-target="closest td" hx-swap="outerHTML">
+        {% match f.input_kind %}
+        {% when "textarea" %}
+        <textarea name="value" rows="2">{{ f.value }}</textarea>
+        {% when "checkbox" %}
+        <label class="check-row"><input type="checkbox" name="value" value="true" {% if f.value == "true" %}checked{% endif %}> Có</label>
+        {% when "select" %}
+        <select name="value">
+            <option value="">—</option>
+            {% for o in f.options %}<option value="{{ o.0 }}" {% if o.1 %}selected{% endif %}>{{ o.0 }}</option>{% endfor %}
+        </select>
+        {% when "user" %}
+        <select name="value">
+            <option value="">—</option>
+            {% for u in f.user_options %}<option value="{{ u.0 }}" {% if u.2 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+        </select>
+        {% when "multi" %}
+        <input type="text" name="value" value="{{ f.value }}" placeholder="lựa chọn 1, lựa chọn 2">
+        {% when "datetime" %}
+        <input type="text" name="value" value="{{ f.value }}" placeholder="2026-12-10T09:00:00Z">
+        {% when "number" %}
+        <input type="number" step="1" name="value" value="{{ f.value }}">
+        {% when "decimal" %}
+        <input type="number" step="any" name="value" value="{{ f.value }}">
+        {% when "date" %}
+        <input type="date" name="value" value="{{ f.value }}">
+        {% when _ %}
+        <input type="text" name="value" value="{{ f.value }}">
+        {% endmatch %}
+        <button type="submit" class="linklike">Lưu</button>
+        <a class="linklike" href="/app/views/{{ view_id }}"
+           hx-get="/app/views/{{ view_id }}/records/{{ record_id }}/cell/{{ f.key }}?display=1"
+           hx-target="closest td" hx-swap="outerHTML">Huỷ</a>
+    </form>
+    {% if !error.is_empty() %}
+    <p class="error">{{ error }}</p>
+    {% endif %}
+</td>

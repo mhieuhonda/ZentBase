@@ -1,0 +1,40 @@
+{% extends "shell.html" %}
+
+{% block title %}Hiển thị {{ view_name }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Hiển thị: {{ view_name }}</h1>
+    <p class="muted">Cấu hình này chỉ áp cho riêng bạn — không ảnh hưởng người khác.</p>
+    <p><a class="btn-ghost" href="/app/views/{{ view_id }}">← Về dạng xem</a></p>
+</div>
+
+<form method="post" action="/app/views/{{ view_id }}/display" class="card pad">
+    <h2>Cột hiển thị</h2>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Ẩn cột</th><th>Trường</th><th>Độ rộng (px, 40–800)</th></tr></thead>
+            <tbody>
+                {% for f in fields %}
+                <tr>
+                    <td><input type="checkbox" name="hide_{{ f.key }}" value="1" {% if f.hidden %}checked{% endif %}></td>
+                    <td>{{ f.name }}</td>
+                    <td><input type="number" name="w_{{ f.key }}" value="{{ f.width }}" min="40" max="800" step="10"></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <h2>Chiều cao hàng</h2>
+    <label class="filter-bar">Chiều cao hàng của lưới
+        <select name="row_height">
+            <option value="compact" {% if row_height == "compact" %}selected{% endif %}>Gọn</option>
+            <option value="normal" {% if row_height == "normal" %}selected{% endif %}>Thường</option>
+            <option value="tall" {% if row_height == "tall" %}selected{% endif %}>Rộng</option>
+        </select>
+    </label>
+
+    <p><button type="submit" class="btn-primary">Lưu hiển thị</button></p>
+</form>
+{% endblock %}

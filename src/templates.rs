@@ -157,6 +157,7 @@ pub struct AuditView {
 }
 
 /// Một lựa chọn người dùng trong bộ lọc audit log.
+#[derive(Clone)]
 pub struct UserOption {
     pub id: String,
     pub username: String,
@@ -232,4 +233,355 @@ pub struct BaseTableCount {
     pub name: String,
     pub description: String,
     pub table_count: i64,
+}
+
+// ---------- G4: dạng xem dữ liệu ----------
+
+/// Trang view chính: tabs, thanh công cụ và phần thân theo từng kiểu view.
+#[derive(Template)]
+#[template(path = "view_page.html")]
+pub struct ViewPageTemplate {
+    pub user: UserView,
+    pub v: ViewCtx,
+}
+
+/// Trang chia sẻ chỉ đọc (public, không cần đăng nhập).
+#[derive(Template)]
+#[template(path = "public_share.html")]
+pub struct SharePageTemplate {
+    pub v: ViewCtx,
+}
+
+pub struct ViewTab {
+    pub id: String,
+    pub name: String,
+    pub type_label: String,
+    pub active: bool,
+}
+
+/// Ngữ cảnh dùng chung của một trang view — app và trang chia sẻ cùng dùng.
+#[allow(dead_code)]
+pub struct ViewCtx {
+    pub table_id: String,
+    pub table_name: String,
+    pub base_id: String,
+    pub base_name: String,
+    pub views: Vec<ViewTab>,
+    pub view_id: String,
+    pub view_name: String,
+    pub view_type: String,
+    pub view_type_label: String,
+    pub is_locked: bool,
+    pub shared: bool,
+    pub can_edit: bool,
+    pub can_admin: bool,
+    pub can_share: bool,
+    pub read_only: bool,
+    pub record_count: i64,
+    pub trashed_count: i64,
+    pub trashed: bool,
+    pub filter_summary: Vec<String>,
+    /// Link chia sẻ hiển thị đúng một lần sau khi bật.
+    pub share_link: Option<String>,
+    pub grid_frag: GridFrag,
+    pub kanban: KanbanCtx,
+    pub gallery: GalleryCtx,
+    pub calendar: CalendarCtx,
+    pub form: FormCtx,
+    pub error: String,
+    pub ok: String,
+}
+
+/// Một cột hiển thị của grid (đã áp cột ẩn + độ rộng của người dùng).
+#[derive(Clone)]
+pub struct GridCol {
+    pub key: String,
+    pub name: String,
+    /// Độ rộng cột (px); 0 = tự động.
+    pub width: i64,
+}
+
+/// Ngữ cảnh grid dùng chung cho trang đầy đủ và fragment "tải thêm".
+#[derive(Clone)]
+pub struct GridFrag {
+    pub g: GridCtx,
+    pub view_id: String,
+    /// True khi render từ /rows: kèm nút tải thêm dạng hx-swap-oob.
+    pub load_more: bool,
+    pub can_edit: bool,
+    pub trashed: bool,
+    /// True khi render công khai qua link chia sẻ.
+    pub read_only: bool,
+}
+
+#[derive(Clone)]
+pub struct GridCtx {
+    pub fields: Vec<GridCol>,
+    pub rows: Vec<GridRowCtx>,
+    /// compact / normal / tall.
+    pub row_height: String,
+    /// (cursor JSON đã mã hoá URL, id dòng cuối).
+    pub next_cursor: Option<(String, String)>,
+    /// Số cột để colspan của header nhóm phủ kín bảng.
+    pub col_span: usize,
+}
+
+#[derive(Clone)]
+pub struct GridRowCtx {
+    pub id: String,
+    /// Header nhóm hiện trước dòng này khi giá trị nhóm đổi.
+    pub group_header: Option<String>,
+    pub cells: Vec<CellCtx>,
+}
+
+#[derive(Clone)]
+pub struct CellCtx {
+    pub key: String,
+    pub text: Option<String>,
+    pub editable: bool,
+}
+
+/// Bọc cho fragment grid: grid_rows.html dùng đường dẫn v.grid_frag.* để
+/// vừa include được từ view_page.html vừa render độc lập.
+pub struct GridRowsView {
+    pub grid_frag: GridFrag,
+}
+
+/// Fragment các dòng grid cho "tải thêm".
+#[derive(Template)]
+#[template(path = "grid_rows.html")]
+pub struct GridRowsTemplate {
+    pub v: GridRowsView,
+}
+
+/// Nút "tải thêm": href dự phòng khi JS tắt, hx-get khi có HTMX.
+#[derive(Template)]
+#[template(path = "load_more.html")]
+pub struct LoadMoreTemplate {
+    pub f: GridFrag,
+    /// Kèm hx-swap-oob khi trả về từ /rows.
+    pub oob: bool,
+}
+
+/// Một ô hiển thị — trả về sau khi lưu ô hoặc huỷ sửa.
+#[derive(Template)]
+#[template(path = "cell_display.html")]
+pub struct CellDisplayTemplate {
+    pub view_id: String,
+    pub record_id: String,
+    pub field_key: String,
+    pub text: Option<String>,
+    pub editable: bool,
+}
+
+/// Form sửa một ô ngay trong lưới (HTMX).
+#[derive(Template)]
+#[template(path = "cell_edit.html")]
+pub struct CellEditTemplate {
+    pub view_id: String,
+    pub record_id: String,
+    pub error: String,
+    pub f: PanelField,
+}
+
+pub struct PanelField {
+    pub key: String,
+    pub name: String,
+    pub input_kind: &'static str,
+    /// Giá trị hiện tại dạng chuỗi (RFC 3339 với ngày giờ).
+    pub value: String,
+    /// Giá trị rút gọn YYYY-MM-DDTHH:MM cho input datetime-local.
+    pub value_local: String,
+    /// (lựa chọn, đang được chọn) của trường select.
+    pub options: Vec<(String, bool)>,
+    /// (id, tên, đang được chọn) người dùng cho trường user.
+    pub user_options: Vec<(String, String, bool)>,
+    pub required: bool,
+    pub hint: String,
+}
+
+pub struct PanelCtx {
+    pub view_id: String,
+    pub title: String,
+    pub fields: Vec<PanelField>,
+    /// URL POST của form (tạo mới hoặc lưu sửa).
+    pub action_url: String,
+    pub error: String,
+    pub ok: String,
+    pub ok_message: String,
+    pub is_new: bool,
+    pub can_edit: bool,
+    pub close_url: String,
+}
+
+/// Panel chi tiết bản ghi — fragment cho HTMX.
+#[derive(Template)]
+#[template(path = "record_panel.html")]
+pub struct PanelTemplate {
+    pub p: PanelCtx,
+}
+
+/// Trang đầy đủ chứa panel (không JS vẫn dùng được).
+#[derive(Template)]
+#[template(path = "panel_page.html")]
+pub struct PanelPageTemplate {
+    pub user: UserView,
+    pub p: PanelCtx,
+}
+
+pub struct KanbanCtx {
+    pub columns: Vec<KanbanColCtx>,
+    pub needs_config: bool,
+}
+
+pub struct KanbanColCtx {
+    pub label: String,
+    /// Giá trị trường nhóm của cột; None = nhóm "(Trống)".
+    pub value: Option<String>,
+    pub count: i64,
+    pub cards: Vec<KanbanCardCtx>,
+}
+
+pub struct KanbanCardCtx {
+    pub record_id: String,
+    pub label: String,
+    pub subtitle: String,
+    /// (giá trị, nhãn, đang chọn) để chuyển nhóm của thẻ.
+    pub move_options: Vec<(String, String, bool)>,
+}
+
+pub struct GalleryCtx {
+    pub has_card: bool,
+    pub cards: Vec<GalleryCardCtx>,
+}
+
+pub struct GalleryCardCtx {
+    pub record_id: String,
+    pub label: String,
+    pub files: Vec<String>,
+}
+
+pub struct CalendarCtx {
+    pub month_label: String,
+    pub prev_month: String,
+    pub next_month: String,
+    pub weeks: Vec<Vec<DayCtx>>,
+    pub undated: Vec<CalEventCtx>,
+    pub needs_config: bool,
+}
+
+pub struct DayCtx {
+    pub day: String,
+    pub is_today: bool,
+    pub in_month: bool,
+    pub events: Vec<CalEventCtx>,
+}
+
+pub struct CalEventCtx {
+    pub record_id: String,
+    pub label: String,
+}
+
+pub struct FormCtx {
+    pub title: String,
+    pub description: String,
+    pub fields: Vec<PanelField>,
+    pub latest: Vec<(String, String)>,
+    pub has_fields: bool,
+}
+
+/// Trình chỉnh cấu hình view (lọc / sắp xếp / nhóm) — trang đầy đủ, không cần JS.
+#[derive(Template)]
+#[template(path = "view_config.html")]
+pub struct ViewConfigTemplate {
+    pub user: UserView,
+    pub view_id: String,
+    pub view_name: String,
+    pub view_type: String,
+    pub view_type_label: String,
+    pub table_name: String,
+    pub is_locked: bool,
+    pub can_edit: bool,
+    pub error: String,
+    pub filter_rows: Vec<FilterRow>,
+    pub sort_rows: Vec<SortRow>,
+    /// (key, nhãn, đang chọn).
+    pub group_options: Vec<(String, String, bool)>,
+    pub card_options: Vec<(String, String, bool)>,
+    pub date_options: Vec<(String, String, bool)>,
+    pub form_fields: Vec<FormPick>,
+    pub form_title: String,
+    pub form_description: String,
+    pub form_public: bool,
+}
+
+pub struct FilterRow {
+    pub value: String,
+    /// (key, nhãn, đang chọn) trường hợp lệ để lọc.
+    pub field_options: Vec<(String, String, bool)>,
+    /// (key, nhãn, đang chọn) toán tử hợp lệ cho kiểu trường đang chọn.
+    pub ops: Vec<(String, String, bool)>,
+    pub input_kind: &'static str,
+    /// (lựa chọn, đang được chọn) cho trường select / multi.
+    pub options: Vec<(String, bool)>,
+    /// (id, tên, đang chọn) cho trường user.
+    pub user_options: Vec<(String, String, bool)>,
+    pub value_is_user: bool,
+    pub needs_value: bool,
+}
+
+pub struct SortRow {
+    /// (key, nhãn, đang chọn) trường có thể sắp xếp.
+    pub field_options: Vec<(String, String, bool)>,
+    pub dir: String,
+}
+
+pub struct FormPick {
+    pub key: String,
+    pub name: String,
+    pub checked: bool,
+}
+
+/// Trình chọn hiển thị (cột ẩn / độ rộng / chiều cao hàng) — theo người dùng.
+#[derive(Template)]
+#[template(path = "view_display.html")]
+pub struct ViewDisplayTemplate {
+    pub user: UserView,
+    pub view_id: String,
+    pub view_name: String,
+    pub fields: Vec<DisplayField>,
+    pub row_height: String,
+}
+
+pub struct DisplayField {
+    pub key: String,
+    pub name: String,
+    pub hidden: bool,
+    pub width: String,
+}
+
+/// Biểu mẫu công khai (form view chia sẻ qua link).
+#[derive(Template)]
+#[template(path = "form_public.html")]
+pub struct PublicFormTemplate {
+    pub token: String,
+    pub title: String,
+    pub description: String,
+    pub table_name: String,
+    pub fields: Vec<PanelField>,
+    pub error: String,
+    /// Thời điểm render (epoch giây) — dùng làm bẫy thời gian chống spam.
+    pub t0: String,
+}
+
+#[derive(Template)]
+#[template(path = "form_public_done.html")]
+pub struct PublicFormDoneTemplate {
+    pub title: String,
+}
+
+#[derive(Template)]
+#[template(path = "form_public_error.html")]
+pub struct PublicFormErrorTemplate {
+    pub message: String,
 }

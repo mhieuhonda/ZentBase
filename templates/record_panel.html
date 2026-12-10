@@ -1,0 +1,8 @@
+<div class="panel" role="dialog" aria-label="{{ p.title }}">
+    <header class="panel-head">
+        <h2>{{ p.title }}</h2>
+        <a class="linklike" href="{{ p.close_url }}"
+           hx-get="/app/views/{{ p.view_id }}/panel/close" hx-target="#panel-host" hx-swap="innerHTML">Đóng</a>
+    </header>
+    {% include "panel_body.html" %}
+</div>

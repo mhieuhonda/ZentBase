@@ -1,0 +1,39 @@
+{% if v.calendar.needs_config %}
+<p class="note">Lịch cần chọn trường ngày (date / datetime) trong phần cấu hình.</p>
+{% else %}
+<div class="cal-nav">
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}?month={{ v.calendar.prev_month }}">← Tháng trước</a>
+    <strong>{{ v.calendar.month_label }}</strong>
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}?month={{ v.calendar.next_month }}">Tháng sau →</a>
+</div>
+<div class="cal-wrap">
+    <div class="cal-grid">
+        <div class="cal-weekday">T2</div><div class="cal-weekday">T3</div><div class="cal-weekday">T4</div>
+        <div class="cal-weekday">T5</div><div class="cal-weekday">T6</div><div class="cal-weekday">T7</div><div class="cal-weekday">CN</div>
+        {% for week in v.calendar.weeks %}
+        {% for d in week %}
+        <div class="cal-cell {% if !d.in_month %}out{% endif %}{% if d.is_today %} today{% endif %}">
+            <span class="cal-daynum">{{ d.day }}</span>
+            {% for e in d.events %}
+            {% if !v.read_only %}
+            <a class="cal-event" href="/app/views/{{ v.view_id }}/records/{{ e.record_id }}/panel"
+               hx-get="/app/views/{{ v.view_id }}/records/{{ e.record_id }}/panel"
+               hx-target="#panel-host" hx-swap="innerHTML">{{ e.label }}</a>
+            {% else %}
+            <span class="cal-event">{{ e.label }}</span>
+            {% endif %}
+            {% endfor %}
+        </div>
+        {% endfor %}
+        {% endfor %}
+    </div>
+</div>
+{% if !v.calendar.undated.is_empty() %}
+<section class="card pad">
+    <h2>Chưa có ngày</h2>
+    <ul class="plain-list">
+        {% for e in v.calendar.undated %}<li>{{ e.label }}</li>{% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% endif %}

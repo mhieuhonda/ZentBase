@@ -1,0 +1,28 @@
+<section class="card pad">
+    <h2>{{ v.form.title }}</h2>
+    {% if !v.form.description.is_empty() %}
+    <p class="muted">{{ v.form.description }}</p>
+    {% endif %}
+    {% if v.form.has_fields %}
+    <form method="post" action="/app/views/{{ v.view_id }}/form/submit" class="form">
+        {% for f in v.form.fields %}
+        <label>{{ f.name }}{% if f.required %} *{% endif %}
+            {% include "field_input.html" %}
+        </label>
+        {% endfor %}
+        <button type="submit" class="btn-primary">Ghi lại</button>
+    </form>
+    {% else %}
+    <p class="muted">Chưa chọn trường nhập — cấu hình trong phần cấu hình của dạng xem.</p>
+    {% endif %}
+</section>
+{% if !v.form.latest.is_empty() %}
+<section class="card pad">
+    <h2>Bản ghi mới nhất</h2>
+    <ul class="plain-list">
+        {% for (label, time) in v.form.latest %}
+        <li>{{ label }} <span class="muted">{{ time }}</span></li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}

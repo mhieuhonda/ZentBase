@@ -3,7 +3,7 @@
 //! Theo nguyên tắc API-first, các trang này dựng trên cùng tầng `data` mà
 //! REST API dùng — không có logic nghiệp vụ riêng ở UI.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use sqlx::AssertSqlSafe;
@@ -283,15 +283,6 @@ fn cell_text(v: &serde_json::Value) -> Option<String> {
     }
 }
 
-pub async fn table_page(
-    State(state): State<AppState>,
-    current: CurrentUser,
-    Path(table_id): Path<Uuid>,
-    Query(q): Query<TablePageQuery>,
-) -> Result<Response, AppError> {
-    table_page_inner(&state, &current, table_id, &q, None).await
-}
-
 /// Phần thân dùng chung của trang bảng: vẽ grid, form thêm bản ghi, thùng rác.
 async fn table_page_inner(
     state: &AppState,
@@ -310,7 +301,7 @@ async fn table_page_inner(
         cursor: match (&q.cursor, &q.cursor_id) {
             (Some(cv), Some(cid)) => Uuid::parse_str(cid)
                 .ok()
-                .map(|id| (serde_json::Value::String(cv.clone()), id)),
+                .map(|id| (vec![serde_json::Value::String(cv.clone())], id)),
             _ => None,
         },
         ..Default::default()
@@ -363,11 +354,11 @@ async fn table_page_inner(
         fields: grid,
         headers,
         records: rows,
-        next_cursor: next.map(|(v, id)| {
+        next_cursor: next.map(|(values, id)| {
             (
-                match v {
-                    serde_json::Value::String(s) => s,
-                    other => other.to_string(),
+                match values.first() {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    _ => serde_json::to_string(&values).unwrap_or_default(),
                 },
                 id.to_string(),
             )

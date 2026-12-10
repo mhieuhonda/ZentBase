@@ -15,6 +15,7 @@ mod state;
 mod templates;
 mod views;
 mod web_data;
+mod web_views;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

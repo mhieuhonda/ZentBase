@@ -605,3 +605,465 @@ h1 {
         align-items: stretch;
     }
 }
+
+/* ---- G4: dạng xem dữ liệu (tabs, toolbar, grid, panel, kanban, gallery, calendar, form) ---- */
+
+.view-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+}
+
+.view-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.8rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 0.9rem;
+    font-weight: 550;
+}
+
+.view-tab:hover {
+    background: var(--accent-soft);
+    color: var(--ink);
+}
+
+.view-tab.active {
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink);
+}
+
+.tab-type {
+    font-size: 0.72rem;
+    font-weight: 600;
+    opacity: 0.75;
+}
+
+.view-new {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    margin-left: auto;
+}
+
+.view-new select,
+.view-new input {
+    padding: 0.35rem 0.55rem;
+    font: inherit;
+    font-size: 0.88rem;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--ink);
+}
+
+.view-new input {
+    width: 9.5rem;
+}
+
+.view-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.4rem;
+    margin-bottom: 0.6rem;
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+}
+
+.chip {
+    display: inline-block;
+    padding: 0.12rem 0.6rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+/* Grid: ô sửa trực tiếp */
+
+.grid-wrap {
+    overflow-x: auto;
+    margin: 0.25rem 0 0.75rem;
+}
+
+.grid-table td {
+    max-width: 22rem;
+    overflow-wrap: anywhere;
+}
+
+.grid-table.row-compact td {
+    padding: 0.25rem 0.6rem;
+}
+
+.grid-table.row-tall td {
+    padding: 1rem 0.75rem;
+}
+
+.cell.editable {
+    cursor: pointer;
+    border-radius: 6px;
+}
+
+.cell.editable:hover {
+    background: var(--accent-soft);
+}
+
+.cell.editable:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.group-row td {
+    background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+    font-weight: 650;
+    font-size: 0.85rem;
+    color: var(--accent-strong);
+}
+
+.cell-actions {
+    white-space: nowrap;
+}
+
+.cell-actions .linklike {
+    padding: 0.15rem 0.4rem;
+    font-size: 0.82rem;
+}
+
+.cell-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+}
+
+.cell-form input,
+.cell-form select,
+.cell-form textarea {
+    min-width: 7rem;
+    padding: 0.3rem 0.5rem;
+    font: inherit;
+    font-size: 0.88rem;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+}
+
+.cell-form textarea {
+    flex: 1 1 10rem;
+}
+
+.cell-form .error {
+    margin: 0.25rem 0 0;
+    flex-basis: 100%;
+}
+
+.load-more {
+    margin: 0.4rem 0 1rem;
+}
+
+/* Panel chi tiết bản ghi */
+
+.panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(26rem, 100vw);
+    background: var(--surface);
+    border-left: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    padding: 1.1rem 1.25rem;
+    overflow-y: auto;
+    z-index: 40;
+}
+
+.panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+}
+
+.panel-head h2 {
+    font-size: 1.05rem;
+    margin: 0;
+}
+
+/* Kanban */
+
+.kanban {
+    display: flex;
+    gap: 0.8rem;
+    overflow-x: auto;
+    padding-bottom: 0.75rem;
+    align-items: flex-start;
+}
+
+.kanban-col {
+    flex: 0 0 16rem;
+    background: color-mix(in srgb, var(--accent-soft) 30%, var(--bg));
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0.65rem;
+}
+
+.kanban-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.6rem;
+}
+
+.kanban-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    margin-bottom: 0.5rem;
+}
+
+.kanban-card .muted {
+    margin: 0.15rem 0 0.4rem;
+    font-size: 0.78rem;
+}
+
+.card-label {
+    color: var(--ink);
+    font-weight: 600;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.card-label:hover {
+    color: var(--accent);
+}
+
+/* Gallery */
+
+.gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 0.9rem;
+}
+
+.gallery-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.85rem 0.95rem;
+}
+
+.file-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+/* Calendar */
+
+.cal-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    margin-bottom: 0.8rem;
+}
+
+.cal-wrap {
+    overflow-x: auto;
+    margin-bottom: 0.75rem;
+}
+
+.cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(7.5rem, 1fr));
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    min-width: 44rem;
+}
+
+.cal-weekday {
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 650;
+    text-align: center;
+    padding: 0.35rem 0;
+}
+
+.cal-cell {
+    background: var(--surface);
+    min-height: 5.2rem;
+    padding: 0.35rem 0.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.cal-cell.out {
+    background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+}
+
+.cal-cell.out .cal-daynum {
+    opacity: 0.45;
+}
+
+.cal-cell.today {
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cal-daynum {
+    font-size: 0.75rem;
+    font-weight: 650;
+    color: var(--muted);
+}
+
+.cal-event {
+    font-size: 0.75rem;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    border-radius: 6px;
+    padding: 0.1rem 0.4rem;
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+a.cal-event:hover {
+    text-decoration: underline;
+}
+
+/* Form view + biểu mẫu công khai */
+
+.plain-list {
+    margin: 0.25rem 0 0;
+    padding-left: 1.1rem;
+}
+
+.plain-list li {
+    margin-bottom: 0.2rem;
+}
+
+.check-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-weight: 500;
+}
+
+.form-picks {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.75rem 0.95rem;
+    display: grid;
+    gap: 0.45rem;
+    margin: 0 0 0.9rem;
+}
+
+.form-picks legend {
+    font-size: 0.85rem;
+    font-weight: 650;
+    color: var(--muted);
+    padding: 0 0.35rem;
+}
+
+.hp-field {
+    position: absolute;
+    left: -625rem;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
+/* Chia sẻ công khai */
+
+.share-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    padding: 0.55rem 1rem;
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-size: 0.88rem;
+}
+
+.brand-mini {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #fff;
+    font-family: var(--font-serif);
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+/* Trình cấu hình dạng xem */
+
+.config-form {
+    margin-bottom: 1rem;
+}
+
+.config-form h2 {
+    margin-top: 0.2rem;
+}
+
+.config-form select,
+.config-form input {
+    padding: 0.4rem 0.55rem;
+    font: inherit;
+    font-size: 0.88rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    max-width: 100%;
+}
+
+.config-form select:focus-visible,
+.config-form input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+    .panel {
+        width: 100vw;
+    }
+
+    .view-new {
+        margin-left: 0;
+        width: 100%;
+    }
+
+    .view-new input {
+        flex: 1 1 8rem;
+    }
+
+    .kanban-col {
+        flex: 0 0 13rem;
+    }
+}
