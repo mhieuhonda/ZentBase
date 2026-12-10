@@ -135,9 +135,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Tạo base / bảng / 22 kiểu trường, nhập – sửa – xoá bản ghi qua API; sai kiểu dữ liệu bị từ chối với thông báo rõ.
-- [ ] Formula / lookup / rollup tính đúng trên bộ test cố định.
-- [ ] Thêm 100 nghìn bản ghi vào một bảng, các truy vấn danh sách có phân trang cursor vẫn trả lời dưới 150 ms (bản địa, bộ dữ liệu chuẩn).
+- [x] Tạo base / bảng / 22 kiểu trường, nhập – sửa – xoá bản ghi qua API; sai kiểu dữ liệu bị từ chối với thông báo rõ.
+- [x] Formula / lookup / rollup tính đúng trên bộ test cố định.
+- [x] Thêm 100 nghìn bản ghi vào một bảng, các truy vấn danh sách có phân trang cursor vẫn trả lời dưới 150 ms (bản địa, bộ dữ liệu chuẩn).
 
 ### G4 — Dạng xem dữ liệu
 
