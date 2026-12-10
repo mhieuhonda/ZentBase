@@ -153,9 +153,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Tạo và cấu hình được cả 5 kiểu dạng xem; bộ lọc / nhóm áp dụng đúng trên dữ liệu thật.
-- [ ] Sửa ô trong grid không cần tải lại trang; thao tác lỗi có thông báo và không làm hỏng dữ liệu.
-- [ ] Link chia sẻ chỉ đọc hoạt động và bị chặn đúng khi tắt.
+- [x] Tạo và cấu hình được cả 5 kiểu dạng xem; bộ lọc / nhóm áp dụng đúng trên dữ liệu thật.
+- [x] Sửa ô trong grid không cần tải lại trang; thao tác lỗi có thông báo và không làm hỏng dữ liệu.
+- [x] Link chia sẻ chỉ đọc hoạt động và bị chặn đúng khi tắt.
 
 ### G5 — Tệp & chia sẻ
 
