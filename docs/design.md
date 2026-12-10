@@ -1,0 +1,67 @@
+# Design system ZentBase — tài liệu tham chiếu
+
+Đây là bộ token và thành phần UI dùng chung cho mọi màn hình. Ghi chú này áp dụng cho
+`static/css/app.css` — thêm thành phần mới luôn đi kèm một mục ở đây.
+
+## Token
+
+### Màu (biến CSS trong `:root`)
+
+| Token | Ý nghĩa |
+| --- | --- |
+| `--bg` | Nền trang — giấy ấm (`#f6f5f1`) |
+| `--surface` | Nền thẻ, topbar, ô nhập (`#fffefb`) |
+| `--ink` | Chữ chính (`#22211d`) |
+| `--muted` | Chữ phụ, nhãn (`#726f65`) |
+| `--line` | Đường viền (`#e4e1d7`) |
+| `--accent` | Màu nhấn duy nhất — xanh lục đậm (`#0d7a5c`) |
+| `--accent-strong` | Nhấn đậm hơn cho hover / avatar chữ |
+| `--accent-soft` | Nền nhạt của màu nhấn (hover, badge) |
+| `--danger` | Hành động phá huỷ / lỗi (`#b3402f`) |
+
+Dark mode: đổi giá trị token trong `@media (prefers-color-scheme: dark)` — không viết
+màu trực tiếp vào thành phần. Ngoại lệ duy nhất: `.btn-primary` giữ chữ đậm trên nền
+nhấn ở dark mode (đọc thiết kế trong file CSS).
+
+### Hình dạng và chữ
+
+- `--radius: 12px` cho thẻ, `10px` cho nút/ô nhập, `999px` cho badge/chip.
+- `--shadow`: bóng rất nhẹ, chỉ để tách thẻ khỏi nền; không dùng bóng đậm kiểu "floating".
+- `--font-sans` (ui-sans-serif, system-ui…) cho toàn bộ UI; `--font-serif` (Georgia)
+  chỉ dành cho wordmark "ZentBase" và chữ trong logo.
+- Kích thước chữ dùng `clamp()` để co giãn trên điện thoại; không dùng px cứng cho tiêu đề.
+
+## Bố cục
+
+- **Trang công khai** (login, register): bố cục `.login` — căn giữa dọc, brand phía trên
+  thẻ, thẻ `min(380px, 100%)` viền trên 3px màu nhấn; ở màn hình ≤380px viền nhấn
+  chuyển sang cạnh trái.
+- **Ứng dụng**: `.topbar` sticky (brand bên trái, avatar + đăng xuất bên phải) +
+  `.container` `max-width: 1060px` căn giữa. Nội dung mỗi trang mở đầu bằng `.page-head`.
+- Lưới thẻ: `.grid-cards` — `repeat(auto-fit, minmax(240px, 1fr))`, tự thành một cột
+  trên màn hình nhỏ, không cần media query riêng.
+
+## Thành phần
+
+| Lớp | Dùng cho |
+| --- | --- |
+| `.card` | Thẻ nền; thêm `.pad` khi cần padding nội dung |
+| `.btn-primary` | Hành động chính của biểu mẫu (đầy width trong form) |
+| `.btn-danger` | Hành động phá huỷ (vd: đăng xuất mọi thiết bị) |
+| `.btn-ghost` / `.linklike` | Liên kết hành động nhẹ, nút trông như chữ |
+| `.form label > input` | Ô nhập: nhãn đậm phía trên, viền + focus ring màu nhấn |
+| `.error` / `.note` / `.hint` | Thông báo lỗi (đỏ nhạt), ghi chú nhấn, gợi ý nhỏ |
+| `.badge` / `.badge-accent` | Nhãn trạng thái; `.badge-accent` cho "Thiết bị này" |
+| `.table` (+ `.table-wrap`) | Bảng dữ liệu; `.table-wrap` cho cuộn ngang trên mobile |
+| `.kv` | Danh sách thuộc tính hai cột (nhãn muted / giá trị đậm) |
+| `.avatar` | Chấm tròn chữ cái đại diện người dùng |
+| `.inline-form` | Form nhúng trong dòng (nút đăng xuất ở topbar) |
+
+## Quy tắc
+
+1. Một màu nhấn duy nhất; màu sắc không dùng để trang trí, chỉ để chỉ hướng tương tác.
+2. Không gradient, không glassmorphism, không đổ bóng đậm — độ sâu chỉ từ viền và bóng rất nhẹ.
+3. Mọi nút và ô nhập phải có trạng thái `:focus-visible` rõ ràng.
+4. Bảng luôn nằm trong `.table-wrap`; biểu mẫu luôn một cột nhãn phía trên (không nhãn ngang).
+5. Chuyển động chỉ ở mức hover/active 0.15s và bị tắt khi `prefers-reduced-motion`.
+6. Mọi màn hình mới phải thử ở 390px (điện thoại), 768px (tablet) và 1280px (desktop).
