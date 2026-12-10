@@ -9,7 +9,7 @@ Tài liệu này mô tả trình tự phát triển đầy đủ và tiêu chí 
 - **Một nơi cho cả tệp và dữ liệu.** Người dùng upload tài liệu, chia sẻ cho đồng nghiệp, đồng thời quản lý các bảng dữ liệu (kho, dự án, nhân sự, thống kê…) ngay trên cùng giao diện; bản ghi dữ liệu và tệp đính kèm liên kết chặt với nhau thay vì sống ở hai thế giới riêng.
 - **Đơn giản khi vận hành.** Một binary Rust, một PostgreSQL, một thư mục tệp (hoặc kho S3-compatible). Không cần dàn dựng hàng chục container để có một hệ thống dùng được.
 - **Nhanh và nhẹ.** Giao diện render phía server (Askama + HTMX), không framework SPA; thao tác phản hồi cục bộ, tải nhẹ, dùng tốt trên mạng di động và máy tính cấu hình thấp.
-- **Bảo mật mặc định.** Đăng nhập chỉ qua Google (OAuth 2.0 / OIDC), hệ thống không lưu và không xử lý mật khẩu cục bộ, không có đường dò mật khẩu để khai thác.
+- **Bảo mật mặc định.** Đăng nhập bằng tên người dùng / email và mật khẩu; mật khẩu được băm Argon2id, không bao giờ lưu hoặc ghi log dạng thô; phiên đăng nhập được quản lý chặt trong cơ sở dữ liệu.
 - **Phân quyền xuyên suốt.** Mọi tài nguyên — base, bảng, dạng xem, tệp, thư mục — nằm trong một mô hình quyền thống nhất, được kiểm tra tập trung ở một tầng duy nhất của mã nguồn.
 
 ## 2. Phạm vi của bản 1.0
@@ -19,7 +19,7 @@ Tài liệu này mô tả trình tự phát triển đầy đủ và tiêu chí 
 - Quản lý tệp: upload kể cả tệp lớn (chia khối), cây thư mục, chia sẻ bằng đường link, thùng rác, phiên bản, xem trước (preview).
 - Quản lý dữ liệu: base, bảng, khoảng 20 kiểu trường, dạng xem grid / kanban / gallery / calendar / form, bộ lọc – sắp xếp – nhóm.
 - Liên kết hai thế giới: trường attachment trong bảng dùng chung hạ tầng tệp; bình luận và dòng thời gian hoạt động cho cả bản ghi và tệp.
-- Đăng nhập Google, phân quyền RBAC hai tầng (toàn cục + theo tài nguyên), nhật ký kiểm tra (audit log).
+- Đăng ký / đăng nhập bằng tên người dùng, email và mật khẩu (Argon2id), phân quyền RBAC hai tầng (toàn cục + theo tài nguyên), nhật ký kiểm tra (audit log).
 - REST API đầy đủ kèm API token, webhook, nhập CSV / XLSX / JSON, xuất CSV / XLSX.
 - Ứng dụng kèm theo: Notes, Calendar, Photos — phát triển sau phần lõi nhưng nằm trong 1.0.
 - Giao diện tiếng Việt và tiếng Anh, dark mode, tối ưu cho cả điện thoại và máy tính.
@@ -79,24 +79,27 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 - [ ] `/health` phản ánh đúng trạng thái kết nối PostgreSQL.
 - [ ] Design system có bộ token (màu, khoảng cách, chữ) và ít nhất các thành phần: nút, ô nhập, thẻ, biểu mẫu — dùng lại được ở mọi màn hình sau.
 
-### G1 — Đăng nhập Google & quản lý phiên
+### G1 — Đăng nhập / đăng ký bằng biểu mẫu & quản lý phiên
 
-**Mục tiêu:** chỉ có một cổng đăng nhập — Google — và nó hoạt động an toàn từ ngày đầu.
+**Mục tiêu:** cổng vào duy nhất của hệ thống là biểu mẫu tên người dùng / email + mật khẩu, hoạt động an toàn ngay từ ngày đầu.
 
 **Công việc chính:**
 
-- OAuth 2.0 / OIDC với Google: endpoint `/auth/google` (bắt đầu luồng) và `/auth/google/callback`, chống CSRF bằng state parameter, chỉ tiếp nhận email đã xác thực của Google.
-- Quản lý phiên: session lưu DB, cookie `HttpOnly` / `SameSite=Lax` / `Secure`, xoay cookie sau đăng nhập, hết hạn theo thời gian không hoạt động.
+- Đăng ký tài khoản: tên người dùng (duy nhất, không phân biệt hoa thường), email (duy nhất), mật khẩu; mật khẩu băm bằng Argon2id; chính sách mật khẩu theo chiều dài, chặn danh sách mật khẩu phổ biến.
+- Đăng nhập bằng tên người dùng hoặc email + mật khẩu; thông báo lỗi không phân biệt sai tài khoản hay sai mật khẩu để tránh dò tài khoản, thời gian phản hồi được cân bằng khi tài khoản không tồn tại.
+- Quản lý phiên: session lưu DB, cookie `HttpOnly` / `SameSite=Lax` / `Secure` (bật khi chạy HTTPS), gia hạn trượt theo hoạt động, phiên hết hạn được dọn dẹp.
 - Người dùng đầu tiên của hệ thống tự trở thành chủ sở hữu (bootstrap admin); những người sau vào theo vai mặc định cấu hình được.
-- Trang tài khoản cá nhân: ảnh đại diện, tên hiển thị, ngôn ngữ; đăng xuất khỏi thiết bị hiện tại và "đăng xuất mọi thiết bị" (thu hồi toàn bộ phiên).
-- Kiểm duyệt phiên định kỳ: phiên hết hạn bị dọn; khi tài khoản Google bị vô hiệu, phiên tương ứng bị từ chối ở lần xác thực lại.
-- Chặn dò quấy rối: giới hạn tỷ lệ (rate limit) trên luồng đăng nhập.
+- Trang tài khoản cá nhân: thông tin cơ bản, danh sách phiên đang hoạt động (thiết bị, thời gian), đăng xuất thiết bị hiện tại và "đăng xuất mọi thiết bị".
+- Đổi mật khẩu: yêu cầu mật khẩu hiện tại, thu hồi toàn bộ phiên khác sau khi đổi.
+- Chặn dò quấy rối: giới hạn tỷ lệ theo IP trên cả đăng nhập và đăng ký.
+- Audit log cho toàn bộ luồng xác thực: đăng ký, đăng nhập thành công / thất bại, đăng xuất, đổi mật khẩu, phiên bị thu hồi.
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Đăng nhập – đăng xuất bằng Google chạy được trên môi trường thật, kèm audit log cho đăng nhập thành công / thất bại.
-- [ ] Không còn bất kỳ đường đăng nhập nào khác trong hệ thống (không mật khẩu, không OTP email).
-- [ ] Người dùng đầu tiên nhận vai owner; phiên bị thu hồi đúng khi đăng xuất mọi thiết bị.
+- [ ] Đăng ký → đăng nhập → đăng xuất chạy được trên môi trường thật; người dùng đầu tiên nhận vai owner.
+- [ ] Mật khẩu chỉ tồn tại dưới dạng băm Argon2id; mật khẩu yếu hoặc phổ biến bị từ chối với thông báo rõ.
+- [ ] Phiên bị thu hồi đúng khi đăng xuất mọi thiết bị và sau khi đổi mật khẩu.
+- [ ] Rate limit chặn được dò mật khẩu máy móc; audit log ghi đủ luồng xác thực.
 
 ### G2 — Hệ phân quyền đầy đủ
 
@@ -286,7 +289,7 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 **Công việc chính:**
 
 - i18n tiếng Việt + tiếng Anh đầy đủ (không còn chuỗi cứng), dark mode hoàn thiện, rà soát UI trên danh sách máy thật (điện thoại cỡ nhỏ, tablet, desktop).
-- Tài liệu tự host: cài đặt, cấu hình Google OAuth từng bước, sao lưu / khôi phục, nâng cấp, xử lý sự cố.
+- Tài liệu tự host: cài đặt, cấu hình ban đầu, sao lưu / khôi phục, nâng cấp, xử lý sự cố.
 - Công cụ chuyển dữ liệu: nhập base từ NocoDB cũ (metadata + dữ liệu), nhập tệp từ Nextcloud cũ (kèm cấu trúc thư mục và link chia sẻ chính).
 - Ảnh multi-arch (amd64 / arm64), demo data generator để thử nhanh, trang so sánh ngắn cho người mới.
 
