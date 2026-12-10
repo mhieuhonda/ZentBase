@@ -258,6 +258,8 @@ pub async fn create_table(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    // Bảng mới có ngay một view lưới mặc định để mở được từ G4.
+    crate::views::create_default_grid_view(pool, table_id).await?;
     Ok(table_id)
 }
 
@@ -430,33 +432,275 @@ pub struct RecordOut {
     pub modified_at: String,
 }
 
-/// Điều kiện danh sách bản ghi: cursor + sắp xếp.
+/// Một điều kiện lọc dạng chồng: trường + toán tử + giá trị (xem views.rs cho
+/// danh sách toán tử hợp lệ theo kiểu trường).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FilterCond {
+    pub field: String,
+    pub op: String,
+    pub value: Value,
+}
+
+/// Một mức sắp xếp trong stack của view; cuối luôn là id làm khóa phụ ổn định.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SortSpec {
+    pub field: String,
+    #[serde(default = "default_sort_dir")]
+    pub dir: String,
+}
+
+fn default_sort_dir() -> String {
+    "asc".into()
+}
+
+/// Điều kiện danh sách bản ghi: sắp xếp chồng + lọc chồng + cursor.
 pub struct ListParams {
-    pub sort_field: String,
-    pub sort_desc: bool,
+    /// Stack sắp xếp; rỗng thì lấy created_at desc.
+    pub sorts: Vec<SortSpec>,
     pub limit: i64,
-    /// Con trỏ của dòng cuối trang trước: (giá trị sắp xếp, id).
-    pub cursor: Option<(Value, Uuid)>,
+    /// Con trỏ của dòng cuối khối trước: giá trị các cột sắp xếp theo thứ tự + id.
+    pub cursor: Option<(Vec<Value>, Uuid)>,
     /// Chỉ lấy thùng rác thay vì bản ghi sống.
     pub trashed: bool,
     /// Lọc theo giá trị trường chính chứa chuỗi (tìm kiếm nhanh).
     pub search: Option<String>,
+    /// Bộ lọc dạng chồng (AND), áp cùng lúc với `search`.
+    pub filters: Vec<FilterCond>,
 }
 
 impl Default for ListParams {
     fn default() -> Self {
         Self {
-            sort_field: "created_at".into(),
-            sort_desc: true,
+            sorts: vec![SortSpec {
+                field: "created_at".into(),
+                dir: "desc".into(),
+            }],
             limit: 100,
             cursor: None,
             trashed: false,
             search: None,
+            filters: vec![],
         }
     }
 }
 
-/// Cột vật lý dùng để sắp xếp / cursor: ánh xạ tên逻辑 sang cột thật.
+impl ListParams {
+    /// Stack sắp xếp hiệu dụng: luôn có ít nhất một mức + id ở cuối.
+    fn effective_sorts(&self, schema: &TableSchema) -> Result<Vec<SortSpec>, AppError> {
+        let base = if self.sorts.is_empty() {
+            vec![SortSpec {
+                field: "created_at".into(),
+                dir: "desc".into(),
+            }]
+        } else {
+            self.sorts.clone()
+        };
+        for s in &base {
+            sort_column(schema, &s.field)?;
+        }
+        Ok(base)
+    }
+}
+
+/// Biểu thức cột vật lý dùng trong lọc theo kiểu trường.
+enum FilterCol {
+    /// Cột riêng f_<key>, kèm kiểu Postgres để cast giá trị bind.
+    Own { col: String, pg_type: &'static str },
+    /// Cột hệ thống của bảng (created_at, seq, created_by…).
+    System { col: String, pg_type: &'static str },
+    /// data->>'key' — so sánh dạng text.
+    JsonText(String),
+    /// data->'key' — so sánh trực tiếp giá trị JSON (mảng, số).
+    JsonValue(String),
+}
+
+fn filter_col(schema: &TableSchema, key: &str) -> Result<FilterCol, String> {
+    let f = schema
+        .field(key)
+        .ok_or_else(|| format!("trường lọc {key} không tồn tại"))?;
+    let col = fields::column_name(&f.key);
+    Ok(match f.field_type.as_str() {
+        "single_line" | "long_text" => FilterCol::Own {
+            col,
+            pg_type: "text",
+        },
+        "number" => FilterCol::Own {
+            col,
+            pg_type: "bigint",
+        },
+        "decimal" | "currency" | "percent" | "duration" => FilterCol::Own {
+            col,
+            pg_type: "float8",
+        },
+        "date" => FilterCol::Own {
+            col,
+            pg_type: "date",
+        },
+        "datetime" => FilterCol::Own {
+            col,
+            pg_type: "timestamptz",
+        },
+        "checkbox" => FilterCol::Own {
+            col,
+            pg_type: "boolean",
+        },
+        "user" => FilterCol::Own {
+            col,
+            pg_type: "uuid",
+        },
+        "auto_number" => FilterCol::System {
+            col: "seq".into(),
+            pg_type: "bigint",
+        },
+        "created_time" => FilterCol::System {
+            col: "created_at".into(),
+            pg_type: "timestamptz",
+        },
+        "modified_time" => FilterCol::System {
+            col: "modified_at".into(),
+            pg_type: "timestamptz",
+        },
+        "created_by" => FilterCol::System {
+            col: "created_by".into(),
+            pg_type: "uuid",
+        },
+        "modified_by" => FilterCol::System {
+            col: "modified_by".into(),
+            pg_type: "uuid",
+        },
+        "single_select" | "formula" | "rollup" => {
+            FilterCol::JsonText(format!("data->>'{}'", f.key))
+        }
+        "multi_select" | "lookup" | "attachment" | "link_to_record" => {
+            FilterCol::JsonValue(format!("data->'{}'", f.key))
+        }
+        other => return Err(format!("kiểu trường {other} không hỗ trợ lọc")),
+    })
+}
+
+/// Sinh điều kiện SQL tham số hoá cho một điều kiện lọc; giá trị bind được
+/// đẩy vào `binds`, placeholder lấy số theo vị trí trong đó.
+/// Gọi views::validate_filter_cond trước để chắc chắn cặp (op, value) hợp lệ.
+fn filter_condition(
+    schema: &TableSchema,
+    cond: &FilterCond,
+    binds: &mut Vec<Value>,
+) -> Result<String, String> {
+    let col = filter_col(schema, &cond.field)?;
+    let param = |v: Value, binds: &mut Vec<Value>| -> String {
+        binds.push(v);
+        format!("${}", binds.len())
+    };
+    Ok(match (&col, cond.op.as_str()) {
+        // Text trên JSONB (select / formula / rollup): so sánh dạng chuỗi.
+        (FilterCol::JsonText(col), "eq") => {
+            let p = param(cond.value.clone(), binds);
+            format!("{col} = {p}")
+        }
+        (FilterCol::JsonText(col), "neq") => {
+            let p = param(cond.value.clone(), binds);
+            format!("{col} is distinct from {p}")
+        }
+        (FilterCol::JsonText(col), "contains" | "not_contains" | "starts_with") => {
+            let p = param(cond.value.clone(), binds);
+            let pat = if cond.op == "starts_with" {
+                format!("{p} || '%'")
+            } else {
+                format!("'%' || {p} || '%'")
+            };
+            let neg = if cond.op == "not_contains" {
+                "not "
+            } else {
+                ""
+            };
+            format!("coalesce({col}, '') {neg}ilike {pat}")
+        }
+        (
+            FilterCol::Own { col, pg_type } | FilterCol::System { col, pg_type },
+            "contains" | "not_contains" | "starts_with",
+        ) => {
+            let p = param(cond.value.clone(), binds);
+            let pat = if cond.op == "starts_with" {
+                format!("{p} || '%'")
+            } else {
+                format!("'%' || {p} || '%'")
+            };
+            let neg = if cond.op == "not_contains" {
+                "not "
+            } else {
+                ""
+            };
+            format!("coalesce({col}::{pg_type}::text, '') {neg}ilike {pat}")
+        }
+        // So sánh trực tiếp trên cột (text / số / ngày / uuid).
+        (
+            FilterCol::Own { col, pg_type } | FilterCol::System { col, pg_type },
+            "eq" | "neq" | "gt" | "gte" | "lt" | "lte",
+        ) => {
+            let p = param(cond.value.clone(), binds);
+            let op = match cond.op.as_str() {
+                "eq" => "=",
+                "neq" => "is distinct from",
+                "gt" => ">",
+                "gte" => ">=",
+                "lt" => "<",
+                _ => "<=",
+            };
+            format!("{col} {op} {p}::{pg_type}")
+        }
+        (FilterCol::JsonText(col), "is_empty") => format!("({col} is null or {col} = '')"),
+        (FilterCol::JsonText(col), "is_not_empty") => {
+            format!("({col} is not null and {col} <> '')")
+        }
+        // Ngày: trước / sau / trong khoảng.
+        (
+            FilterCol::Own { col, pg_type } | FilterCol::System { col, pg_type },
+            "before" | "after" | "on_or_before" | "on_or_after",
+        ) => {
+            let p = param(cond.value.clone(), binds);
+            let op = match cond.op.as_str() {
+                "before" => "<",
+                "after" => ">",
+                "on_or_before" => "<=",
+                _ => ">=",
+            };
+            format!("{col} {op} {p}::{pg_type}")
+        }
+        // Checkbox: null coi như chưa chọn.
+        (FilterCol::Own { col, .. }, "is_true") => format!("{col} is true"),
+        (FilterCol::Own { col, .. }, "is_false") => format!("({col} is false or {col} is null)"),
+        // Mảng JSONB (multi select / lookup / attachment / link).
+        (FilterCol::JsonValue(col), "has") => {
+            let p = param(cond.value.clone(), binds);
+            format!("{col} @> to_jsonb({p}::text)")
+        }
+        (FilterCol::JsonValue(col), "not_has") => {
+            let p = param(cond.value.clone(), binds);
+            format!("not coalesce({col}, '[]'::jsonb) @> to_jsonb({p}::text)")
+        }
+        // Rỗng / không rỗng theo kiểu cột.
+        (FilterCol::Own { col, .. } | FilterCol::System { col, .. }, "is_empty") => {
+            format!("{col} is null")
+        }
+        (FilterCol::Own { col, .. } | FilterCol::System { col, .. }, "is_not_empty") => {
+            format!("{col} is not null")
+        }
+        (FilterCol::JsonValue(col), "is_empty") => {
+            format!("coalesce(jsonb_array_length({col}), 0) = 0")
+        }
+        (FilterCol::JsonValue(col), "is_not_empty") => {
+            format!("coalesce(jsonb_array_length({col}), 0) > 0")
+        }
+        _ => {
+            return Err(format!(
+                "toán tử {} không dùng được cho trường {}",
+                cond.op, cond.field
+            ))
+        }
+    })
+}
+
+/// Cột vật lý dùng để sắp xếp / cursor: ánh xạ tên logic sang cột thật.
 fn sort_column(schema: &TableSchema, key: &str) -> Result<String, AppError> {
     match key {
         "created_at" | "modified_at" | "seq" | "id" => Ok(key.to_owned()),
@@ -571,6 +815,22 @@ fn pack_record(
 
 /// Kiểm tra dữ liệu ghi: chỉ nhận key là trường hợp lệ, không nhận trường tự sinh.
 fn validate_write(schema: &TableSchema, data: &Value) -> Result<Map<String, Value>, AppError> {
+    let clean = validate_patch(schema, data)?;
+    // Trường bắt buộc không gửi lên cũng tính là thiếu.
+    for f in &schema.fields {
+        if f.required && !clean.contains_key(&f.key) {
+            return Err(AppError(anyhow::anyhow!(
+                "trường {} là bắt buộc, không được để trống",
+                f.key
+            )));
+        }
+    }
+    Ok(clean)
+}
+
+/// Kiểm tra bản vá một phần (G4: sửa ô / panel): mỗi trường gửi lên đều phải
+/// hợp lệ, nhưng không bắt buộc gửi đủ trường bắt buộc như khi tạo mới.
+pub fn validate_patch(schema: &TableSchema, data: &Value) -> Result<Map<String, Value>, AppError> {
     let obj = data
         .as_object()
         .ok_or_else(|| AppError(anyhow::anyhow!("dữ liệu bản ghi cần là đối tượng")))?;
@@ -582,15 +842,6 @@ fn validate_write(schema: &TableSchema, data: &Value) -> Result<Map<String, Valu
         fields::validate_value(key, &f.field_type, &f.config, value, f.required)
             .map_err(|e| AppError(anyhow::anyhow!(e)))?;
         clean.insert(key.clone(), value.clone());
-    }
-    // Trường bắt buộc không gửi lên cũng tính là thiếu.
-    for f in &schema.fields {
-        if f.required && !clean.contains_key(&f.key) {
-            return Err(AppError(anyhow::anyhow!(
-                "trường {} là bắt buộc, không được để trống",
-                f.key
-            )));
-        }
     }
     Ok(clean)
 }
@@ -717,7 +968,8 @@ pub async fn insert_record(
     }
     get_record(pool, schema, id)
         .await?
-        .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi vừa tạo không tìm thấy")))
+        .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi vừa tạo không tìm thấy")))?;
+    finalize_computed(pool, schema, id).await
 }
 
 pub async fn update_record(
@@ -727,7 +979,8 @@ pub async fn update_record(
     id: Uuid,
     data: &Value,
 ) -> Result<RecordOut, AppError> {
-    let clean = validate_write(schema, data)?;
+    // G4: bản vá một phần — chỉ các trường gửi lên mới được đổi.
+    let clean = validate_patch(schema, data)?;
     let physical = &schema.table.physical_name;
     let split = split_write(schema, &clean);
 
@@ -771,12 +1024,14 @@ pub async fn update_record(
     for v in &ordered_binds {
         query = bind_col(query, v);
     }
-    let rows = query
+    // execute + rows_affected: UPDATE không RETURNING không trả dòng nào,
+    // fetch_optional sẽ báo None ngay cả khi đã ghi thành công.
+    let result = query
         .bind(id)
-        .fetch_optional(pool)
+        .execute(pool)
         .await
         .map_err(|e| map_db_error(e, "sửa bản ghi"))?;
-    if rows.is_none() {
+    if result.rows_affected() == 0 {
         return Err(AppError(anyhow::anyhow!(
             "bản ghi không tồn tại hoặc đã bị xoá"
         )));
@@ -807,7 +1062,42 @@ pub async fn update_record(
     }
     get_record(pool, schema, id)
         .await?
-        .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi không tìm thấy sau khi sửa")))
+        .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi không tìm thấy sau khi sửa")))?;
+    finalize_computed(pool, schema, id).await
+}
+
+/// Tính lại các trường formula cho một bản ghi vừa ghi (G4: grid phải hiển thị
+/// giá trị mới ngay sau khi sửa ô, không chờ gọi recompute tay).
+async fn finalize_computed(
+    pool: &PgPool,
+    schema: &TableSchema,
+    id: Uuid,
+) -> Result<RecordOut, AppError> {
+    let Some(rec) = get_record(pool, schema, id).await? else {
+        return Err(AppError(anyhow::anyhow!("bản ghi không tìm thấy")));
+    };
+    let mut patch = Map::new();
+    for f in &schema.fields {
+        if f.field_type != "formula" {
+            continue;
+        }
+        let Some(expr_str) = f.config.get("expression").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Ok(expr) = crate::compute::parse_formula(expr_str) {
+            if let Ok(v) = crate::compute::compute_formula(&expr, &rec.data, schema) {
+                patch.insert(f.key.clone(), v);
+            }
+        }
+    }
+    let mut rec = rec;
+    if !patch.is_empty() {
+        update_computed(pool, schema, id, &Value::Object(patch.clone())).await?;
+        for (k, v) in patch {
+            rec.data.insert(k, v);
+        }
+    }
+    Ok(rec)
 }
 
 fn map_db_error(e: sqlx::Error, what: &str) -> AppError {
@@ -833,17 +1123,14 @@ pub async fn get_record(
     Ok(Some(row_to_record(schema, row)))
 }
 
-/// Đọc danh sách bản ghi: phân trang cursor + sắp xếp ổn định (khóa phụ id).
+/// Đọc danh sách bản ghi: lọc chồng + sắp xếp chồng + phân trang cursor ổn định.
 pub async fn list_records(
     pool: &PgPool,
     schema: &TableSchema,
     params: &ListParams,
-) -> Result<(Vec<RecordOut>, Option<(Value, Uuid)>), AppError> {
+) -> Result<(Vec<RecordOut>, Option<(Vec<Value>, Uuid)>), AppError> {
     let physical = &schema.table.physical_name;
-    let sort_col = sort_column(schema, &params.sort_field)?;
-    let dir = if params.sort_desc { "desc" } else { "asc" };
-    // Sắp xếp ổn định: khóa chính là cột sắp xếp, khóa phụ luôn là id.
-    let order = format!("{sort_col} {dir}, id {dir}");
+    let sorts = params.effective_sorts(schema)?;
 
     let mut where_parts: Vec<String> = vec![if params.trashed {
         "deleted_at is not null".into()
@@ -858,23 +1145,53 @@ pub async fn list_records(
             primary_expr(schema)
         ));
     }
-    if let Some((cv, cid)) = &params.cursor {
-        binds.push(cv.clone());
-        binds.push(Value::String(cid.to_string()));
-        let cmp = if params.sort_desc { "<" } else { ">" };
-        // Cast chuỗi cursor sang đúng kiểu cột sắp xếp trước khi so sánh;
-        // giá trị số hoặc boolean đi thẳng không cần cast chuỗi trung gian.
-        let n = binds.len();
-        let cv_param = match cv {
-            Value::String(_) => format!(
-                "${}::text::{}",
-                n - 1,
-                cursor_cast(schema, &params.sort_field)
-            ),
-            _ => format!("${}", n - 1),
-        };
-        where_parts.push(format!("({sort_col}, id) {cmp} ({cv_param}, ${}::uuid)", n));
+    // Bộ lọc dạng chồng: mỗi điều kiện một SQL tham số hoá, AND với nhau.
+    for cond in &params.filters {
+        let sql =
+            filter_condition(schema, cond, &mut binds).map_err(|e| AppError(anyhow::anyhow!(e)))?;
+        where_parts.push(sql);
     }
+    // Con trỏ: loại bỏ các dòng từ cursor trở về trước bằng so sánh từ điển
+    // (c1 op v1 or (c1 = v1 and (c2 op v2 or … id > vid))) theo hướng từng cột.
+    if let Some((values, rid)) = &params.cursor {
+        if values.len() == sorts.len() {
+            let base = binds.len();
+            for v in values {
+                binds.push(v.clone());
+            }
+            binds.push(Value::String(rid.to_string()));
+            // Placeholder cho vị trí i, cast chuỗi qua text trước khi sang kiểu cột.
+            let ph = |i: usize| -> String {
+                let idx = base + i + 1;
+                match &binds[idx - 1] {
+                    Value::String(_) => {
+                        format!("${idx}::text::{}", sort_cast(schema, &sorts[i].field))
+                    }
+                    _ => format!("${idx}::{}", sort_cast(schema, &sorts[i].field)),
+                }
+            };
+            let id_ph = format!("${}::uuid", base + sorts.len() + 1);
+            let mut chain = format!("id > {id_ph}");
+            for i in (0..sorts.len()).rev() {
+                let col = sort_column(schema, &sorts[i].field)?;
+                let cmp = if sorts[i].dir == "desc" { "<" } else { ">" };
+                let p = ph(i);
+                chain = format!("({col} {cmp} {p} or ({col} = {p} and {chain}))");
+            }
+            where_parts.push(format!("not {chain}"));
+        }
+    }
+    // Sắp xếp ổn định: các mức theo thứ tự, id luôn là khóa phụ cuối.
+    let mut order_parts: Vec<String> = vec![];
+    for s in &sorts {
+        let col = sort_column(schema, &s.field)?;
+        order_parts.push(format!(
+            "{col} {}",
+            if s.dir == "desc" { "desc" } else { "asc" }
+        ));
+    }
+    order_parts.push("id".into());
+    let order = order_parts.join(", ");
     let sql = format!(
         "{} where {} order by {} limit {}",
         record_select(schema, physical),
@@ -892,9 +1209,15 @@ pub async fn list_records(
         .map_err(|e| map_db_error(e, "liệt kê bản ghi"))?;
     let records: Vec<RecordOut> = rows.into_iter().map(|r| row_to_record(schema, r)).collect();
     let next = if records.len() as i64 == params.limit {
-        records
-            .last()
-            .map(|r| (record_sort_value(schema, r, &params.sort_field), r.id))
+        records.last().map(|r| {
+            (
+                sorts
+                    .iter()
+                    .map(|s| record_sort_value(schema, r, &s.field))
+                    .collect(),
+                r.id,
+            )
+        })
     } else {
         None
     };
@@ -931,17 +1254,21 @@ fn primary_expr(schema: &TableSchema) -> String {
         .unwrap_or_else(|| "id::text".into())
 }
 
-/// Cast giá trị cursor theo kiểu cột sắp xếp.
-fn cursor_cast(schema: &TableSchema, key: &str) -> &'static str {
-    let f = schema.field(key);
-    match f.map(|f| f.field_type.as_str()) {
-        Some("number") | Some("auto_number") => "bigint",
-        Some("decimal" | "currency" | "percent" | "duration") => "float8",
-        Some("date") => "date",
-        Some("datetime") | Some("created_time" | "modified_time") => "timestamptz",
-        Some("checkbox") => "boolean",
-        Some("user" | "created_by" | "modified_by") => "uuid",
-        _ => "text",
+/// Kiểu Postgres dùng cast giá trị cursor theo cột sắp xếp; bao gồm cả cột hệ thống.
+fn sort_cast(schema: &TableSchema, key: &str) -> &'static str {
+    match key {
+        "created_at" | "modified_at" => "timestamptz",
+        "seq" => "bigint",
+        "id" => "uuid",
+        _ => match schema.field(key).map(|f| f.field_type.as_str()) {
+            Some("number") | Some("auto_number") => "bigint",
+            Some("decimal" | "currency" | "percent" | "duration") => "float8",
+            Some("date") => "date",
+            Some("datetime") | Some("created_time" | "modified_time") => "timestamptz",
+            Some("checkbox") => "boolean",
+            Some("user" | "created_by" | "modified_by") => "uuid",
+            _ => "text",
+        },
     }
 }
 
@@ -1052,4 +1379,106 @@ pub async fn update_computed(
         return Err(AppError(anyhow::anyhow!("bản ghi không tồn tại")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod g4_filter_tests {
+    use super::*;
+
+    fn schema() -> TableSchema {
+        let field = |key: &str, t: &str, config: Value| FieldRow {
+            id: Uuid::new_v4(),
+            table_id: Uuid::nil(),
+            key: key.into(),
+            name: key.into(),
+            field_type: t.into(),
+            config,
+            is_primary: false,
+            required: false,
+            position: 0,
+        };
+        TableSchema {
+            table: TableRow {
+                id: Uuid::nil(),
+                base_id: Uuid::nil(),
+                name: "T".into(),
+                physical_name: "rec_x".into(),
+            },
+            fields: vec![
+                FieldRow {
+                    is_primary: true,
+                    ..field("ten", "single_line", json_default())
+                },
+                field("sl", "number", json_default()),
+                field(
+                    "tt",
+                    "single_select",
+                    serde_json::json!({"options": ["a", "b"]}),
+                ),
+                field(
+                    "nhan",
+                    "multi_select",
+                    serde_json::json!({"options": ["x"]}),
+                ),
+                field("ngay", "date", json_default()),
+                field("gio", "datetime", json_default()),
+                field("check", "checkbox", json_default()),
+            ],
+        }
+    }
+
+    fn json_default() -> Value {
+        serde_json::json!({})
+    }
+
+    fn cond(field: &str, op: &str, value: Value) -> FilterCond {
+        FilterCond {
+            field: field.into(),
+            op: op.into(),
+            value,
+        }
+    }
+
+    fn sql_of(field: &str, op: &str, value: Value) -> String {
+        let s = schema();
+        let mut binds = vec![];
+        filter_condition(&s, &cond(field, op, value), &mut binds).unwrap()
+    }
+
+    #[test]
+    fn comparison_ops_map_to_sql_operators() {
+        // Bug từng bị: op key "gte" nối thẳng vào SQL thay vì ">=".
+        assert!(sql_of("sl", "gte", serde_json::json!(30)).contains(">="));
+        assert!(sql_of("sl", "gt", serde_json::json!(30)).contains(">"));
+        assert!(sql_of("sl", "lt", serde_json::json!(30)).contains("<"));
+        assert!(sql_of("sl", "lte", serde_json::json!(30)).contains("<="));
+        assert!(sql_of("sl", "eq", serde_json::json!(30)).contains("="));
+        let neq = sql_of("sl", "neq", serde_json::json!(30));
+        assert!(neq.contains("is distinct from"));
+    }
+
+    #[test]
+    fn date_and_datetime_filters_cast_params() {
+        assert!(sql_of("ngay", "after", serde_json::json!("2026-12-31")).contains("::date"));
+        assert!(
+            sql_of("gio", "before", serde_json::json!("2026-12-31T09:00:00Z"))
+                .contains("::timestamptz")
+        );
+    }
+
+    #[test]
+    fn select_and_multi_filters_use_jsonb() {
+        assert!(sql_of("tt", "eq", serde_json::json!("a")).contains("data->>'tt'"));
+        let has = sql_of("nhan", "has", serde_json::json!("x"));
+        assert!(has.contains("data->'nhan'") && has.contains("@>"));
+        let empty = sql_of("nhan", "is_empty", serde_json::json!(null));
+        assert!(empty.contains("jsonb_array_length"));
+    }
+
+    #[test]
+    fn checkbox_and_text_ops() {
+        assert!(sql_of("check", "is_true", serde_json::json!(null)).contains("is true"));
+        assert!(sql_of("ten", "contains", serde_json::json!("gạo")).contains("ilike"));
+        assert!(sql_of("ten", "is_empty", serde_json::json!(null)).contains("is null"));
+    }
 }

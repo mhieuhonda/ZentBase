@@ -152,6 +152,21 @@ impl PermKey for BaseCreate {
     const KEY: &'static str = BASE_CREATE;
 }
 
+pub struct RecordEdit;
+impl PermKey for RecordEdit {
+    const KEY: &'static str = RECORD_EDIT;
+}
+
+pub struct ShareCreate;
+impl PermKey for ShareCreate {
+    const KEY: &'static str = SHARE_CREATE;
+}
+
+pub struct BaseAdmin;
+impl PermKey for BaseAdmin {
+    const KEY: &'static str = BASE_ADMIN;
+}
+
 impl<P: PermKey> FromRequestParts<AppState> for Access<P> {
     type Rejection = Response;
 
@@ -193,6 +208,8 @@ pub enum DenyReason {
     OwnerImmutable,
     /// Chỉ owner mới được trao vai owner cho người khác.
     OwnerGrantRequired,
+    /// Dạng xem bị khóa cấu hình: chỉ admin (base.admin) được sửa.
+    ViewLocked,
 }
 
 impl DenyReason {
@@ -200,6 +217,7 @@ impl DenyReason {
         match self {
             DenyReason::OwnerImmutable => "owner_immutable",
             DenyReason::OwnerGrantRequired => "owner_grant_required",
+            DenyReason::ViewLocked => "view_locked",
         }
     }
 }
@@ -283,7 +301,7 @@ pub fn action_label(action: &str) -> &str {
         .unwrap_or(action)
 }
 
-/// Danh sách hành động cho bộ lọc trang audit (theo thứ tự nhóm xác thực → thành viên → truy cập).
+/// Danh sách hành động cho bộ lọc trang audit (theo thứ tự nhóm xác thực → thành viên → truy cập → dữ liệu).
 pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("auth.login", "Đăng nhập"),
     ("auth.login_failed", "Đăng nhập thất bại"),
@@ -300,6 +318,28 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("member.deactivated", "Vô hiệu hoá thành viên"),
     ("member.activated", "Kích hoạt lại thành viên"),
     ("access.denied", "Bị từ chối quyền"),
+    ("base.created", "Tạo base"),
+    ("table.created", "Tạo bảng"),
+    ("table.renamed", "Đổi tên bảng"),
+    ("table.dropped", "Xoá bảng"),
+    ("table.recomputed", "Tính lại bảng"),
+    ("field.added", "Thêm trường"),
+    ("field.removed", "Xoá trường"),
+    ("record.created", "Tạo bản ghi"),
+    ("record.batch_created", "Tạo bản ghi hàng loạt"),
+    ("record.updated", "Sửa bản ghi"),
+    ("record.trashed", "Bỏ bản ghi vào thùng rác"),
+    ("record.restored", "Khôi phục bản ghi"),
+    ("record.purged", "Xoá vĩnh viễn bản ghi"),
+    ("view.created", "Tạo dạng xem"),
+    ("view.updated", "Sửa cấu hình dạng xem"),
+    ("view.renamed", "Đổi tên dạng xem"),
+    ("view.deleted", "Xoá dạng xem"),
+    ("view.shared", "Bật chia sẻ dạng xem"),
+    ("view.unshared", "Tắt chia sẻ dạng xem"),
+    ("view.locked", "Khóa dạng xem"),
+    ("view.unlocked", "Mở khóa dạng xem"),
+    ("share.submitted", "Ghi qua biểu mẫu công khai"),
 ];
 
 #[cfg(test)]

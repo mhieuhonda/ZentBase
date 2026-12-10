@@ -72,7 +72,7 @@ pub fn router(state: AppState) -> Router {
             "/app/bases/{base_id}/tables",
             post(web_data::create_table_submit),
         )
-        .route("/app/tables/{table_id}", get(web_data::table_page))
+        // G3 (cũ) — form ghi bản ghi vẫn dùng được cho bookmark / tích hợp sẵn.
         .route(
             "/app/tables/{table_id}/records",
             post(web_data::create_record_submit),
@@ -134,6 +134,26 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/tables/{table_id}/recompute",
             post(api::recompute_table),
+        )
+        // G4 — API dạng xem: CRUD, chia sẻ, khóa và bản ghi theo view.
+        .route(
+            "/api/v1/tables/{table_id}/views",
+            get(api::list_views_api).post(api::create_view_api),
+        )
+        .route(
+            "/api/v1/views/{view_id}",
+            get(api::get_view_api)
+                .patch(api::patch_view_api)
+                .delete(api::delete_view_api),
+        )
+        .route(
+            "/api/v1/views/{view_id}/share",
+            post(api::share_view_api).delete(api::unshare_view_api),
+        )
+        .route("/api/v1/views/{view_id}/lock", post(api::lock_view_api))
+        .route(
+            "/api/v1/views/{view_id}/records",
+            get(api::view_records_api),
         )
         .nest_service("/static", ServeDir::new("static"))
         .fallback(not_found)

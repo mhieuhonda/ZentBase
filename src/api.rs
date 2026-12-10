@@ -385,23 +385,34 @@ fn parse_list_query(schema: &data::TableSchema, q: &RecordQuery) -> Result<ListP
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
     let cursor = match (&q.cursor, &q.cursor_id) {
         (Some(cv), Some(cid)) => {
-            // Cursor nhận hai dạng: JSON (số, chuỗi JSON-encoded) hoặc chuỗi thô
+            // Cursor nhận hai dạng: JSON (số, chuỗi JSON-encoded, mảng) hoặc chuỗi thô
             // (timestamp, text) — parse JSON trước, giữ nguyên nếu không phải JSON.
             let value =
                 serde_json::from_str::<serde_json::Value>(cv).unwrap_or(Value::String(cv.clone()));
+            let values = match value {
+                Value::Array(arr) => arr,
+                other => vec![other],
+            };
             let id = Uuid::parse_str(cid).map_err(|_| format!("cursor_id không hợp lệ: {cid}"))?;
-            Some((value, id))
+            Some((values, id))
         }
         (None, None) => None,
         _ => return Err("cursor và cursor_id phải đi cùng nhau".into()),
     };
     Ok(ListParams {
-        sort_field: sort,
-        sort_desc: q.order.as_deref() != Some("asc"),
+        sorts: vec![data::SortSpec {
+            field: sort,
+            dir: if q.order.as_deref() == Some("asc") {
+                "asc".into()
+            } else {
+                "desc".into()
+            },
+        }],
         limit,
         cursor,
         trashed: q.trashed.unwrap_or(false),
         search: q.q.clone().filter(|s| !s.trim().is_empty()),
+        filters: vec![],
     })
 }
 
@@ -425,7 +436,15 @@ pub async fn list_records_api(
         .iter()
         .map(|r| json!({ "id": r.id, "label": r.label, "data": r.data }))
         .collect();
-    let next_json = next.map(|(v, id)| json!({ "cursor": v, "cursor_id": id }));
+    // Giữ dạng cũ của API bản ghi: một mức sắp xếp → cursor là một giá trị đơn.
+    let next_json = next.map(|(values, id)| {
+        let cursor = if values.len() == 1 {
+            values.into_iter().next().unwrap_or(Value::Null)
+        } else {
+            Value::Array(values)
+        };
+        json!({ "cursor": cursor, "cursor_id": id })
+    });
     Ok(ok_json(json!({ "records": items, "next": next_json })))
 }
 
@@ -737,4 +756,353 @@ pub async fn recompute_table(
     )
     .await?;
     Ok(ok_json(json!({ "recomputed": recomputed })))
+}
+
+// ---------- view (G4) ----------
+
+#[derive(Deserialize)]
+pub struct CreateViewBody {
+    pub name: String,
+    pub view_type: String,
+    #[serde(default)]
+    pub config: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateViewBody {
+    pub name: Option<String>,
+    pub config: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+pub struct LockBody {
+    pub locked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ViewRecordsQuery {
+    pub limit: Option<i64>,
+    pub cursor: Option<String>,
+    pub cursor_id: Option<String>,
+    pub trashed: Option<bool>,
+}
+
+fn view_json(v: &crate::views::ViewRow) -> serde_json::Value {
+    json!({
+        "id": v.id,
+        "table_id": v.table_id,
+        "name": v.name,
+        "view_type": v.view_type,
+        "config": v.config,
+        "position": v.position,
+        "is_locked": v.is_locked,
+        "is_shared": v.share_token_hash.is_some(),
+    })
+}
+
+pub async fn list_views_api(
+    State(state): State<AppState>,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let views = crate::views::list_views(&state.pool, table_id).await?;
+    let out: Vec<_> = views.iter().map(view_json).collect();
+    Ok(ok_json(json!({ "views": out })))
+}
+
+pub async fn create_view_api(
+    State(state): State<AppState>,
+    current: Access<crate::authz::RecordEdit>,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<CreateViewBody>,
+) -> Result<Response, AppError> {
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found());
+    };
+    match crate::views::create_view(
+        &state.pool,
+        &schema,
+        current.current.user.id,
+        &body.name,
+        &body.view_type,
+        &body.config,
+    )
+    .await
+    {
+        Ok(id) => {
+            audit_data(
+                &state,
+                Some(current.current.user.id),
+                "view.created",
+                body.name.trim(),
+                json!({ "table_id": table_id, "view_id": id, "view_type": body.view_type }),
+            )
+            .await?;
+            let view = crate::views::load_view(&state.pool, id)
+                .await?
+                .ok_or_else(|| AppError(anyhow::anyhow!("dạng xem vừa tạo không tìm thấy")))?;
+            Ok((StatusCode::CREATED, Json(view_json(&view))).into_response())
+        }
+        Err(e) => Ok(bad_request(e)),
+    }
+}
+
+pub async fn get_view_api(
+    State(state): State<AppState>,
+    Path(view_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    match crate::views::load_view(&state.pool, view_id).await? {
+        Some(v) => Ok(ok_json(view_json(&v))),
+        None => Ok(not_found()),
+    }
+}
+
+/// Sửa tên / cấu hình view; view bị khóa chỉ admin (base.admin) sửa được.
+pub async fn patch_view_api(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(view_id): Path<Uuid>,
+    Json(body): Json<UpdateViewBody>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền sửa dạng xem" })),
+        )
+            .into_response());
+    }
+    let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found());
+    };
+    let is_admin = current.can(crate::authz::BASE_ADMIN);
+    if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
+        audit_data(
+            &state,
+            Some(current.user.id),
+            "access.denied",
+            &view.name,
+            json!({ "required": crate::authz::BASE_ADMIN, "reason": "view_locked" }),
+        )
+        .await?;
+        return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response());
+    }
+    if let Some(name) = &body.name {
+        if let Err(e) = crate::views::rename_view(&state.pool, &view, is_admin, name).await {
+            return Ok(bad_request(e));
+        }
+        audit_data(
+            &state,
+            Some(current.user.id),
+            "view.renamed",
+            name.trim(),
+            json!({ "view_id": view_id }),
+        )
+        .await?;
+    }
+    if let Some(config) = &body.config {
+        let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+            return Ok(not_found());
+        };
+        match crate::views::save_view_config(&state.pool, &schema, &view, is_admin, config).await {
+            Ok(_) => {
+                audit_data(
+                    &state,
+                    Some(current.user.id),
+                    "view.updated",
+                    &view.name,
+                    json!({ "view_id": view_id }),
+                )
+                .await?;
+            }
+            Err(e) => return Ok(bad_request(e)),
+        }
+    }
+    let updated = crate::views::load_view(&state.pool, view_id)
+        .await?
+        .ok_or_else(|| AppError(anyhow::anyhow!("dạng xem không tìm thấy sau khi sửa")))?;
+    Ok(ok_json(view_json(&updated)))
+}
+
+pub async fn delete_view_api(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(view_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền xoá dạng xem" })),
+        )
+            .into_response());
+    }
+    let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found());
+    };
+    let is_admin = current.can(crate::authz::BASE_ADMIN);
+    if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
+        audit_data(
+            &state,
+            Some(current.user.id),
+            "access.denied",
+            &view.name,
+            json!({ "required": crate::authz::BASE_ADMIN, "reason": "view_locked" }),
+        )
+        .await?;
+        return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response());
+    }
+    if let Err(e) = crate::views::delete_view(&state.pool, &view, is_admin).await {
+        return Ok(bad_request(e));
+    }
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "view.deleted",
+        &view.name,
+        json!({ "view_id": view_id, "table_id": view.table_id }),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Bật chia sẻ: trả về token để ghép thành /share/<token>.
+pub async fn share_view_api(
+    State(state): State<AppState>,
+    current: Access<crate::authz::ShareCreate>,
+    Path(view_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found());
+    };
+    let is_admin = current.current.can(crate::authz::BASE_ADMIN);
+    if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
+        audit_data(
+            &state,
+            Some(current.current.user.id),
+            "access.denied",
+            &view.name,
+            json!({ "required": crate::authz::BASE_ADMIN, "reason": "view_locked" }),
+        )
+        .await?;
+        return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response());
+    }
+    let token = match crate::views::enable_share(&state.pool, &view).await {
+        Ok(t) => t,
+        Err(e) => return Ok(bad_request(e)),
+    };
+    audit_data(
+        &state,
+        Some(current.current.user.id),
+        "view.shared",
+        &view.name,
+        json!({ "view_id": view_id, "via": "api" }),
+    )
+    .await?;
+    Ok(ok_json(json!({ "url": format!("/share/{token}") })))
+}
+
+pub async fn unshare_view_api(
+    State(state): State<AppState>,
+    current: Access<crate::authz::ShareCreate>,
+    Path(view_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found());
+    };
+    let is_admin = current.current.can(crate::authz::BASE_ADMIN);
+    if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
+        audit_data(
+            &state,
+            Some(current.current.user.id),
+            "access.denied",
+            &view.name,
+            json!({ "required": crate::authz::BASE_ADMIN, "reason": "view_locked" }),
+        )
+        .await?;
+        return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response());
+    }
+    match crate::views::disable_share(&state.pool, &view).await {
+        Ok(()) => {}
+        Err(e) => return Ok(bad_request(e)),
+    }
+    audit_data(
+        &state,
+        Some(current.current.user.id),
+        "view.unshared",
+        &view.name,
+        json!({ "view_id": view_id }),
+    )
+    .await?;
+    Ok(ok_json(json!({ "shared": false })))
+}
+
+/// Khóa / mở khóa cấu hình — chỉ admin.
+pub async fn lock_view_api(
+    State(state): State<AppState>,
+    current: Access<crate::authz::BaseAdmin>,
+    Path(view_id): Path<Uuid>,
+    Json(body): Json<LockBody>,
+) -> Result<Response, AppError> {
+    let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found());
+    };
+    crate::views::set_locked(&state.pool, &view, body.locked).await?;
+    audit_data(
+        &state,
+        Some(current.current.user.id),
+        if body.locked {
+            "view.locked"
+        } else {
+            "view.unlocked"
+        },
+        &view.name,
+        json!({ "view_id": view_id }),
+    )
+    .await?;
+    Ok(ok_json(json!({ "locked": body.locked })))
+}
+
+/// Danh sách bản ghi theo đúng bộ lọc – sắp xếp của view.
+pub async fn view_records_api(
+    State(state): State<AppState>,
+    Path(view_id): Path<Uuid>,
+    Query(q): Query<ViewRecordsQuery>,
+) -> Result<Response, AppError> {
+    let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found());
+    };
+    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+        return Ok(not_found());
+    };
+    let cfg =
+        crate::views::ViewConfig::parse(&view.config).map_err(|e| AppError(anyhow::anyhow!(e)))?;
+    let cursor = match (&q.cursor, &q.cursor_id) {
+        (Some(cv), Some(cid)) => {
+            let value = serde_json::from_str::<Value>(cv).unwrap_or(Value::String(cv.clone()));
+            let values = match value {
+                Value::Array(arr) => arr,
+                other => vec![other],
+            };
+            let id = Uuid::parse_str(cid)
+                .map_err(|_| AppError(anyhow::anyhow!("cursor_id không hợp lệ")))?;
+            Some((values, id))
+        }
+        _ => None,
+    };
+    let params = ListParams {
+        sorts: cfg.sorts,
+        limit: q.limit.unwrap_or(100).clamp(1, 500),
+        cursor,
+        trashed: q.trashed.unwrap_or(false),
+        search: None,
+        filters: cfg.filters,
+    };
+    let (records, next) = match data::list_records(&state.pool, &schema, &params).await {
+        Ok(r) => r,
+        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+    };
+    let items: Vec<_> = records
+        .iter()
+        .map(|r| json!({ "id": r.id, "label": r.label, "data": r.data }))
+        .collect();
+    let next_json = next.map(|(values, id)| json!({ "cursor": values, "cursor_id": id }));
+    Ok(ok_json(json!({ "records": items, "next": next_json })))
 }
