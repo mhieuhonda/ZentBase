@@ -7,11 +7,10 @@ pub struct Config {
     pub listen_addr: String,
     pub database_url: String,
     pub db_max_connections: u32,
-    /// Google OAuth — dùng ở giai đoạn G1 của lộ trình, để trống khi chưa tích hợp.
-    #[allow(dead_code)]
-    pub google_client_id: Option<String>,
-    #[allow(dead_code)]
-    pub google_client_secret: Option<String>,
+    /// Tuổi thọ phiên đăng nhập, tính bằng giây; gia hạn trượt theo hoạt động.
+    pub session_ttl_secs: u64,
+    /// Bật cờ `Secure` cho cookie phiên — chỉ khi chạy HTTPS.
+    pub secure_cookies: bool,
 }
 
 impl Config {
@@ -22,14 +21,19 @@ impl Config {
     /// Tách hàm nạp cấu hình khỏi biến môi trường để dễ kiểm thử.
     fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let database_url = get("DATABASE_URL").context("thiếu biến môi trường DATABASE_URL")?;
+        let ttl_hours: u64 = get("ZB_SESSION_TTL_HOURS")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(336);
         Ok(Self {
             listen_addr: get("ZB_LISTEN_ADDR").unwrap_or_else(|| "0.0.0.0:8080".into()),
             database_url,
             db_max_connections: get("ZB_DB_MAX_CONNECTIONS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(10),
-            google_client_id: get("GOOGLE_CLIENT_ID").filter(|v| !v.is_empty()),
-            google_client_secret: get("GOOGLE_CLIENT_SECRET").filter(|v| !v.is_empty()),
+            session_ttl_secs: ttl_hours.max(1) * 3600,
+            secure_cookies: get("ZB_SECURE_COOKIES")
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+                .unwrap_or(false),
         })
     }
 }
@@ -50,7 +54,18 @@ mod tests {
             .expect("cấu hình phải hợp lệ khi có DATABASE_URL");
         assert_eq!(cfg.listen_addr, "0.0.0.0:8080");
         assert_eq!(cfg.db_max_connections, 10);
-        assert!(cfg.google_client_id.is_none());
-        assert!(cfg.google_client_secret.is_none());
+        assert_eq!(cfg.session_ttl_secs, 336 * 3600);
+        assert!(!cfg.secure_cookies);
+    }
+
+    #[test]
+    fn secure_cookie_flag_is_parsed() {
+        let cfg = Config::from_lookup(|k| match k {
+            "DATABASE_URL" => Some("postgres://t".into()),
+            "ZB_SECURE_COOKIES" => Some("true".into()),
+            _ => None,
+        })
+        .expect("cấu hình phải hợp lệ");
+        assert!(cfg.secure_cookies);
     }
 }

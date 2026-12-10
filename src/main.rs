@@ -1,11 +1,14 @@
 //! ZentBase — nền tảng tự host hợp nhất quản lý tệp và dữ liệu có cấu trúc.
 
+mod auth;
 mod config;
 mod error;
+mod ratelimit;
 mod routes;
 mod state;
 mod templates;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -42,12 +45,17 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         pool,
         config: Arc::new(config),
+        rate_limiter: Arc::new(ratelimit::RateLimiter::default()),
     };
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .with_context(|| format!("không bind được {addr}"))?;
     tracing::info!(%addr, "ZentBase đã sẵn sàng");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

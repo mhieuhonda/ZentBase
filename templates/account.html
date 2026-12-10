@@ -1,0 +1,48 @@
+{% extends "shell.html" %}
+
+{% block title %}Tài khoản · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Tài khoản</h1>
+    <p class="muted">Thông tin đăng nhập và các phiên đang hoạt động.</p>
+</div>
+
+<section class="card pad">
+    <h2>Thông tin</h2>
+    <dl class="kv">
+        <div><dt>Tên người dùng</dt><dd>{{ user.username }}</dd></div>
+        <div><dt>Email</dt><dd>{{ user.email }}</dd></div>
+        <div><dt>Vai trò</dt><dd>{% if user.is_admin %}Chủ sở hữu{% else %}Thành viên{% endif %}</dd></div>
+    </dl>
+</section>
+
+<section class="card pad">
+    <h2>Phiên đang hoạt động</h2>
+    {% if sessions.is_empty() %}
+    <p class="muted">Không có phiên nào.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Thiết bị</th><th>IP</th><th>Đăng nhập lúc</th><th>Hết hạn</th></tr>
+            </thead>
+            <tbody>
+                {% for s in sessions %}
+                <tr>
+                    <td>{{ s.agent }}{% if s.current %} <span class="badge badge-accent">Thiết bị này</span>{% endif %}</td>
+                    <td>{{ s.ip }}</td>
+                    <td>{{ s.created }}</td>
+                    <td>{{ s.expires }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    <form method="post" action="/logout-all" class="inline-form">
+        <button type="submit" class="btn-danger">Đăng xuất mọi thiết bị</button>
+    </form>
+    <p class="hint muted">Thời gian hiển thị theo múi giờ UTC.</p>
+</section>
+{% endblock %}

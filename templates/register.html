@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Đăng ký · ZentBase{% endblock %}
+
+{% block content %}
+<main class="login">
+    <div class="login-brand">
+        <span class="logo" aria-hidden="true">Z</span>
+        <span class="wordmark">ZentBase</span>
+    </div>
+
+    <section class="card login-card">
+        <h1>Tạo tài khoản</h1>
+        <p class="muted">Người đầu tiên đăng ký sẽ trở thành chủ sở hữu hệ thống.</p>
+
+        {% if !error.is_empty() %}
+        <p class="error">{{ error }}</p>
+        {% endif %}
+
+        <form method="post" action="/register" class="form">
+            <label>Tên người dùng
+                <input type="text" name="username" value="{{ username }}" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false">
+            </label>
+            <label>Email
+                <input type="email" name="email" value="{{ email }}" required autocomplete="email">
+            </label>
+            <label>Mật khẩu
+                <input type="password" name="password" required minlength="10" autocomplete="new-password">
+            </label>
+            <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến.</p>
+            <button type="submit" class="btn-primary">Tạo tài khoản</button>
+        </form>
+
+        <p class="alt">Đã có tài khoản? <a href="/login">Đăng nhập</a></p>
+    </section>
+
+    <footer class="login-foot muted">Tệp và dữ liệu, một nơi duy nhất.</footer>
+</main>
+{% endblock %}

@@ -19,16 +19,69 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
     }
 }
 
+// ---------- trang công khai ----------
+
 #[derive(Template)]
 #[template(path = "login.html")]
 pub struct LoginTemplate {
-    /// Google OAuth sẽ sẵn sàng ở giai đoạn G1.
-    pub google_ready: bool,
+    pub error: String,
 }
 
 #[derive(Template)]
-#[template(path = "auth_pending.html")]
-pub struct AuthPendingTemplate;
+#[template(path = "register.html")]
+pub struct RegisterTemplate {
+    pub error: String,
+    pub username: String,
+    pub email: String,
+}
+
+// ---------- trang trong ứng dụng (kế thừa shell.html) ----------
+
+#[derive(Template)]
+#[template(path = "dashboard.html")]
+pub struct DashboardTemplate {
+    pub user: UserView,
+}
+
+#[derive(Template)]
+#[template(path = "account.html")]
+pub struct AccountTemplate {
+    pub user: UserView,
+    pub sessions: Vec<SessionView>,
+}
+
+/// Thông tin người dùng hiển thị trên shell.
+pub struct UserView {
+    pub username: String,
+    pub email: String,
+    pub display_name: String,
+    pub is_admin: bool,
+}
+
+impl UserView {
+    /// Tên hiển thị ưu tiên; về username nếu chưa đặt.
+    pub fn name(&self) -> &str {
+        if self.display_name.trim().is_empty() {
+            &self.username
+        } else {
+            &self.display_name
+        }
+    }
+
+    /// Chữ cái đại diện cho hình đại diện.
+    pub fn initial(&self) -> char {
+        self.name().chars().next().unwrap_or('?')
+    }
+}
+
+/// Một dòng trong danh sách phiên đăng nhập của tài khoản.
+pub struct SessionView {
+    pub current: bool,
+    pub ip: String,
+    pub agent: String,
+    pub created: String,
+    pub expires: String,
+}
 
 #[derive(Template)]
 #[template(path = "not_found.html")]

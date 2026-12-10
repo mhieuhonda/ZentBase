@@ -1,0 +1,406 @@
+//! Xác thực: mật khẩu Argon2id, token phiên, cookie, tra cứu phiên và người dùng hiện tại.
+
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
+use axum::extract::FromRequestParts;
+use axum::http::header::COOKIE;
+use axum::http::request::Parts;
+use axum::http::HeaderMap;
+use axum::response::Redirect;
+use chrono::{DateTime, Utc};
+use rand_core::{OsRng, RngCore};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::config::Config;
+use crate::error::AppError;
+use crate::state::AppState;
+
+pub const SESSION_COOKIE: &str = "zb_session";
+
+// ---------- mật khẩu ----------
+
+/// Băm mật khẩu bằng Argon2id với tham số mặc định (19 MiB, t=2, p=1).
+pub fn hash_password(password: &str) -> Result<String, AppError> {
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| AppError(anyhow::anyhow!("lỗi băm mật khẩu: {e}")))?;
+    Ok(hash.to_string())
+}
+
+/// So khớp mật khẩu với bản băm đã lưu.
+pub fn verify_password(password: &str, stored: &str) -> bool {
+    PasswordHash::new(stored)
+        .and_then(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed))
+        .is_ok()
+}
+
+/// Xác minh bằng bản băm "mồi" khi tài khoản không tồn tại, để thời gian phản hồi
+/// không khác nhau giữa "sai tài khoản" và "sai mật khẩu" (chống dò tài khoản).
+pub fn dummy_verify(password: &str) {
+    static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let hash = DUMMY.get_or_init(|| {
+        hash_password("zentbase-mồi-cho-thời-gian-phản-hồi-đều").unwrap_or_default()
+    });
+    let _ = verify_password(password, hash);
+}
+
+// ---------- token phiên ----------
+
+/// Sinh token phiên ngẫu nhiên 32 byte, trả về dạng hex; DB chỉ lưu SHA-256 của nó.
+pub fn new_session_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex_encode(&bytes)
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+pub fn token_hash(token: &str) -> String {
+    hex_encode(&Sha256::digest(token.as_bytes()))
+}
+
+// ---------- cookie ----------
+
+pub fn session_cookie(token: &str, config: &Config) -> String {
+    let secure = if config.secure_cookies {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!(
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+        config.session_ttl_secs
+    )
+}
+
+pub fn clear_session_cookie(config: &Config) -> String {
+    let secure = if config.secure_cookies {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}")
+}
+
+/// Lấy giá trị một cookie từ header; parser tối giản, đủ dùng cho cookie hệ thống.
+pub fn cookie_token(headers: &HeaderMap, name: &str) -> Option<String> {
+    let raw = headers.get(COOKIE)?.to_str().ok()?;
+    raw.split(';').find_map(|pair| {
+        let mut parts = pair.trim().splitn(2, '=');
+        let key = parts.next()?;
+        if key == name {
+            parts.next().map(str::to_owned)
+        } else {
+            None
+        }
+    })
+}
+
+// ---------- hàng đợi DB ----------
+
+#[derive(sqlx::FromRow)]
+pub struct LoginUserRow {
+    pub id: Uuid,
+    pub username: String,
+    pub password_hash: String,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct SessionUserRow {
+    pub id: Uuid,
+    pub username: String,
+    pub email: String,
+    pub display_name: String,
+    pub is_bootstrap_admin: bool,
+    pub session_id: Uuid,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Tra cứu phiên còn hiệu lực từ token cookie; đồng thời gia hạn trượt khi gần hết hạn.
+pub async fn session_user(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    config: &Config,
+) -> anyhow::Result<Option<SessionUserRow>> {
+    let Some(token) = cookie_token(headers, SESSION_COOKIE) else {
+        return Ok(None);
+    };
+    let row = sqlx::query_as::<_, SessionUserRow>(
+        "select u.id, u.username, u.email, u.display_name, u.is_bootstrap_admin,
+                s.id as session_id, s.expires_at
+         from sessions s
+         join users u on u.id = s.user_id
+         where s.token_hash = $1
+           and s.revoked_at is null
+           and s.expires_at > now()
+           and u.is_active",
+    )
+    .bind(token_hash(&token))
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(row) = &row {
+        let ttl = chrono::Duration::seconds(config.session_ttl_secs as i64);
+        if row.expires_at - Utc::now() < ttl / 2 {
+            sqlx::query(
+                "update sessions set expires_at = now() + make_interval(secs => $1) where id = $2",
+            )
+            .bind(config.session_ttl_secs as i32)
+            .bind(row.session_id)
+            .execute(pool)
+            .await?;
+        }
+    }
+    Ok(row)
+}
+
+pub async fn create_session(
+    pool: &PgPool,
+    user_id: Uuid,
+    user_agent: &str,
+    ip: Option<&str>,
+    ttl_secs: u64,
+) -> Result<String, AppError> {
+    let token = new_session_token();
+    sqlx::query(
+        "insert into sessions (user_id, token_hash, user_agent, ip, expires_at)
+         values ($1, $2, $3, $4::inet, now() + make_interval(secs => $5))",
+    )
+    .bind(user_id)
+    .bind(token_hash(&token))
+    .bind(user_agent)
+    .bind(ip)
+    .bind(ttl_secs as i32)
+    .execute(pool)
+    .await?;
+    Ok(token)
+}
+
+pub async fn revoke_session(pool: &PgPool, session_id: Uuid) -> Result<(), AppError> {
+    sqlx::query("update sessions set revoked_at = now() where id = $1")
+        .bind(session_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Thu hồi toàn bộ phiên của người dùng; trả về số phiên bị thu hồi.
+pub async fn revoke_all_sessions(
+    pool: &PgPool,
+    user_id: Uuid,
+    except: Option<Uuid>,
+) -> Result<u64, AppError> {
+    let result = sqlx::query(
+        "update sessions set revoked_at = now()
+         where user_id = $1 and revoked_at is null and ($2::uuid is null or id <> $2)",
+    )
+    .bind(user_id)
+    .bind(except)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Ghi một dòng audit log; audit là một phần của thao tác ghi nên lỗi được trả về cho caller.
+pub async fn audit(
+    pool: &PgPool,
+    actor: Option<Uuid>,
+    action: &str,
+    target: &str,
+    detail: serde_json::Value,
+    ip: Option<&str>,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "insert into audit_log (actor_id, action, target, detail, ip) values ($1, $2, $3, $4, $5::inet)",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(target)
+    .bind(detail)
+    .bind(ip)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// ---------- kiểm tra dữ liệu đăng ký ----------
+
+pub fn valid_username(s: &str) -> Result<(), &'static str> {
+    let len = s.chars().count();
+    if !(3..=32).contains(&len) {
+        return Err("Tên người dùng cần từ 3 đến 32 ký tự.");
+    }
+    if !s.chars().next().unwrap().is_ascii_alphanumeric() {
+        return Err("Tên người dùng phải bắt đầu bằng chữ hoặc số.");
+    }
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
+        return Err("Tên người dùng chỉ gồm chữ, số, dấu chấm, gạch dưới và gạch ngang.");
+    }
+    Ok(())
+}
+
+/// Kiểm tra dạng email cơ bản; xác thực thư wirklich chỉ có ý nghĩa khi có gửi thư thật (mục G11+).
+pub fn valid_email(s: &str) -> Result<(), &'static str> {
+    let Some((local, domain)) = s.rsplit_once('@') else {
+        return Err("Email không đúng định dạng.");
+    };
+    let ok = !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !s.contains(' ');
+    if ok {
+        Ok(())
+    } else {
+        Err("Email không đúng định dạng.")
+    }
+}
+
+pub fn valid_password(p: &str) -> Result<(), &'static str> {
+    if p.len() < 10 {
+        return Err("Mật khẩu cần ít nhất 10 ký tự.");
+    }
+    if p.len() > 128 {
+        return Err("Mật khẩu quá dài (tối đa 128 ký tự).");
+    }
+    if COMMON_PASSWORDS.contains(&p.to_lowercase().as_str()) {
+        return Err("Mật khẩu quá phổ biến, hãy chọn mật khẩu khó đoán hơn.");
+    }
+    Ok(())
+}
+
+const COMMON_PASSWORDS: &[&str] = &[
+    "123456",
+    "1234567",
+    "12345678",
+    "123456789",
+    "1234567890",
+    "111111",
+    "000000",
+    "121212",
+    "123123",
+    "654321",
+    "abc123",
+    "qwerty",
+    "qwerty123",
+    "qwertyuiop",
+    "password",
+    "password1",
+    "password123",
+    "passw0rd",
+    "iloveyou",
+    "admin",
+    "admin123",
+    "administrator",
+    "letmein",
+    "welcome",
+    "monkey",
+    "dragon",
+    "sunshine",
+    "princess",
+    "football",
+    "baseball",
+    "zaq12wsx",
+    "1q2w3e4r",
+    "1qaz2wsx",
+    "conghoa",
+    "hanoi",
+    "matkhau",
+    "matkhau123",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_hash_roundtrip() {
+        let hash = hash_password("một-mật-khẩu-đáng-tin-cậy-2026").expect("băm phải thành công");
+        assert!(hash.starts_with("$argon2id$"));
+        assert!(verify_password("một-mật-khẩu-đáng-tin-cậy-2026", &hash));
+        assert!(!verify_password("sai-mật-khẩu", &hash));
+    }
+
+    #[test]
+    fn token_hash_is_deterministic_and_hex() {
+        let token = new_session_token();
+        assert_eq!(token.len(), 64);
+        let h1 = token_hash(&token);
+        let h2 = token_hash(&token);
+        assert_eq!(h1, h2);
+        assert_eq!(h1.len(), 64);
+    }
+
+    #[test]
+    fn cookie_token_parses_known_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            COOKIE,
+            "other=1; zb_session=abc123; more=x"
+                .parse()
+                .expect("header hợp lệ"),
+        );
+        assert_eq!(
+            cookie_token(&headers, "zb_session").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(cookie_token(&headers, "missing"), None);
+    }
+
+    #[test]
+    fn username_rules() {
+        assert!(valid_username("mhieuhonda").is_ok());
+        assert!(valid_username("ab").is_err());
+        assert!(valid_username(".batdau").is_err());
+        assert!(valid_username("co khoang trang").is_err());
+        assert!(valid_username("honda.99-x").is_ok());
+    }
+
+    #[test]
+    fn email_and_password_rules() {
+        assert!(valid_email("hieu@zentbase.dev").is_ok());
+        assert!(valid_email("khong-email").is_err());
+        assert!(valid_email("@zentbase.dev").is_err());
+        assert!(valid_password("du-doan-roi-2026").is_ok());
+        assert!(valid_password("ngan1").is_err());
+        assert!(valid_password("password123").is_err());
+    }
+}
+
+// ---------- extractor ----------
+
+/// Người dùng đã đăng nhập; thiếu phiên hợp lệ sẽ bị chuyển về trang đăng nhập.
+pub struct CurrentUser {
+    pub user: SessionUserRow,
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = Redirect;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        match session_user(&state.pool, &parts.headers, &state.config).await {
+            Ok(Some(user)) => Ok(CurrentUser { user }),
+            Ok(None) => Err(Redirect::to("/login")),
+            Err(err) => {
+                tracing::error!(?err, "lỗi tra cứu phiên");
+                Err(Redirect::to("/login"))
+            }
+        }
+    }
+}

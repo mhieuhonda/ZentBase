@@ -1,0 +1,28 @@
+{% extends "shell.html" %}
+
+{% block title %}Tổng quan · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Chào mừng, {{ user.name() }}!</h1>
+    <p class="muted">Không gian làm việc của bạn đang được xây dựng theo lộ trình.</p>
+</div>
+
+<div class="grid-cards">
+    <section class="card pad">
+        <h2>Tệp</h2>
+        <p class="muted">Lưu trữ, tổ chức và chia sẻ tệp với nhóm.</p>
+        <span class="badge">G5 của lộ trình</span>
+    </section>
+    <section class="card pad">
+        <h2>Dữ liệu</h2>
+        <p class="muted">Base, bảng và dạng xem như một bảng tính trực quan.</p>
+        <span class="badge">G3 của lộ trình</span>
+    </section>
+    <section class="card pad">
+        <h2>Ứng dụng</h2>
+        <p class="muted">Notes, Calendar, Photos — dựng trên nền tệp và dữ liệu.</p>
+        <span class="badge">G9 của lộ trình</span>
+    </section>
+</div>
+{% endblock %}

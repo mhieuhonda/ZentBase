@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::ratelimit::RateLimiter;
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: sqlx::PgPool,
     pub config: Arc<Config>,
+    pub rate_limiter: Arc<RateLimiter>,
 }
