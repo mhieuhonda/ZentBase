@@ -557,6 +557,129 @@ pub const ENDPOINTS: &[Ep] = &[
         tag: "export",
         summary: "Xuất cả base ra XLSX (mỗi bảng một sheet)",
     },
+    // G9 — Notes
+    Ep {
+        method: "get",
+        path: "/api/v1/notes",
+        tag: "ghi chú",
+        summary: "Danh sách ghi chú (tìm kiếm, lọc tag)",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/notes",
+        tag: "ghi chú",
+        summary: "Tạo ghi chú",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/notes/{id}",
+        tag: "ghi chú",
+        summary: "Đọc một ghi chú",
+    },
+    Ep {
+        method: "put",
+        path: "/api/v1/notes/{id}",
+        tag: "ghi chú",
+        summary: "Sửa ghi chú",
+    },
+    Ep {
+        method: "patch",
+        path: "/api/v1/notes/{id}",
+        tag: "ghi chú",
+        summary: "Sửa ghi chú",
+    },
+    Ep {
+        method: "delete",
+        path: "/api/v1/notes/{id}",
+        tag: "ghi chú",
+        summary: "Bỏ ghi chú vào thùng rác",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/notes/{id}/share",
+        tag: "ghi chú",
+        summary: "Tạo link chia sẻ ghi chú",
+    },
+    // G9 — Calendar
+    Ep {
+        method: "get",
+        path: "/api/v1/calendar/events",
+        tag: "lịch",
+        summary: "Sự kiện trong khoảng (đã mở rộng lặp lại)",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/calendar/events",
+        tag: "lịch",
+        summary: "Tạo sự kiện",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/calendar/events/{id}",
+        tag: "lịch",
+        summary: "Đọc một sự kiện",
+    },
+    Ep {
+        method: "patch",
+        path: "/api/v1/calendar/events/{id}",
+        tag: "lịch",
+        summary: "Sửa sự kiện",
+    },
+    Ep {
+        method: "delete",
+        path: "/api/v1/calendar/events/{id}",
+        tag: "lịch",
+        summary: "Bỏ sự kiện vào thùng rác",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/calendar/events/{id}/share",
+        tag: "lịch",
+        summary: "Tạo link mời (khách mời mở link, chỉ đọc)",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/calendar/import",
+        tag: "lịch",
+        summary: "Nhập iCal (nội dung .ics trong JSON)",
+    },
+    // G9 — Photos
+    Ep {
+        method: "get",
+        path: "/api/v1/photos/library",
+        tag: "ảnh",
+        summary: "Thư viện Tất cả ảnh",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/photos/albums",
+        tag: "ảnh",
+        summary: "Danh sách album",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/photos/albums",
+        tag: "ảnh",
+        summary: "Tạo album",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/photos/albums/{id}/photos",
+        tag: "ảnh",
+        summary: "Ảnh trong album",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/photos/albums/{id}/photos",
+        tag: "ảnh",
+        summary: "Thêm / bỏ ảnh vào album",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/photos/albums/{id}/share",
+        tag: "ảnh",
+        summary: "Chia sẻ album chỉ đọc",
+    },
 ];
 
 /// Tham số đường dẫn của một endpoint: các đoạn `{x}`.

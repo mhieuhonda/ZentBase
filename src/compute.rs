@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn deep_expressions_are_capped() {
         // 20 tầng ngoặc vượt giới hạn 16 tầng.
-        let deep = "(".repeat(20).to_owned() + &"1".repeat(1) + &")".repeat(20);
+        let deep = "(".repeat(20).to_owned() + "1" + &")".repeat(20);
         assert!(parse_formula(&deep).is_err());
         // 16 tầng vẫn ổn.
         let ok = "(".repeat(16) + "1" + &")".repeat(16);

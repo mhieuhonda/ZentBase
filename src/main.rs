@@ -2,8 +2,10 @@
 
 mod activity;
 mod api;
+mod api_apps;
 mod api_files;
 mod api_tokens;
+mod apps;
 mod auth;
 mod authz;
 mod comments;
@@ -24,6 +26,7 @@ mod routes;
 mod state;
 mod templates;
 mod views;
+mod web_apps;
 mod web_data;
 mod web_files;
 mod web_views;
@@ -89,6 +92,8 @@ async fn main() -> anyhow::Result<()> {
     // G8: worker giao webhook (HMAC + retry theo lịch) và worker import.
     tokio::spawn(webhooks::delivery_loop(state.clone()));
     tokio::spawn(imports::import_loop(state.clone()));
+    // G9: worker quét ảnh mới cho Photos — 30 giây một vòng, đủ cho tiêu chí "trong một phút".
+    tokio::spawn(web_apps::photo_scan_loop(state.clone()));
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

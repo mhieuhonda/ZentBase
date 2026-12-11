@@ -186,6 +186,11 @@ impl PermKey for BaseAdmin {
     const KEY: &'static str = BASE_ADMIN;
 }
 
+pub struct AppUse;
+impl PermKey for AppUse {
+    const KEY: &'static str = APP_USE;
+}
+
 impl<P: PermKey> FromRequestParts<AppState> for Access<P> {
     type Rejection = Response;
 
@@ -379,6 +384,27 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("file.shared", "Tạo link chia sẻ tệp"),
     ("file.unshared", "Thu hồi link chia sẻ"),
     ("member.quota_set", "Đặt quota người dùng"),
+    ("note.created", "Tạo ghi chú"),
+    ("note.updated", "Sửa ghi chú"),
+    ("note.trashed", "Bỏ ghi chú vào thùng rác"),
+    ("note.restored", "Khôi phục ghi chú"),
+    ("note.pinned", "Ghim ghi chú"),
+    ("note.unpinned", "Bỏ ghim ghi chú"),
+    ("note.shared", "Tạo link chia sẻ ghi chú"),
+    ("note.unshared", "Thu hồi link chia sẻ ghi chú"),
+    ("event.created", "Tạo sự kiện"),
+    ("event.updated", "Sửa sự kiện"),
+    ("event.trashed", "Bỏ sự kiện vào thùng rác"),
+    ("event.shared", "Tạo link mời sự kiện"),
+    ("event.unshared", "Thu hồi link mời sự kiện"),
+    ("calendar.imported", "Nhập iCal"),
+    ("album.created", "Tạo album"),
+    ("album.renamed", "Đổi tên album"),
+    ("album.trashed", "Bỏ album vào thùng rác"),
+    ("album.photo_added", "Thêm ảnh vào album"),
+    ("album.photo_removed", "Bỏ ảnh khỏi album"),
+    ("album.shared", "Chia sẻ album"),
+    ("album.unshared", "Thu hồi link chia sẻ album"),
 ];
 
 #[cfg(test)]

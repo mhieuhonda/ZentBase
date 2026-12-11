@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::api;
+use crate::api_apps;
 use crate::api_files;
 use crate::api_tokens;
 use crate::auth::{self};
@@ -36,6 +37,7 @@ use crate::templates::{
     NotFoundTemplate, NotificationBadgeTemplate, NotificationItem, NotificationsTemplate,
     RegisterTemplate, SessionView, TokenView, UserOption, UserView,
 };
+use crate::web_apps;
 use crate::web_data;
 use crate::web_files;
 use crate::web_views;
@@ -278,6 +280,75 @@ pub fn router(state: AppState) -> Router {
             "/app/imports/{id}/status",
             get(imports::job_status_fragment),
         )
+        // G9 — Notes, Calendar, Photos (web UI).
+        .route(
+            "/app/notes",
+            get(web_apps::notes_page).post(web_apps::note_create_submit),
+        )
+        .route("/app/notes/{id}/update", post(web_apps::note_update_submit))
+        .route("/app/notes/{id}/trash", post(web_apps::note_trash_submit))
+        .route(
+            "/app/notes/{id}/restore",
+            post(web_apps::note_restore_submit),
+        )
+        .route("/app/notes/{id}/share", post(web_apps::note_share_submit))
+        .route(
+            "/app/notes/{id}/unshare",
+            post(web_apps::note_unshare_submit),
+        )
+        .route(
+            "/app/calendar",
+            get(web_apps::calendar_page).post(web_apps::event_create_submit),
+        )
+        .route("/app/calendar/export.ics", get(web_apps::calendar_export))
+        .route("/app/calendar/import", post(web_apps::calendar_import))
+        .route(
+            "/app/calendar/{id}/trash",
+            post(web_apps::event_trash_submit),
+        )
+        .route(
+            "/app/calendar/{id}/share",
+            post(web_apps::event_share_submit),
+        )
+        .route(
+            "/app/calendar/{id}/unshare",
+            post(web_apps::event_unshare_submit),
+        )
+        .route(
+            "/app/photos",
+            get(web_apps::photos_page).post(web_apps::album_create_submit),
+        )
+        .route("/app/photos/albums", post(web_apps::album_create_submit))
+        .route("/app/photos/albums/{id}", get(web_apps::album_detail_page))
+        .route(
+            "/app/photos/albums/{id}/rename",
+            post(web_apps::album_rename_submit),
+        )
+        .route(
+            "/app/photos/albums/{id}/trash",
+            post(web_apps::album_trash_submit),
+        )
+        .route(
+            "/app/photos/albums/{id}/photo",
+            post(web_apps::album_photo_submit),
+        )
+        .route(
+            "/app/photos/albums/{id}/share",
+            post(web_apps::album_share_submit),
+        )
+        .route(
+            "/app/photos/albums/{id}/unshare",
+            post(web_apps::album_unshare_submit),
+        )
+        // G9 — link chia sẻ công khai (không cần đăng nhập).
+        .route("/n/{token}", get(web_apps::note_share_page))
+        .route("/e/{token}", get(web_apps::event_share_page))
+        .route("/a/{token}", get(web_apps::album_share_page))
+        .route(
+            "/f/photo/{token}/{id}/thumb",
+            get(api_apps::shared_photo_thumb),
+        )
+        .route("/f/photo/{token}/{id}/raw", get(api_apps::shared_photo_raw))
         .nest_service("/static", ServeDir::new("static"))
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())
@@ -394,6 +465,8 @@ fn api_routes(state: AppState) -> Router<AppState> {
         .merge(webhooks::router())
         .merge(imports::router())
         .merge(export::router())
+        // G9 — Notes / Calendar / Photos.
+        .merge(api_apps::router())
         .route_layer(axum::middleware::from_fn_with_state(state, api_token_guard))
 }
 
