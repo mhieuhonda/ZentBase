@@ -227,9 +227,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Đặc tả OpenAPI khớp thực tế (kiểm thử đối chiếu tự động với các endpoint chính).
-- [ ] Webhook ký đúng và retry đúng lịch khi endpoint nhận nằm im.
-- [ ] Import 100 nghìn dòng có báo cáo lỗi từng dòng và hoàn tất trên worker không làm treo UI.
+- [x] Đặc tả OpenAPI khớp thực tế (kiểm thử đối chiếu tự động với các endpoint chính).
+- [x] Webhook ký đúng và retry đúng lịch khi endpoint nhận nằm im.
+- [x] Import 100 nghìn dòng có báo cáo lỗi từng dòng và hoàn tất trên worker không làm treo UI.
 
 ### G9 — Ứng dụng kèm theo (Notes, Calendar, Photos)
 
