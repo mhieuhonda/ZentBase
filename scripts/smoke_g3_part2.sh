@@ -4,8 +4,19 @@ set -u
 B=http://127.0.0.1:8080
 J() { curl -s -X "$1" "$B$2" -H "Content-Type: application/json" ${4:+-d "$4"} ${3:+-b /tmp/zb.jar -c /tmp/zb.jar}; }
 PY() { python3 -c "$1"; }
-# Đăng nhập owner để có đủ quyền (base.admin) cho drop table.
-curl -s -X POST "$B/login" -d "identifier=mhieu&password=du-doan-roi-2026" -c /tmp/zb.jar -o /dev/null
+# Đăng nhập owner để có đủ quyền (base.admin) cho drop table. Phần 1 của smoke
+# đã đăng ký user đầu tiên (owner); login bằng chính user đó — lấy username từ
+# DB qua API, không hardcode tài khoản của máy ai cả.
+OWNER=$(psql "${ZB_DB_URL:-postgres://zentbase:zentbase@127.0.0.1:5432/zentbase}" -tAc \
+  "select username from users where is_bootstrap_admin order by created_at limit 1" 2>/dev/null)
+if [ -z "$OWNER" ]; then
+  # DB trống (chạy part2 một mình): tự đăng ký — user đầu tiên chính là owner.
+  OWNER=g3p2$(date +%s)
+  curl -s -X POST "$B/register" -d "username=$OWNER&email=$OWNER@zentbase.dev&password=du-doan-roi-2026" -c /tmp/zb.jar -o /dev/null
+else
+  curl -s -X POST "$B/login" -d "identifier=$OWNER&password=du-doan-roi-2026" -c /tmp/zb.jar -o /dev/null
+fi
+curl -s "$B/app" -b /tmp/zb.jar | grep -q ZentBase || { echo "đăng nhập owner thất bại"; exit 1; }
 
 echo "== 7. Validation sai kiểu bị từ chối với thông báo rõ =="
 BASE=$(J POST /api/v1/bases '{}' '{"name":"T2","description":"validation"}')

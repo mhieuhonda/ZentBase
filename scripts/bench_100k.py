@@ -37,16 +37,36 @@ def api(method, path, body=None, jar=None):
 
 
 def login_first_user():
-    """Đăng nhập bằng user 'mhieu' (owner) — token phiên đọc từ header Set-Cookie."""
+    """Đăng nhập bằng user owner đầu tiên của hệ thống — token phiên đọc từ
+    header Set-Cookie. Không hardcode tài khoản của máy ai: owner là user
+    bootstrap đầu tiên; nếu DB trống (chạy bench một mình) thì đăng ký user
+    mới — user đầu tiên tự nhận vai owner theo quy tắc bootstrap."""
     # Không follow redirect: cookie nằm ở phản hồi 303 gốc.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
 
+    conn = psycopg2.connect(**DB)
+    cur = conn.cursor()
+    cur.execute("select username from users order by created_at limit 1")
+    row = cur.fetchone()
+    conn.close()
+    identifier = row[0] if row else None
+
+    if not identifier:
+        identifier = f"bench{int(time.time())}"
+        urllib.request.urlopen(
+            urllib.request.Request(
+                BASE + "/register",
+                data=f"username={identifier}&email={identifier}@zentbase.dev&password=du-doan-roi-2026".encode(),
+                method="POST",
+            )
+        ).read()
+
     opener = urllib.request.build_opener(NoRedirect)
     req = urllib.request.Request(
         BASE + "/login",
-        data=b"identifier=mhieu&password=du-doan-roi-2026",
+        data=f"identifier={identifier}&password=du-doan-roi-2026".encode(),
         method="POST",
     )
     try:
@@ -86,7 +106,8 @@ def main():
     # Lấy tên bảng vật lý + người dùng hiện tại để chèn nhanh bằng COPY.
     cur.execute("select physical_name from db_tables where id = %s", (table_id,))
     physical = cur.fetchone()[0]
-    cur.execute("select id from users where username = 'mhieu'")
+    # Người chèn = chính người đăng nhập ở trên (owner), không hardcode.
+    cur.execute("select id from users order by created_at limit 1")
     uid = cur.fetchone()[0]
 
     # 2. Chèn 100 nghìn bản ghi bằng COPY (nhanh, mô phỏng import đã có).
