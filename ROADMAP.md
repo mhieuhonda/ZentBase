@@ -278,9 +278,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Backup → xoá sạch môi trường → restore được chứng minh từng bước trong tài liệu.
-- [ ] CI chạy cargo audit; cảnh báo nặng chặn merge.
-- [ ] CSP không có `unsafe-inline` cho script; mọi biểu mẫu có chống CSRF.
+- [x] Backup → xoá sạch môi trường → restore được chứng minh từng bước trong tài liệu.
+- [x] CI chạy cargo audit; cảnh báo nặng chặn merge.
+- [x] CSP không có `unsafe-inline` cho script; mọi biểu mẫu có chống CSRF.
 
 ### G12 — Hoàn thiện & phát hành 1.0
 
