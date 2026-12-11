@@ -15,6 +15,10 @@
             <span class="wordmark-sm">ZentBase</span>
         </a>
         <div class="topbar-actions">
+            <form method="get" action="/app/search" class="topbar-search" role="search">
+                <input type="search" name="q" placeholder="Tìm mọi thứ…" aria-label="Tìm toàn cục">
+                <button type="submit" class="btn-ghost">Tìm</button>
+            </form>
             <nav class="topbar-nav" aria-label="Ứng dụng"><a href="/app/files">Tệp</a> <a href="/app/notes">Ghi chú</a> <a href="/app/calendar">Lịch</a> <a href="/app/photos">Ảnh</a> <a href="/app/webhooks">Webhook</a></nav>
             <nav class="topbar-nav" aria-label="Thông báo">
                 <a href="/app/notifications" id="notif-bell">Thông báo</a>

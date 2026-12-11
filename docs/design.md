@@ -97,6 +97,15 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 | `.card-link` | Thẻ trên dashboard biến thành liên kết (Mở kho tệp) |
 | `.share-banner` / `.brand-mini` (dùng lại) | Dải thông báo chia sẻ công khai |
 
+## Thành phần G10 — tìm kiếm toàn cục
+
+| Lớp | Dùng cho |
+| --- | --- |
+| `.topbar-search` | Ô tìm trên thanh ứng dụng, có mặt ở mọi trang đã đăng nhập; trên điện thoại tự xuống hàng riêng và chiếm hết chiều rộng |
+| `.search-form` (mở rộng `.view-new`) | Ô từ khoá lớn hơn trên trang tìm kiếm |
+| `.search-hits` | Danh sách kết quả mỗi loại: dòng nào gồm tiêu đề, bối cảnh mờ và nhãn ngày |
+| `.hit-title` / `.hit-context` | Liên kết mở tài nguyên và dòng mô tả nơi tìm thấy (base, dung lượng, trích đoạn) |
+
 ## Quy tắc
 
 1. Một màu nhấn duy nhất; màu sắc không dùng để trang trí, chỉ để chỉ hướng tương tác.

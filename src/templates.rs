@@ -980,3 +980,17 @@ pub struct AlbumPublicTemplate {
     pub name: String,
     pub photos: Vec<PhotoItem>,
 }
+
+/// G10 — trang tìm kiếm toàn cục: kết quả gom theo bốn loại tài nguyên.
+#[derive(Template)]
+#[template(path = "search_page.html")]
+pub struct SearchPageTemplate {
+    pub user: UserView,
+    /// Từ khoá đã tra (đã trim); rỗng khi mới mở trang.
+    pub query: String,
+    pub total: usize,
+    pub records: Vec<crate::search::SearchHit>,
+    pub files: Vec<crate::search::SearchHit>,
+    pub notes: Vec<crate::search::SearchHit>,
+    pub events: Vec<crate::search::SearchHit>,
+}

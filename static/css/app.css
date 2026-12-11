@@ -1615,3 +1615,76 @@ tr.being-edited > td.cell {
         white-space: nowrap;
     }
 }
+
+/* ---- G10: tìm kiếm toàn cục ---- */
+
+.topbar-search {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.topbar-search input {
+    width: clamp(8rem, 18vw, 15rem);
+    padding: 0.35rem 0.6rem;
+    font: inherit;
+    font-size: 0.88rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+}
+
+.topbar-search input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.search-form input {
+    width: min(26rem, 100%);
+}
+
+.search-hits {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.search-hits li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem 0.65rem;
+}
+
+.hit-title {
+    font-weight: 550;
+    text-decoration: none;
+    color: var(--ink);
+}
+
+.hit-title:hover,
+.hit-title:focus-visible {
+    text-decoration: underline;
+}
+
+.hit-context {
+    color: var(--muted);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+    .topbar-search {
+        order: 5;
+        width: 100%;
+        justify-content: stretch;
+    }
+
+    .topbar-search input {
+        flex: 1;
+        width: auto;
+    }
+}

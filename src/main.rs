@@ -31,6 +31,7 @@ mod views;
 mod web_apps;
 mod web_data;
 mod web_files;
+mod web_search;
 mod web_views;
 mod webhooks;
 

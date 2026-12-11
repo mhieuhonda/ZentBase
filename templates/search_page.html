@@ -1,0 +1,79 @@
+{% extends "shell.html" %}
+
+{% block title %}Tìm kiếm · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Tìm kiếm</h1>
+    <p class="muted">Cùng một từ khoá trên bản ghi, tệp, ghi chú và lịch — kết quả lọc theo quyền của bạn.</p>
+</div>
+
+<div class="view-toolbar">
+    <form method="get" action="/app/search" class="view-new search-form">
+        <input type="search" name="q" placeholder="Tìm mọi thứ…" value="{{ query }}" aria-label="Từ khoá tìm">
+        <button type="submit" class="btn-ghost">Tìm</button>
+    </form>
+</div>
+
+{% if !query.is_empty() %}
+<p class="muted">{% if total > 0 %}Tìm thấy {{ total }} kết quả cho “{{ query }}”.{% else %}Không tìm thấy gì cho “{{ query }}”. Thử từ khoá dài hơn hoặc khác đi.{% endif %}</p>
+{% endif %}
+
+{% if total > 0 %}
+<section class="card pad">
+    <h2>Bản ghi</h2>
+    {% if records.is_empty() %}<p class="muted">Không có bản ghi nào khớp.</p>{% endif %}
+    <ul class="search-hits">
+        {% for h in records %}
+        <li>
+            <a class="hit-title" href="{{ h.href }}">{{ h.title }}</a>
+            <span class="hit-context">{{ h.context }}</span>
+            <span class="badge">{{ h.updated_at.format("%d/%m/%Y") }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="card pad">
+    <h2>Tệp</h2>
+    {% if files.is_empty() %}<p class="muted">Không có tệp nào khớp (tệp của bạn và tệp bạn được phép quản lý).</p>{% endif %}
+    <ul class="search-hits">
+        {% for h in files %}
+        <li>
+            <a class="hit-title" href="{{ h.href }}">{{ h.title }}</a>
+            <span class="hit-context">{{ h.context }}</span>
+            <span class="badge">{{ h.updated_at.format("%d/%m/%Y") }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="card pad">
+    <h2>Ghi chú</h2>
+    {% if notes.is_empty() %}<p class="muted">Không có ghi chú nào khớp.</p>{% endif %}
+    <ul class="search-hits">
+        {% for h in notes %}
+        <li>
+            <a class="hit-title" href="{{ h.href }}">{{ h.title }}</a>
+            <span class="hit-context">{{ h.context }}</span>
+            <span class="badge">{{ h.updated_at.format("%d/%m/%Y") }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="card pad">
+    <h2>Sự kiện</h2>
+    {% if events.is_empty() %}<p class="muted">Không có sự kiện nào khớp.</p>{% endif %}
+    <ul class="search-hits">
+        {% for h in events %}
+        <li>
+            <a class="hit-title" href="{{ h.href }}">{{ h.title }}</a>
+            <span class="hit-context">{{ h.context }}</span>
+            <span class="badge">{{ h.updated_at.format("%d/%m/%Y") }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% endblock %}

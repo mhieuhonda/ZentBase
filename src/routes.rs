@@ -42,6 +42,7 @@ use crate::templates::{
 use crate::web_apps;
 use crate::web_data;
 use crate::web_files;
+use crate::web_search;
 use crate::web_views;
 use crate::webhooks;
 
@@ -61,6 +62,9 @@ pub fn router(state: AppState) -> Router {
         .route("/register", get(register_page).post(register_submit))
         .route("/logout", post(logout))
         .route("/logout-all", post(logout_all))
+        .route("/app", get(dashboard))
+        // G10 — tìm kiếm toàn cục từ ô tìm trên thanh ứng dụng.
+        .route("/app/search", get(web_search::search_page))
         .route("/app/account", get(account))
         .route("/app/account/password", post(change_password))
         // G8 — quản lý API token cá nhân trên trang tài khoản.
