@@ -1,5 +1,5 @@
 {% if !v.gallery.has_card %}
-<p class="note">Thư viện hiển thị đẹp nhất với một trường attachment — chọn trường thẻ trong phần cấu hình. Hiện hiển thị nhãn bản ghi.</p>
+<p class="note">Thư viện ảnh cần một trường tệp đính kèm — chọn trường thẻ trong phần cấu hình.</p>
 {% endif %}
 {% if v.gallery.cards.is_empty() %}
 <p class="muted">Chưa có bản ghi nào khớp bộ lọc.</p>
@@ -14,9 +14,24 @@
         {% else %}
         <strong>{{ c.label }}</strong>
         {% endif %}
-        <div class="file-chips">
-            {% for file in c.files %}<span class="badge">{{ file }}</span>{% endfor %}
+        {% if c.files.is_empty() %}
+        <p class="muted">Chưa gắn tệp nào.</p>
+        {% else %}
+        <div class="gallery-files">
+            {% for file in c.files %}
+            {% if file.is_image %}
+            <a href="/app/views/{{ v.view_id }}/records/{{ c.record_id }}/panel"
+               hx-get="/app/views/{{ v.view_id }}/records/{{ c.record_id }}/panel"
+               hx-target="#panel-host" hx-swap="innerHTML"
+               title="{{ file.name }}" class="gallery-thumb{% if file.is_trashed %} is-gone{% endif %}">
+                <img src="/app/files/{{ file.id }}/thumbnail" alt="{{ file.name }}" loading="lazy">
+            </a>
+            {% else %}
+            <span class="badge">📦 {{ file.name }}{% if file.is_trashed %} (đã bị xoá){% endif %}</span>
+            {% endif %}
+            {% endfor %}
         </div>
+        {% endif %}
     </article>
     {% endfor %}
 </div>

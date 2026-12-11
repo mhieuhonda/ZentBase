@@ -22,13 +22,15 @@ use crate::authz::{
     self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
     ROLE_OWNER,
 };
+use crate::comments;
 use crate::error::AppError;
 use crate::ratelimit;
 use crate::state::AppState;
 use crate::templates::{
     AccountTemplate, AuditTemplate, AuditView, DashboardTemplate, HtmlTemplate,
     InviteAcceptTemplate, InviteInvalidTemplate, LoginTemplate, MemberView, MembersTemplate,
-    NotFoundTemplate, RegisterTemplate, SessionView, UserOption, UserView,
+    NotFoundTemplate, NotificationBadgeTemplate, NotificationItem, NotificationsTemplate,
+    RegisterTemplate, SessionView, UserOption, UserView,
 };
 use crate::web_data;
 use crate::web_files;
@@ -146,6 +148,41 @@ pub fn router(state: AppState) -> Router {
         // G4 — link chia sẻ chỉ đọc và biểu mẫu công khai (không cần đăng nhập).
         .route("/share/{token}", get(web_views::share_page))
         .route("/share/{token}/submit", post(web_views::share_form_submit))
+        // G6 — liên kết dữ liệu ↔ tệp: bình luận, dòng thời gian, thông báo.
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/comments",
+            get(api::list_record_comments).post(api::create_record_comment),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/activity",
+            get(api::list_record_activity),
+        )
+        .route(
+            "/api/v1/files/{file_id}/comments",
+            get(api::list_file_comments).post(api::create_file_comment),
+        )
+        .route(
+            "/api/v1/files/{file_id}/activity",
+            get(api::list_file_activity),
+        )
+        .route("/api/v1/comments/{comment_id}", delete(api::delete_comment))
+        .route("/api/v1/notifications", get(api::list_notifications))
+        .route("/api/v1/notifications/read", post(api::read_notifications))
+        .route(
+            "/app/tables/{table_id}/records/{record_id}/comments",
+            post(web_views::record_comment_submit),
+        )
+        .route(
+            "/app/files/{file_id}/comments",
+            post(web_files::file_comment_submit),
+        )
+        .route(
+            "/app/comments/{comment_id}/delete",
+            post(web_views::comment_delete_submit),
+        )
+        .route("/app/notifications", get(notifications_page))
+        .route("/app/notifications/read", post(notifications_read_submit))
+        .route("/app/notifications/badge", get(notifications_badge))
         // G3 (cũ) — form ghi bản ghi vẫn dùng được cho bookmark / tích hợp sẵn.
         .route(
             "/app/tables/{table_id}/records",
@@ -1457,6 +1494,50 @@ async fn invite_accept_submit(
     )
     .await?;
     Ok(Redirect::to("/app").into_response())
+}
+
+// ---------- G6: thông báo ----------
+
+/// Trang thông báo: liệt kê 50 dòng mới nhất rồi đánh dấu tất cả đã đọc —
+/// chuông trên shell hết số ngay khi người dùng mở trang này.
+async fn notifications_page(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<impl IntoResponse, AppError> {
+    let rows = comments::list_notifications(&state.pool, current.user.id, 50).await?;
+    let items = rows
+        .into_iter()
+        .map(|n| NotificationItem {
+            body: n.body,
+            link: n.link,
+            time: fmt_time(n.created_at),
+            is_new: n.read_at.is_none(),
+        })
+        .collect();
+    let unread = comments::unread_notifications(&state.pool, current.user.id).await?;
+    comments::mark_all_read(&state.pool, current.user.id).await?;
+    Ok(HtmlTemplate(NotificationsTemplate {
+        user: user_view(&current),
+        items,
+        unread,
+    }))
+}
+
+async fn notifications_read_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
+    comments::mark_all_read(&state.pool, current.user.id).await?;
+    Ok(Redirect::to("/app/notifications").into_response())
+}
+
+/// Số thông báo chưa đọc cho chuông trên shell — fragment HTMX; ẩn khi = 0.
+async fn notifications_badge(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<impl IntoResponse, AppError> {
+    let unread = comments::unread_notifications(&state.pool, current.user.id).await?;
+    Ok(HtmlTemplate(NotificationBadgeTemplate { unread }))
 }
 
 // ---------- trợ giúp ----------

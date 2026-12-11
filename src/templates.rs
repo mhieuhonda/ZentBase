@@ -396,8 +396,23 @@ pub struct PanelField {
     pub options: Vec<(String, bool)>,
     /// (id, tên, đang được chọn) người dùng cho trường user.
     pub user_options: Vec<(String, String, bool)>,
+    /// G6: các tệp đang gắn (chips hiện tại, kèm liên kết preview).
+    pub attachments: Vec<AttachmentChip>,
+    /// G6: (id, nhãn "tên · dung lượng", đang chọn) tệp trong kho của người
+    /// dùng để gắn vào bản ghi mà không cần upload lại.
+    pub file_options: Vec<(String, String, bool)>,
     pub required: bool,
     pub hint: String,
+}
+
+/// Một tệp đang gắn vào trường attachment.
+pub struct AttachmentChip {
+    pub id: String,
+    pub name: String,
+    pub size: String,
+    /// image / pdf / text / other — quyết định icon.
+    pub kind: &'static str,
+    pub is_trashed: bool,
 }
 
 pub struct PanelCtx {
@@ -412,6 +427,31 @@ pub struct PanelCtx {
     pub is_new: bool,
     pub can_edit: bool,
     pub close_url: String,
+    /// G6: bình luận và dòng thời gian của bản ghi (rỗng với panel tạo mới).
+    pub table_id: String,
+    pub record_id: String,
+    pub comments: Vec<CommentView>,
+    pub comment_unread: i64,
+    pub timeline: Vec<ActivityView>,
+}
+
+/// Một bình luận trên bản ghi hoặc tệp.
+pub struct CommentView {
+    pub id: String,
+    pub author: String,
+    pub time: String,
+    pub body: String,
+    /// Tác giả hoặc admin mới thấy nút xoá.
+    pub can_delete: bool,
+}
+
+/// Một dòng trong dòng thời gian hoạt động.
+pub struct ActivityView {
+    pub actor: String,
+    pub label: String,
+    /// Tóm tắt chi tiết ("Tên trường: cũ → mới", tên tệp…).
+    pub summary: String,
+    pub time: String,
 }
 
 /// Panel chi tiết bản ghi — fragment cho HTMX.
@@ -458,7 +498,15 @@ pub struct GalleryCtx {
 pub struct GalleryCardCtx {
     pub record_id: String,
     pub label: String,
-    pub files: Vec<String>,
+    /// G6: tệp của trường attachment — ảnh hiện thumbnail, còn lại chip tên.
+    pub files: Vec<GalleryFileCtx>,
+}
+
+pub struct GalleryFileCtx {
+    pub id: String,
+    pub name: String,
+    pub is_image: bool,
+    pub is_trashed: bool,
 }
 
 pub struct CalendarCtx {
@@ -655,6 +703,10 @@ pub struct FilePreviewTemplate {
     pub share_link: Option<String>,
     pub folder_options: Vec<(String, String)>,
     pub folder: String,
+    /// G6: bình luận và dòng thời gian của tệp.
+    pub comments: Vec<CommentView>,
+    pub comment_unread: i64,
+    pub timeline: Vec<ActivityView>,
 }
 
 pub struct VersionItem {
@@ -670,6 +722,30 @@ pub struct ShareItem {
     pub expires: String,
     pub has_password: bool,
     pub download_only: bool,
+}
+
+/// Trang thông báo mention (G6): danh sách + đánh dấu đã đọc.
+#[derive(Template)]
+#[template(path = "notifications.html")]
+pub struct NotificationsTemplate {
+    pub user: UserView,
+    pub items: Vec<NotificationItem>,
+    pub unread: i64,
+}
+
+pub struct NotificationItem {
+    pub body: String,
+    pub link: String,
+    pub time: String,
+    pub is_new: bool,
+}
+
+/// Chuông thông báo trên shell — nạp bằng HTMX để không phải query đếm
+/// trên mỗi trang render; tắt JS vẫn còn link "Thông báo" dùng được.
+#[derive(Template)]
+#[template(path = "notification_badge.html")]
+pub struct NotificationBadgeTemplate {
+    pub unread: i64,
 }
 
 /// Trang thông báo đơn giản (thao tác lỗi nhưng vẫn giữ phong cách app).

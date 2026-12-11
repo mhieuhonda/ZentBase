@@ -13,12 +13,13 @@ use uuid::Uuid;
 
 use crate::auth::audit;
 use crate::authz::{self, CurrentUser};
+use crate::comments;
 use crate::error::AppError;
 use crate::files::{self, FileRow, FolderRow, ShareRow};
 use crate::state::AppState;
 use crate::templates::{
-    FilePreviewTemplate, FilesPageTemplate, HtmlTemplate, NotFoundTemplate, SharePublicTemplate,
-    UserView,
+    ActivityView, CommentView, FilePreviewTemplate, FilesPageTemplate, HtmlTemplate,
+    NotFoundTemplate, SharePublicTemplate, UserView,
 };
 
 // ---------- trợ giúp ----------
@@ -1021,6 +1022,31 @@ pub async fn file_preview_page(
             download_only: s.download_only,
         })
         .collect();
+    // G6: bình luận và dòng thời gian của tệp; mở trang coi như đã đọc.
+    let target = comments::Target::File { file_id: id };
+    let unread = comments::unread_count(&state.pool, current.user.id, target).await?;
+    let cmt_rows = comments::list_comments(&state.pool, target).await?;
+    let cmts: Vec<CommentView> = cmt_rows
+        .into_iter()
+        .map(|c| CommentView {
+            can_delete: current.can(authz::FILE_MANAGE) || c.author_id == current.user.id,
+            id: c.id.to_string(),
+            author: c.author,
+            time: c.created_at.format("%H:%M %d/%m/%Y").to_string(),
+            body: c.body,
+        })
+        .collect();
+    comments::mark_read(&state.pool, current.user.id, target).await?;
+    let timeline: Vec<ActivityView> = crate::activity::file_timeline(&state.pool, id, 30)
+        .await?
+        .into_iter()
+        .map(|a| ActivityView {
+            actor: a.actor.clone().unwrap_or_else(|| "—".into()),
+            label: crate::activity::activity_label(&a.action).to_owned(),
+            summary: activity_summary(&a),
+            time: a.created_at.format("%H:%M %d/%m/%Y").to_string(),
+        })
+        .collect();
     Ok(HtmlTemplate(FilePreviewTemplate {
         user: user_view(&current),
         id: f.id.to_string(),
@@ -1040,8 +1066,61 @@ pub async fn file_preview_page(
         share_link: q.shared.clone(),
         folder_options: folder_options(&state.pool, current.user.id).await?,
         folder: f.folder_id.map(|i| i.to_string()).unwrap_or_default(),
+        comments: cmts,
+        comment_unread: unread,
+        timeline,
     })
     .into_response())
+}
+
+/// Tóm tắt chi tiết dòng thời gian cho trang tệp: tên tệp hoặc phiên bản.
+fn activity_summary(a: &crate::activity::ActivityRow) -> String {
+    if let Some(name) = a.detail.get("name").and_then(serde_json::Value::as_str) {
+        return name.to_owned();
+    }
+    if let Some(v) = a.detail.get("version").and_then(serde_json::Value::as_i64) {
+        return format!("phiên bản {v}");
+    }
+    String::new()
+}
+
+/// Gửi bình luận cho một tệp từ trang preview (G6).
+pub async fn file_comment_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    let Some(f) = files::file_of(&state.pool, id).await? else {
+        return Ok(not_found_page());
+    };
+    if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
+        return Ok(not_found_page());
+    }
+    let target = comments::Target::File { file_id: id };
+    let body = form.get("body").cloned().unwrap_or_default();
+    match comments::create_comment(&state.pool, current.user.id, target, &body).await {
+        Ok(_) => {
+            comments::mark_read(&state.pool, current.user.id, target).await?;
+            audit(
+                &state.pool,
+                Some(current.user.id),
+                "comment.created",
+                "",
+                serde_json::json!({ "file_id": id }),
+                None,
+            )
+            .await?;
+        }
+        Err(e) => {
+            return Ok(Redirect::to(&format!(
+                "/app/files/{id}?err={}",
+                files::url_encode(&format!("{:#}", e.0))
+            ))
+            .into_response())
+        }
+    }
+    Ok(Redirect::to(&format!("/app/files/{id}")).into_response())
 }
 
 // ---------- trang chia sẻ công khai /f/{token} ----------

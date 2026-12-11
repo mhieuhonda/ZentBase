@@ -464,7 +464,10 @@ pub async fn trash_record_submit(
     if !current.can(crate::authz::RECORD_EDIT) {
         return Ok(forbidden_page());
     }
-    if let Ok(inner) = records_extra::trash_record_by_id(&state.pool, table_id, record_id).await {
+    if let Ok(inner) =
+        records_extra::trash_record_by_id(&state.pool, Some(current.user.id), table_id, record_id)
+            .await
+    {
         let _ = inner;
     }
     audit(
@@ -487,7 +490,10 @@ pub async fn restore_record_submit(
     if !current.can(crate::authz::RECORD_EDIT) {
         return Ok(forbidden_page());
     }
-    if let Ok(inner) = records_extra::restore_record_by_id(&state.pool, table_id, record_id).await {
+    if let Ok(inner) =
+        records_extra::restore_record_by_id(&state.pool, Some(current.user.id), table_id, record_id)
+            .await
+    {
         let _ = inner;
     }
     audit(

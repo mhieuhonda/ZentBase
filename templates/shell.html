@@ -16,6 +16,10 @@
         </a>
         <div class="topbar-actions">
             <nav class="topbar-nav" aria-label="Ứng dụng"><a href="/app/files">Tệp</a></nav>
+            <nav class="topbar-nav" aria-label="Thông báo">
+                <a href="/app/notifications" id="notif-bell">Thông báo</a>
+                <span hx-get="/app/notifications/badge" hx-trigger="load" hx-swap="innerHTML"></span>
+            </nav>
             <span class="badge role-chip" title="Vai hiện tại của bạn">{{ user.role_name }}</span>
             {% if user.can_manage_members || user.can_read_audit %}
             <nav class="topbar-nav" aria-label="Quản trị">

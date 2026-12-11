@@ -19,15 +19,17 @@ use uuid::Uuid;
 
 use crate::auth::audit;
 use crate::authz::{self, Access, BaseAdmin, CurrentUser, DenyReason, RecordEdit, ShareCreate};
+use crate::comments;
 use crate::data::{self, FilterCond, ListParams, SortSpec, TableSchema};
 use crate::error::AppError;
+use crate::files;
 use crate::records_extra;
 use crate::state::AppState;
 use crate::templates::{
-    CellDisplayTemplate, CellEditTemplate, GridRowsTemplate, HtmlTemplate, NotFoundTemplate,
-    PanelPageTemplate, PanelTemplate, PublicFormDoneTemplate, PublicFormTemplate,
-    SharePageTemplate, UserOption, UserView, ViewConfigTemplate, ViewDisplayTemplate,
-    ViewPageTemplate,
+    ActivityView, AttachmentChip, CellDisplayTemplate, CellEditTemplate, CommentView,
+    GalleryFileCtx, GridRowsTemplate, HtmlTemplate, NotFoundTemplate, PanelPageTemplate,
+    PanelTemplate, PublicFormDoneTemplate, PublicFormTemplate, SharePageTemplate, UserOption,
+    UserView, ViewConfigTemplate, ViewDisplayTemplate, ViewPageTemplate,
 };
 use crate::views::{self, DisplayPrefs, ViewConfig};
 
@@ -101,6 +103,8 @@ fn input_kind(field_type: &str) -> &'static str {
         "single_select" => "select",
         "multi_select" => "multi",
         "user" => "user",
+        // G6: chips tệp hiện tại + bộ chọn từ kho, không phải ô nhập tay.
+        "attachment" => "attachment",
         _ => "text",
     }
 }
@@ -122,10 +126,12 @@ fn cell_text(v: &Value) -> Option<String> {
 }
 
 /// Giá trị một trường hiển thị trong lưới / thẻ: người dùng hiện tên, tệp hiện tên.
+/// `file_names` (G6) tra file_id → tên tệp từ kho dùng chung.
 fn display_value(
     field_type: &str,
     v: Option<&Value>,
     user_names: &HashMap<String, String>,
+    file_names: &HashMap<String, String>,
 ) -> Option<String> {
     let v = v?;
     if v.is_null() {
@@ -142,10 +148,10 @@ fn display_value(
             let names: Vec<String> = arr
                 .iter()
                 .map(|f| {
-                    f.get("name")
+                    f.get("file_id")
                         .and_then(Value::as_str)
-                        .unwrap_or("tệp")
-                        .to_owned()
+                        .and_then(|id| file_names.get(id).cloned())
+                        .unwrap_or_else(|| "tệp đã bị xoá".to_owned())
                 })
                 .collect();
             if names.is_empty() {
@@ -299,6 +305,121 @@ async fn all_users(pool: &sqlx::PgPool) -> Result<Vec<UserOption>, AppError> {
             username,
         })
         .collect())
+}
+
+// ---------- trợ giúp G6: tệp đính kèm, bình luận, dòng thời gian ----------
+
+/// Loại hiển thị của tệp theo content_type — khớp cách trang kho tệp dùng.
+fn content_kind_of(f: &files::FileRow) -> &'static str {
+    let ct = f.content_type.as_str();
+    if ct.starts_with("image/") {
+        "image"
+    } else if ct == "application/pdf" {
+        "pdf"
+    } else if ct.starts_with("text/") || ct.contains("json") || ct.contains("xml") {
+        "text"
+    } else {
+        "other"
+    }
+}
+
+/// Tra bảng file_id → tệp cho mọi attachment xuất hiện trong danh sách bản ghi.
+async fn attachment_files(
+    pool: &sqlx::PgPool,
+    schema: &TableSchema,
+    records: &[&data::RecordOut],
+) -> Result<HashMap<String, files::FileRow>, AppError> {
+    let mut ids: Vec<Uuid> = vec![];
+    for r in records {
+        for f in &schema.fields {
+            if f.field_type != "attachment" {
+                continue;
+            }
+            if let Some(Value::Array(arr)) = r.data.get(&f.key) {
+                for item in arr {
+                    if let Some(id) = item.get("file_id").and_then(Value::as_str) {
+                        if let Ok(id) = Uuid::parse_str(id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let found = files::files_by_ids(pool, &ids).await?;
+    Ok(found.into_iter().map(|f| (f.id.to_string(), f)).collect())
+}
+
+/// Tên gọi hiển thị cho một giá trị attachment đã tra được.
+fn attachment_chip(f: &files::FileRow) -> AttachmentChip {
+    AttachmentChip {
+        id: f.id.to_string(),
+        name: f.name.clone(),
+        size: files::human_bytes(f.size),
+        kind: content_kind_of(f),
+        is_trashed: f.deleted_at.is_some(),
+    }
+}
+
+/// Chuyển dòng bình luận sang view cho template (nút xoá hiện với tác giả
+/// hoặc admin file.manage).
+fn comment_views(
+    rows: Vec<comments::CommentRow>,
+    current: Uuid,
+    is_admin: bool,
+) -> Vec<CommentView> {
+    rows.into_iter()
+        .map(|c| CommentView {
+            id: c.id.to_string(),
+            author: c.author,
+            time: c.created_at.format("%H:%M %d/%m/%Y").to_string(),
+            body: c.body,
+            can_delete: is_admin || c.author_id == current,
+        })
+        .collect()
+}
+
+/// Chuyển dòng thời gian sang view kèm tóm tắt chi tiết dễ đọc.
+fn activity_views(rows: Vec<crate::activity::ActivityRow>) -> Vec<ActivityView> {
+    rows.into_iter()
+        .map(|a| {
+            let mut summary = String::new();
+            if let Some(fields) = a.detail.get("fields").and_then(Value::as_array) {
+                // record.updated: liệt kê tên các trường đã đổi.
+                let names: Vec<&str> = fields
+                    .iter()
+                    .filter_map(|f| f.get("name").and_then(Value::as_str))
+                    .collect();
+                if !names.is_empty() {
+                    summary = names.join(", ");
+                }
+            }
+            if summary.is_empty() {
+                if let Some(name) = a.detail.get("name").and_then(Value::as_str) {
+                    summary = name.to_owned();
+                } else if let Some(v) = a.detail.get("version").and_then(Value::as_i64) {
+                    summary = format!("phiên bản {v}");
+                }
+            }
+            ActivityView {
+                actor: a.actor.unwrap_or_else(|| "—".into()),
+                label: crate::activity::activity_label(&a.action).to_owned(),
+                summary,
+                time: a.created_at.format("%H:%M %d/%m/%Y").to_string(),
+            }
+        })
+        .collect()
+}
+
+/// URL quay về an toàn: chỉ nhận đường dẫn nội bộ, chặn redirect ra ngoài.
+fn safe_back(raw: &str, fallback: &str) -> String {
+    if raw.starts_with('/') && !raw.starts_with("//") {
+        raw.to_owned()
+    } else {
+        fallback.to_owned()
+    }
 }
 
 /// Chuyển giá trị chuỗi của form sang giá trị filter JSON đúng kiểu.
@@ -475,7 +596,7 @@ async fn build_grid(
     };
     let (records, next) = data::list_records(&state.pool, schema, &params).await?;
 
-    // Tên người dùng cho các trường user trong dữ liệu đang hiển thị.
+    // Tên người dùng cho các trường user và tên tệp cho attachment (G6).
     let mut user_ids = vec![];
     for r in &records {
         for f in &schema.fields {
@@ -487,6 +608,12 @@ async fn build_grid(
         }
     }
     let user_names = user_names_for(&state.pool, &user_ids).await?;
+    let file_map =
+        attachment_files(&state.pool, schema, &records.iter().collect::<Vec<_>>()).await?;
+    let file_names: HashMap<String, String> = file_map
+        .iter()
+        .map(|(id, f)| (id.clone(), f.name.clone()))
+        .collect();
 
     let hidden: std::collections::HashSet<&String> = prefs.hidden.iter().collect();
     let fields: Vec<GridCol> = schema
@@ -520,12 +647,22 @@ async fn build_grid(
                 CellCtx {
                     key: c.key.clone(),
                     text: f
-                        .and_then(|f| display_value(&f.field_type, r.data.get(&f.key), &user_names))
+                        .and_then(|f| {
+                            display_value(
+                                &f.field_type,
+                                r.data.get(&f.key),
+                                &user_names,
+                                &file_names,
+                            )
+                        })
                         .or_else(|| {
                             // Trường ẩn tên (auto) vẫn hiển thị giá trị thô.
                             r.data.get(&c.key).and_then(cell_text)
                         }),
-                    editable: can_edit && f.map(|f| field_editable(&f.field_type)).unwrap_or(false),
+                    // Attachment sửa ở panel (chọn tệp từ kho), không gõ ở ô.
+                    editable: can_edit
+                        && f.map(|f| field_editable(&f.field_type) && f.field_type != "attachment")
+                            .unwrap_or(false),
                 }
             })
             .collect();
@@ -702,8 +839,25 @@ async fn build_gallery(
     schema: &TableSchema,
     cfg: &ViewConfig,
 ) -> Result<GalleryCtx, AppError> {
-    let card_key = cfg.card_field.clone().unwrap_or_default();
-    let has_card = schema.field(&card_key).is_some();
+    // G6: trường thẻ phải là attachment để gallery thành thư viện ảnh;
+    // chưa cấu hình thì tự lấy attachment đầu tiên của bảng.
+    let card_key = cfg
+        .card_field
+        .clone()
+        .filter(|k| {
+            schema
+                .field(k)
+                .is_some_and(|f| f.field_type == "attachment")
+        })
+        .or_else(|| {
+            schema
+                .fields
+                .iter()
+                .find(|f| f.field_type == "attachment")
+                .map(|f| f.key.clone())
+        })
+        .unwrap_or_default();
+    let has_card = !card_key.is_empty();
     let params = ListParams {
         sorts: effective_sorts(cfg),
         limit: BOARD_LIMIT,
@@ -717,19 +871,25 @@ async fn build_gallery(
         .primary_field()
         .map(|p| p.key.clone())
         .unwrap_or_default();
+    let file_map =
+        attachment_files(&state.pool, schema, &records.iter().collect::<Vec<_>>()).await?;
     let mut cards = vec![];
     for r in &records {
-        let files: Vec<String> = r
+        let files: Vec<GalleryFileCtx> = r
             .data
             .get(&card_key)
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
-                    .map(|f| {
-                        f.get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("tệp")
-                            .to_owned()
+                    .filter_map(|item| {
+                        let id = item.get("file_id").and_then(Value::as_str)?;
+                        let f = file_map.get(id)?;
+                        Some(GalleryFileCtx {
+                            id: f.id.to_string(),
+                            name: f.name.clone(),
+                            is_image: f.content_type.starts_with("image/"),
+                            is_trashed: f.deleted_at.is_some(),
+                        })
                     })
                     .collect()
             })
@@ -912,6 +1072,8 @@ fn build_form_ctx(
         .form_fields
         .iter()
         .filter_map(|key| schema.field(key))
+        // Attachment cần kho tệp của người dùng — không đưa vào biểu mẫu.
+        .filter(|f| f.field_type != "attachment")
         .map(|f| {
             let value = form
                 .map(|form| form.get(&f.key).cloned().unwrap_or_default())
@@ -935,6 +1097,8 @@ fn build_form_ctx(
                 } else {
                     vec![]
                 },
+                attachments: vec![],
+                file_options: vec![],
                 required: f.required,
                 hint: match f.field_type.as_str() {
                     "multi_select" => "nhiều lựa chọn phân tách bằng dấu phẩy".into(),
@@ -1313,11 +1477,16 @@ pub async fn cell_edit_get(
             }
         }
         let names = user_names_for(&state.pool, &user_ids).await?;
+        let file_map = attachment_files(&state.pool, &schema, &[&r]).await?;
+        let file_names: HashMap<String, String> = file_map
+            .iter()
+            .map(|(id, f)| (id.clone(), f.name.clone()))
+            .collect();
         return Ok(HtmlTemplate(CellDisplayTemplate {
             view_id: view_id.to_string(),
             record_id: record_id.to_string(),
             field_key: field_key.clone(),
-            text: display_value(&f.field_type, r.data.get(&f.key), &names),
+            text: display_value(&f.field_type, r.data.get(&f.key), &names, &file_names),
             editable: true,
         })
         .into_response());
@@ -1333,7 +1502,7 @@ pub async fn cell_edit_get(
         view_id: view_id.to_string(),
         record_id: record_id.to_string(),
         error: String::new(),
-        f: panel_field_for(f, &value, &users),
+        f: panel_field_for(f, &value, &users, vec![], vec![]),
     })
     .into_response())
 }
@@ -1364,7 +1533,7 @@ pub async fn cell_save(
             view_id: view_id.to_string(),
             record_id: record_id.to_string(),
             error: message,
-            f: panel_field_for(f, &raw, &[]),
+            f: panel_field_for(f, &raw, &[], vec![], vec![]),
         })
         .into_response()
     };
@@ -1391,11 +1560,16 @@ pub async fn cell_save(
                 }
             }
             let names = user_names_for(&state.pool, &user_ids).await?;
+            let file_map = attachment_files(&state.pool, &schema, &[&r]).await?;
+            let file_names: HashMap<String, String> = file_map
+                .iter()
+                .map(|(id, f)| (id.clone(), f.name.clone()))
+                .collect();
             Ok(HtmlTemplate(CellDisplayTemplate {
                 view_id: view_id.to_string(),
                 record_id: record_id.to_string(),
                 field_key: field_key.clone(),
-                text: display_value(&f.field_type, r.data.get(&f.key), &names),
+                text: display_value(&f.field_type, r.data.get(&f.key), &names, &file_names),
                 editable: true,
             })
             .into_response())
@@ -1407,7 +1581,14 @@ pub async fn cell_save(
 // ---------- panel chi tiết bản ghi ----------
 
 /// Dựng PanelField cho một ô / panel từ giá trị chuỗi hiện tại.
-fn panel_field_for(f: &data::FieldRow, value: &str, users: &[UserOption]) -> PanelField {
+/// `chips` / `options`: dữ liệu attachment (G6); rỗng với các kiểu khác.
+fn panel_field_for(
+    f: &data::FieldRow,
+    value: &str,
+    users: &[UserOption],
+    chips: Vec<AttachmentChip>,
+    options: Vec<(String, String, bool)>,
+) -> PanelField {
     PanelField {
         key: f.key.clone(),
         name: f.name.clone(),
@@ -1426,6 +1607,8 @@ fn panel_field_for(f: &data::FieldRow, value: &str, users: &[UserOption]) -> Pan
         } else {
             vec![]
         },
+        attachments: chips,
+        file_options: options,
         required: f.required,
         hint: match f.field_type.as_str() {
             "multi_select" => "nhiều lựa chọn phân tách bằng dấu phẩy".into(),
@@ -1435,35 +1618,117 @@ fn panel_field_for(f: &data::FieldRow, value: &str, users: &[UserOption]) -> Pan
     }
 }
 
-fn panel_fields_for(
+/// Danh sách file_id của giá trị attachment hiện tại.
+fn attachment_ids(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("file_id").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Dựng mọi PanelField cho panel, kèm picker tệp từ kho cho attachment (G6):
+/// tệp của chính người dùng, mới cập nhật trước, tối đa 200 tệp.
+async fn panel_fields_for(
+    state: &AppState,
+    user: Uuid,
     schema: &TableSchema,
     record: Option<&data::RecordOut>,
     users: &[UserOption],
-) -> Vec<PanelField> {
-    schema
-        .fields
-        .iter()
-        .filter(|f| field_editable(&f.field_type))
-        .map(|f| {
-            let value = record
-                .map(|r| value_string(r.data.get(&f.key)))
-                .unwrap_or_default();
-            panel_field_for(f, &value, users)
-        })
-        .collect()
+) -> Result<Vec<PanelField>, AppError> {
+    let wants_attach = schema.fields.iter().any(|f| f.field_type == "attachment");
+    let picker: HashMap<String, files::FileRow> = if wants_attach {
+        files::recent_files_of(&state.pool, user, 200)
+            .await?
+            .into_iter()
+            .map(|f| (f.id.to_string(), f))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
+    let mut ids: Vec<Uuid> = vec![];
+    if let Some(r) = record {
+        for f in &schema.fields {
+            if f.field_type == "attachment" {
+                for id in attachment_ids(r.data.get(&f.key)) {
+                    if let Ok(id) = Uuid::parse_str(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let current: HashMap<String, files::FileRow> = files::files_by_ids(&state.pool, &ids)
+        .await?
+        .into_iter()
+        .map(|f| (f.id.to_string(), f))
+        .collect();
+
+    let mut out = vec![];
+    for f in &schema.fields {
+        if !field_editable(&f.field_type) {
+            continue;
+        }
+        let value = record
+            .map(|r| value_string(r.data.get(&f.key)))
+            .unwrap_or_default();
+        let (chips, options): (Vec<AttachmentChip>, Vec<(String, String, bool)>) =
+            if f.field_type == "attachment" {
+                let selected = attachment_ids(record.and_then(|r| r.data.get(&f.key)));
+                let chips = selected
+                    .iter()
+                    .filter_map(|id| current.get(id).map(attachment_chip))
+                    .collect();
+                let options = picker
+                    .values()
+                    .map(|file| {
+                        (
+                            file.id.to_string(),
+                            format!("{} · {}", file.name, files::human_bytes(file.size)),
+                            selected.contains(&file.id.to_string()),
+                        )
+                    })
+                    .collect();
+                (chips, options)
+            } else {
+                (vec![], vec![])
+            };
+        out.push(panel_field_for(f, &value, users, chips, options));
+    }
+    Ok(out)
 }
 
-/// Đọc form panel thành dữ liệu JSON: checkbox không gửi = bỏ chọn.
+/// Đọc form panel thành dữ liệu JSON: checkbox không gửi = bỏ chọn;
+/// attachment gửi nhiều checkbox trùng tên, mỗi giá trị một file_id (G6).
 fn collect_panel_data(
+    form: &HashMap<String, Vec<String>>,
     schema: &TableSchema,
-    form: &HashMap<String, String>,
 ) -> Result<Value, String> {
     let mut obj = serde_json::Map::new();
     for f in &schema.fields {
         if !field_editable(&f.field_type) {
             continue;
         }
-        let raw = match form.get(&f.key) {
+        if f.field_type == "attachment" {
+            let arr: Vec<Value> = form
+                .get(&f.key)
+                .map(|vals| {
+                    vals.iter()
+                        .filter(|v| !v.trim().is_empty())
+                        .map(|v| json!({ "file_id": v.trim() }))
+                        .collect()
+                })
+                .unwrap_or_default();
+            obj.insert(f.key.clone(), Value::Array(arr));
+            continue;
+        }
+        let raw = match form.get(&f.key).and_then(|vals| vals.first()) {
             Some(v) => v.clone(),
             None if f.field_type == "checkbox" => "false".to_owned(),
             None => continue,
@@ -1473,6 +1738,66 @@ fn collect_panel_data(
         obj.insert(f.key.clone(), value);
     }
     Ok(Value::Object(obj))
+}
+
+/// Nâng form một-giá-trị-mỗi-tên lên dạng nhiều giá trị để dùng chung với
+/// `collect_panel_data` (form quick-entry không có picker attachment).
+fn multi_form(form: &HashMap<String, String>) -> HashMap<String, Vec<String>> {
+    form.iter()
+        .map(|(k, v)| (k.clone(), vec![v.clone()]))
+        .collect()
+}
+
+/// Dựng PanelCtx đầy đủ cho một bản ghi đang có: form + bình luận + dòng
+/// thời gian (G6). Panel mở ra coi như đã đọc hết bình luận hiện tại.
+async fn record_panel_ctx(
+    state: &AppState,
+    current: &CurrentUser,
+    view: &views::ViewRow,
+    schema: &TableSchema,
+    record: &data::RecordOut,
+    error: String,
+    ok: (String, String),
+) -> Result<crate::templates::PanelCtx, AppError> {
+    let label = cell_text(&record.label).unwrap_or_else(|| record.id.to_string());
+    let target = comments::Target::Record {
+        table_id: view.table_id,
+        record_id: record.id,
+    };
+    let unread = comments::unread_count(&state.pool, current.user.id, target).await?;
+    let cmts = comment_views(
+        comments::list_comments(&state.pool, target).await?,
+        current.user.id,
+        current.can(authz::FILE_MANAGE),
+    );
+    comments::mark_read(&state.pool, current.user.id, target).await?;
+    let timeline = activity_views(
+        crate::activity::record_timeline(&state.pool, view.table_id, record.id, 30).await?,
+    );
+    Ok(crate::templates::PanelCtx {
+        view_id: view.id.to_string(),
+        action_url: format!("/app/views/{}/records/{}/panel", view.id, record.id),
+        title: format!("Chi tiết: {label}"),
+        fields: panel_fields_for(
+            state,
+            current.user.id,
+            schema,
+            Some(record),
+            &all_users(&state.pool).await?,
+        )
+        .await?,
+        error,
+        ok: ok.0,
+        ok_message: ok.1,
+        is_new: false,
+        can_edit: current.can(authz::RECORD_EDIT),
+        close_url: format!("/app/views/{}", view.id),
+        table_id: view.table_id.to_string(),
+        record_id: record.id.to_string(),
+        comments: cmts,
+        comment_unread: unread,
+        timeline,
+    })
 }
 
 pub async fn record_panel_get(
@@ -1490,19 +1815,16 @@ pub async fn record_panel_get(
     let Some(r) = data::get_record(&state.pool, &schema, record_id).await? else {
         return Ok(not_found_page());
     };
-    let label = cell_text(&r.label).unwrap_or_else(|| r.id.to_string());
-    let p = crate::templates::PanelCtx {
-        view_id: view.id.to_string(),
-        action_url: format!("/app/views/{}/records/{}/panel", view.id, record_id),
-        title: format!("Chi tiết: {label}"),
-        fields: panel_fields_for(&schema, Some(&r), &all_users(&state.pool).await?),
-        error: String::new(),
-        ok: String::new(),
-        ok_message: String::new(),
-        is_new: false,
-        can_edit: current.can(authz::RECORD_EDIT),
-        close_url: format!("/app/views/{}", view.id),
-    };
+    let p = record_panel_ctx(
+        &state,
+        &current,
+        &view,
+        &schema,
+        &r,
+        String::new(),
+        Default::default(),
+    )
+    .await?;
     if is_htmx(&headers) {
         Ok(HtmlTemplate(PanelTemplate { p }).into_response())
     } else {
@@ -1519,7 +1841,7 @@ pub async fn record_panel_save(
     current: CurrentUser,
     headers: HeaderMap,
     Path((view_id, record_id)): Path<(Uuid, Uuid)>,
-    axum::Form(form): axum::Form<HashMap<String, String>>,
+    axum::Form(form): axum::Form<HashMap<String, Vec<String>>>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::RECORD_EDIT) {
         return Ok(authz::forbidden_page());
@@ -1530,7 +1852,7 @@ pub async fn record_panel_save(
     let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
-    let data_value = match collect_panel_data(&schema, &form) {
+    let data_value = match collect_panel_data(&form, &schema) {
         Ok(v) => v,
         Err(e) => {
             return panel_error(&state, &current, &view, &schema, record_id, e, &headers).await
@@ -1555,19 +1877,16 @@ pub async fn record_panel_save(
                 None,
             )
             .await?;
-            let label = cell_text(&r.label).unwrap_or_else(|| r.id.to_string());
-            let p = crate::templates::PanelCtx {
-                view_id: view.id.to_string(),
-                action_url: format!("/app/views/{}/records/{}/panel", view.id, record_id),
-                title: format!("Chi tiết: {label}"),
-                fields: panel_fields_for(&schema, Some(&r), &all_users(&state.pool).await?),
-                error: String::new(),
-                ok: "saved".into(),
-                ok_message: "Đã lưu thay đổi.".into(),
-                is_new: false,
-                can_edit: true,
-                close_url: format!("/app/views/{}", view.id),
-            };
+            let p = record_panel_ctx(
+                &state,
+                &current,
+                &view,
+                &schema,
+                &r,
+                String::new(),
+                ("saved".into(), "Đã lưu thay đổi.".into()),
+            )
+            .await?;
             if is_htmx(&headers) {
                 Ok(HtmlTemplate(PanelTemplate { p }).into_response())
             } else {
@@ -1598,37 +1917,70 @@ async fn panel_error(
     message: String,
     headers: &HeaderMap,
 ) -> Result<Response, AppError> {
-    let r = data::get_record(&state.pool, schema, record_id).await?;
-    let label = r
-        .as_ref()
-        .and_then(|r| cell_text(&r.label))
-        .unwrap_or_else(|| record_id.to_string());
-    let p = crate::templates::PanelCtx {
-        view_id: view.id.to_string(),
-        action_url: format!("/app/views/{}/records/{}/panel", view.id, record_id),
-        title: format!("Chi tiết: {label}"),
-        fields: panel_fields_for(schema, r.as_ref(), &all_users(&state.pool).await?),
-        error: message,
-        ok: String::new(),
-        ok_message: String::new(),
-        is_new: false,
-        can_edit: current.can(authz::RECORD_EDIT),
-        close_url: format!("/app/views/{}", view.id),
-    };
-    let mut res = if is_htmx(headers) {
-        HtmlTemplate(PanelTemplate { p }).into_response()
-    } else {
-        HtmlTemplate(PanelPageTemplate {
-            user: user_view(current),
-            p,
-        })
-        .into_response()
-    };
-    *res.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
-    Ok(res)
+    match data::get_record(&state.pool, schema, record_id).await? {
+        Some(r) => {
+            let p = record_panel_ctx(
+                state,
+                current,
+                view,
+                schema,
+                &r,
+                message,
+                Default::default(),
+            )
+            .await?;
+            let mut res = if is_htmx(headers) {
+                HtmlTemplate(PanelTemplate { p }).into_response()
+            } else {
+                HtmlTemplate(PanelPageTemplate {
+                    user: user_view(current),
+                    p,
+                })
+                .into_response()
+            };
+            *res.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+            Ok(res)
+        }
+        None => Ok(not_found_page()),
+    }
 }
 
 /// Panel tạo bản ghi mới.
+/// Panel tạo bản ghi mới — không có bình luận / dòng thời gian.
+async fn new_panel_ctx(
+    state: &AppState,
+    current: &CurrentUser,
+    view: &views::ViewRow,
+    schema: &TableSchema,
+    error: String,
+    ok: (String, String),
+) -> Result<crate::templates::PanelCtx, AppError> {
+    Ok(crate::templates::PanelCtx {
+        view_id: view.id.to_string(),
+        action_url: format!("/app/views/{}/records/new/panel", view.id),
+        title: "Thêm bản ghi".into(),
+        fields: panel_fields_for(
+            state,
+            current.user.id,
+            schema,
+            None,
+            &all_users(&state.pool).await?,
+        )
+        .await?,
+        error,
+        ok: ok.0,
+        ok_message: ok.1,
+        is_new: true,
+        can_edit: current.can(authz::RECORD_EDIT),
+        close_url: format!("/app/views/{}", view.id),
+        table_id: view.table_id.to_string(),
+        record_id: String::new(),
+        comments: vec![],
+        comment_unread: 0,
+        timeline: vec![],
+    })
+}
+
 pub async fn record_new_get(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -1641,18 +1993,15 @@ pub async fn record_new_get(
     let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
-    let p = crate::templates::PanelCtx {
-        view_id: view.id.to_string(),
-        action_url: format!("/app/views/{}/records/new/panel", view.id),
-        title: "Thêm bản ghi".into(),
-        fields: panel_fields_for(&schema, None, &all_users(&state.pool).await?),
-        error: String::new(),
-        ok: String::new(),
-        ok_message: String::new(),
-        is_new: true,
-        can_edit: current.can(authz::RECORD_EDIT),
-        close_url: format!("/app/views/{}", view.id),
-    };
+    let p = new_panel_ctx(
+        &state,
+        &current,
+        &view,
+        &schema,
+        String::new(),
+        Default::default(),
+    )
+    .await?;
     if is_htmx(&headers) {
         Ok(HtmlTemplate(PanelTemplate { p }).into_response())
     } else {
@@ -1669,7 +2018,7 @@ pub async fn record_new_save(
     current: CurrentUser,
     headers: HeaderMap,
     Path(view_id): Path<Uuid>,
-    axum::Form(form): axum::Form<HashMap<String, String>>,
+    axum::Form(form): axum::Form<HashMap<String, Vec<String>>>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::RECORD_EDIT) {
         return Ok(authz::forbidden_page());
@@ -1680,7 +2029,7 @@ pub async fn record_new_save(
     let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
-    let data_value = match collect_panel_data(&schema, &form) {
+    let data_value = match collect_panel_data(&form, &schema) {
         Ok(v) => v,
         Err(e) => {
             return new_panel_error(&state, &current, &view, &schema, e, &headers).await;
@@ -1698,18 +2047,18 @@ pub async fn record_new_save(
             )
             .await?;
             if is_htmx(&headers) {
-                let p = crate::templates::PanelCtx {
-                    view_id: view.id.to_string(),
-                    action_url: format!("/app/views/{}/records/new/panel", view.id),
-                    title: "Thêm bản ghi".into(),
-                    fields: panel_fields_for(&schema, None, &all_users(&state.pool).await?),
-                    error: String::new(),
-                    ok: "created".into(),
-                    ok_message: "Đã tạo bản ghi. Đóng panel để thấy nó trong bảng.".into(),
-                    is_new: true,
-                    can_edit: true,
-                    close_url: format!("/app/views/{}", view.id),
-                };
+                let p = new_panel_ctx(
+                    &state,
+                    &current,
+                    &view,
+                    &schema,
+                    String::new(),
+                    (
+                        "created".into(),
+                        "Đã tạo bản ghi. Đóng panel để thấy nó trong bảng.".into(),
+                    ),
+                )
+                .await?;
                 Ok(HtmlTemplate(PanelTemplate { p }).into_response())
             } else {
                 Ok(Redirect::to(&format!("/app/views/{}", view.id)).into_response())
@@ -1737,18 +2086,7 @@ async fn new_panel_error(
     message: String,
     headers: &HeaderMap,
 ) -> Result<Response, AppError> {
-    let p = crate::templates::PanelCtx {
-        view_id: view.id.to_string(),
-        action_url: format!("/app/views/{}/records/new/panel", view.id),
-        title: "Thêm bản ghi".into(),
-        fields: panel_fields_for(schema, None, &all_users(&state.pool).await?),
-        error: message,
-        ok: String::new(),
-        ok_message: String::new(),
-        is_new: true,
-        can_edit: current.can(authz::RECORD_EDIT),
-        close_url: format!("/app/views/{}", view.id),
-    };
+    let p = new_panel_ctx(state, current, view, schema, message, Default::default()).await?;
     let mut res = if is_htmx(headers) {
         HtmlTemplate(PanelTemplate { p }).into_response()
     } else {
@@ -1839,7 +2177,13 @@ pub async fn trash_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let _ = records_extra::trash_record_by_id(&state.pool, view.table_id, record_id).await?;
+    let _ = records_extra::trash_record_by_id(
+        &state.pool,
+        Some(current.user.id),
+        view.table_id,
+        record_id,
+    )
+    .await?;
     audit(
         &state.pool,
         Some(current.user.id),
@@ -1863,7 +2207,13 @@ pub async fn restore_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let _ = records_extra::restore_record_by_id(&state.pool, view.table_id, record_id).await?;
+    let _ = records_extra::restore_record_by_id(
+        &state.pool,
+        Some(current.user.id),
+        view.table_id,
+        record_id,
+    )
+    .await?;
     audit(
         &state.pool,
         Some(current.user.id),
@@ -1874,6 +2224,79 @@ pub async fn restore_record(
     )
     .await?;
     Ok(Redirect::to(&format!("/app/views/{view_id}?trash=1")).into_response())
+}
+
+// ---------- bình luận và xoá bình luận (G6) ----------
+
+/// Gửi bình luận cho một bản ghi từ form trong panel; quay về `back` (panel).
+pub async fn record_comment_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+        return Ok(not_found_page());
+    };
+    match data::get_record(&state.pool, &schema, record_id).await? {
+        Some(_) => {}
+        None => return Ok(not_found_page()),
+    }
+    let target = comments::Target::Record {
+        table_id,
+        record_id,
+    };
+    let body = form.get("body").cloned().unwrap_or_default();
+    match comments::create_comment(&state.pool, current.user.id, target, &body).await {
+        Ok(_) => {
+            comments::mark_read(&state.pool, current.user.id, target).await?;
+            audit(
+                &state.pool,
+                Some(current.user.id),
+                "comment.created",
+                "",
+                json!({ "table_id": table_id, "record_id": record_id }),
+                None,
+            )
+            .await?;
+            let back = safe_back(
+                form.get("back").map(String::as_str).unwrap_or_default(),
+                &format!("/app/tables/{table_id}"),
+            );
+            Ok(Redirect::to(&back).into_response())
+        }
+        Err(e) => {
+            let back = safe_back(
+                form.get("back").map(String::as_str).unwrap_or_default(),
+                &format!("/app/tables/{table_id}"),
+            );
+            Ok(
+                Redirect::to(&format!("{back}?err={}", url_encode(&format!("{:#}", e.0))))
+                    .into_response(),
+            )
+        }
+    }
+}
+
+/// Xoá bình luận: tác giả hoặc admin (file.manage) — dùng cho cả bản ghi và tệp.
+pub async fn comment_delete_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(comment_id): Path<Uuid>,
+    axum::Form(form): axum::Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    comments::delete_comment(
+        &state.pool,
+        current.user.id,
+        current.can(authz::FILE_MANAGE),
+        comment_id,
+    )
+    .await?;
+    let back = safe_back(
+        form.get("back").map(String::as_str).unwrap_or_default(),
+        "/app",
+    );
+    Ok(Redirect::to(&back).into_response())
 }
 
 /// Form view: nhập nhanh cho người đã đăng nhập.
@@ -1896,7 +2319,7 @@ pub async fn form_submit(
     // Chỉ nhận các trường đã chọn cho form, đúng cấu hình.
     let mut form_map = form.clone();
     form_map.retain(|k, _| cfg.form_fields.iter().any(|f| f == k));
-    let data_value = match collect_panel_data(&schema, &form_map) {
+    let data_value = match collect_panel_data(&multi_form(&form_map), &schema) {
         Ok(v) => v,
         Err(e) => {
             let q = ViewPageQuery::default();
@@ -2800,11 +3223,17 @@ pub async fn export_csv(
         }
         let names = user_names_for(&state.pool, &user_ids).await?;
         user_ids.clear();
+        let file_map =
+            attachment_files(&state.pool, &schema, &records.iter().collect::<Vec<_>>()).await?;
+        let file_names: HashMap<String, String> = file_map
+            .iter()
+            .map(|(id, f)| (id.clone(), f.name.clone()))
+            .collect();
         for r in &records {
             let mut cells = vec![csv_escape(&r.id.to_string())];
             for f in &fields {
-                let text =
-                    display_value(&f.field_type, r.data.get(&f.key), &names).unwrap_or_default();
+                let text = display_value(&f.field_type, r.data.get(&f.key), &names, &file_names)
+                    .unwrap_or_default();
                 cells.push(csv_escape(&text));
             }
             lines.push(cells.join(","));
@@ -2916,7 +3345,16 @@ pub async fn share_form_submit(
             .form_fields
             .iter()
             .filter_map(|k| schema.field(k))
-            .map(|f| panel_field_for(f, &form.get(&f.key).cloned().unwrap_or_default(), &users))
+            .filter(|f| f.field_type != "attachment")
+            .map(|f| {
+                panel_field_for(
+                    f,
+                    &form.get(&f.key).cloned().unwrap_or_default(),
+                    &users,
+                    vec![],
+                    vec![],
+                )
+            })
             .collect();
         if fields.is_empty() {
             fields = build_form_ctx(&schema, &cfg, users.clone(), None, None).fields;
@@ -2986,7 +3424,7 @@ pub async fn share_form_submit(
     // Chỉ nhận các trường của form theo cấu hình.
     let mut form_map = form.clone();
     form_map.retain(|k, _| cfg.form_fields.iter().any(|f| f == k));
-    let data_value = match collect_panel_data(&schema, &form_map) {
+    let data_value = match collect_panel_data(&multi_form(&form_map), &schema) {
         Ok(v) => v,
         Err(e) => {
             let mut res = HtmlTemplate(rebuild(e)).into_response();

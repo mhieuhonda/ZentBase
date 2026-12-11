@@ -336,6 +336,7 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("record.trashed", "Bỏ bản ghi vào thùng rác"),
     ("record.restored", "Khôi phục bản ghi"),
     ("record.purged", "Xoá vĩnh viễn bản ghi"),
+    ("comment.created", "Gửi bình luận"),
     ("view.created", "Tạo dạng xem"),
     ("view.updated", "Sửa cấu hình dạng xem"),
     ("view.renamed", "Đổi tên dạng xem"),

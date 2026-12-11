@@ -18,3 +18,53 @@
     <button type="submit" class="btn-primary">{% if p.is_new %}Tạo bản ghi{% else %}Lưu thay đổi{% endif %}</button>
     {% endif %}
 </form>
+
+{% if !p.record_id.is_empty() %}
+<section class="panel-comments" aria-label="Bình luận">
+    <h3>Bình luận{% if p.comment_unread > 0 %} <span class="badge">{{ p.comment_unread }} mới</span>{% endif %}</h3>
+    {% if p.comments.is_empty() %}
+    <p class="muted">Chưa có bình luận nào.</p>
+    {% else %}
+    <ul class="comment-list">
+        {% for c in p.comments %}
+        <li class="comment">
+            <div class="comment-meta"><strong>{{ c.author }}</strong> <span class="muted">· {{ c.time }}</span>
+                {% if c.can_delete %}
+                <form method="post" action="/app/comments/{{ c.id }}/delete" class="inline-form">
+                    <input type="hidden" name="back" value="{{ p.action_url }}">
+                    <button type="submit" class="linklike danger">Xoá</button>
+                </form>
+                {% endif %}
+            </div>
+            <p class="comment-body">{{ c.body }}</p>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    <form class="form comment-form" method="post"
+          action="/app/tables/{{ p.table_id }}/records/{{ p.record_id }}/comments">
+        <input type="hidden" name="back" value="{{ p.action_url }}">
+        <label>Nhập bình luận — dùng @tên_người_dùng để nhắc ai đó
+            <textarea name="body" rows="2" maxlength="2000" required></textarea>
+        </label>
+        <button type="submit" class="btn-primary">Gửi bình luận</button>
+    </form>
+</section>
+
+<section class="panel-timeline" aria-label="Dòng thời gian hoạt động">
+    <h3>Dòng thời gian</h3>
+    {% if p.timeline.is_empty() %}
+    <p class="muted">Chưa có thay đổi nào được ghi lại.</p>
+    {% else %}
+    <ul class="timeline-list">
+        {% for a in p.timeline %}
+        <li class="timeline-item">
+            <strong>{{ a.actor }}</strong> · {{ a.label }}
+            {% if !a.summary.is_empty() %}<span class="muted">— {{ a.summary }}</span>{% endif %}
+            <span class="muted">· {{ a.time }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</section>
+{% endif %}

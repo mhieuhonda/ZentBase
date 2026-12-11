@@ -23,6 +23,32 @@
     <option value="">—</option>
     {% for u in f.user_options %}<option value="{{ u.0 }}" {% if u.2 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
 </select>
+{% when "attachment" %}
+<div class="attach-field">
+    {% if f.attachments.is_empty() %}
+    <p class="muted">Chưa gắn tệp nào.</p>
+    {% else %}
+    <div class="file-chips">
+        {% for a in f.attachments %}
+        <a class="badge attach-chip" href="/app/files/{{ a.id }}"
+           title="{{ a.name }} · {{ a.size }}">{% if a.kind == "image" %}🖼{% else if a.kind == "pdf" %}📕{% else if a.kind == "text" %}📄{% else %}📦{% endif %} {{ a.name }}{% if a.is_trashed %} (đã bị xoá){% endif %}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+    <details class="menu">
+        <summary class="btn-ghost">Chọn tệp từ kho</summary>
+        <div class="menu-body attach-picker">
+            {% if f.file_options.is_empty() %}
+            <p class="muted">Kho tệp của bạn còn trống — hãy tải tệp lên ở trang Tệp trước.</p>
+            {% else %}
+            {% for o in f.file_options %}
+            <label class="check-row"><input type="checkbox" name="{{ f.key }}" value="{{ o.0 }}" {% if o.2 %}checked{% endif %}> {{ o.1 }}</label>
+            {% endfor %}
+            <p class="hint muted">Bỏ chọn hết để gỡ toàn bộ tệp đính kèm.</p>
+            {% endif %}
+        </div>
+    </details>
+</div>
 {% when "textarea" %}
 <textarea name="{{ f.key }}" rows="3">{{ f.value }}</textarea>
 {% when _ %}
