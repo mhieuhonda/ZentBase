@@ -1,77 +1,45 @@
 #!/usr/bin/env python3
-"""Nhập base từ NocoDB cũ vào ZentBase (G12): metadata (bảng/trường) + dữ liệu.
-
-Nguồn: export JSON của NocoDB (UI: Project > Export) hoặc truy vấn thẳng
-cơ sở dữ liệu meta của NocoDB. Công cụ này đọc file JSON theo đặc tả bảng
-mỗi project, tạo base/table/fields/bản ghi tương ứng qua REST API của
-ZentBase, ánh xạ kiểu trường NocoDB -> kiểu ZentBase.
-
-Cách dùng:
-    python3 scripts/import_nocodb.py --url http://zb:8080 --user u --pass p \
-        --project /path/to/project.json --data-dir /path/to/data
-Ánh xạ kiểu: SingleLineText/LongText->text, Number->int/decimal,
-SingleSelect/MultiSelect->single_select/multi_select, Date->date,
-Checkbox->checkbox, Attachment->attachment (chỉ metadata), LinkToAnotherRecord->link.
-"""
-import argparse, json, sys, time, urllib.request, urllib.parse, http.cookiejar
-
-TYPE_MAP = {
-    "SingleLineText": "text", "LongText": "text", "Email": "text", "PhoneNumber": "text",
-    "URL": "text", "Number": "decimal", "Decimal": "decimal", "Int": "int",
-    "SingleSelect": "single_select", "MultiSelect": "multi_select",
-    "Date": "date", "Checkbox": "checkbox", "Rating": "int",
-    "Attachment": "attachment", "LinkToAnotherRecord": "link",
-    "Formula": "formula", "Rollup": "rollup", "Lookup": "lookup",
-    "DateTime": "datetime", "CreateTime": "datetime", "ModifiedTime": "datetime",
-    "CreatedTime": "datetime",
-}
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8080")
-    ap.add_argument("--user", required=True)
-    ap.add_argument("--pass", dest="password", required=True)
-    ap.add_argument("--project", required=True, help="file meta project NocoDB")
-    ap.add_argument("--data-dir", help="thư mục CSV export dữ liệu từng bảng")
-    args = ap.parse_args()
-
-    jar = http.cookiejar.CookieJar()
-    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    def call(method, path, data=None, form=None):
-        url = args.url + path
-        if form is not None:
-            body = urllib.parse.urlencode(form).encode(); ct = "application/x-www-form-urlencoded"
-        elif data is not None:
-            body = json.dumps(data).encode(); ct = "application/json"
-        else:
-            body, ct = None, None
-        req = urllib.request.Request(url, data=body, method=method)
-        if ct: req.add_header("Content-Type", ct)
+"""Nhập base từ NocoDB cũ (G12): metadata bảng/trường qua REST API ZentBase.
+Dùng: python3 scripts/import_nocodb.py URL user pass project.json"""
+import json, re, sys, http.cookiejar, urllib.parse, urllib.request, urllib.error
+URL, USER, PASS, PROJ = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+TYPE_MAP = {"SingleLineText":"single_line","LongText":"long_text","Email":"single_line","PhoneNumber":"single_line",
+            "URL":"single_line","Number":"decimal","Decimal":"decimal","Int":"number","SingleSelect":"single_select",
+            "MultiSelect":"multi_select","Date":"date","Checkbox":"checkbox","Rating":"number",
+            "Attachment":"attachment","LinkToAnotherRecord":"link","Formula":"formula",
+            "DateTime":"datetime","CreateTime":"datetime","ModifiedTime":"datetime"}
+jar = http.cookiejar.CookieJar()
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+TOKEN = None
+def call(method, path, data=None, form=None):
+    req = urllib.request.Request(URL + path, method=method)
+    if form is not None:
+        req.data = urllib.parse.urlencode(form).encode(); req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    elif data is not None:
+        req.data = json.dumps(data).encode(); req.add_header("Content-Type", "application/json")
+    if TOKEN: req.add_header("Authorization", "Bearer " + TOKEN)
+    try:
         with op.open(req) as r: return r.status, r.read().decode()
-
-    st, _ = call("POST", "/login", form={"identifier": args.user, "password": args.password})
-    if st >= 400: print("đăng nhập thất bại"); sys.exit(1)
-
-    meta = json.load(open(args.project))
-    tables = meta.get("tables", [])
-    print(f"project: {len(tables)} bảng")
-    created = {}
-    for t in tables:
-        zt = TYPE_MAP.get(t.get("type") or t.get("field_type") or "text", "text")
-        # tạo base cho project + bảng
-        if "base" not in created:
-            b = json.loads(call("POST", "/api/v1/bases", data={"name": (meta.get("title") or "NocoDB import")})[1])
-            created["base"] = b["id"]
-        tb = json.loads(call("POST", f"/api/v1/bases/{created['base']}/tables", data={"name": t["title"]})[1])
-        created[t["id"]] = tb["id"]
-        for c in t.get("columns", []):
-            zt2 = TYPE_MAP.get(c.get("uidt", "text"), "text")
-            try:
-                call("POST", f"/api/v1/tables/{tb['id']}/fields",
-                     data={"key": c["column_name"], "name": c["title"], "field_type": zt2})
-            except Exception as e:
-                print("  trường lỗi:", c["column_name"], e)
-    print(f"metadata xong: {len(created)-1} bảng")
-
-if __name__ == "__main__":
-    main()
+    except urllib.error.HTTPError as e: return e.code, e.read().decode()
+def must(*a, **k):
+    st, b = call(*a, **k)
+    if st >= 400: print("FAIL", a, b[:200]); sys.exit(1)
+    return b
+must("POST", "/login", form={"identifier": USER, "password": PASS})
+b = must("GET", "/app/account")
+c = re.search(r'name="zb_csrf" value="([0-9a-f]+)"', b); assert c
+b = must("POST", "/app/account/tokens", form={"name": "nocodb-import", "write": "on", "zb_csrf": c.group(1)})
+TOKEN = re.search(r'(zt_[A-Za-z0-9_-]{20,})', b).group(1)
+meta = json.load(open(PROJ))
+tables = meta.get("tables", [])
+print(f"project: {len(tables)} bảng")
+bid = json.loads(must("POST", "/api/v1/bases", data={"name": meta.get("title", "NocoDB import")}))["id"]
+for t in tables:
+    tid = json.loads(must("POST", f"/api/v1/bases/{bid}/tables",
+        data={"name": t["title"], "fields": [{"key": "ten", "name": "Tên", "field_type": "single_line", "is_primary": True}]}))["id"]
+    for c_ in t.get("columns", []):
+        zt = TYPE_MAP.get(c_.get("uidt", "text"), "single_line")
+        st, msg = call("POST", f"/api/v1/tables/{tid}/fields",
+                       data={"key": c_["column_name"], "name": c_["title"], "field_type": zt})
+        if st >= 400: print("  trường lỗi:", c_["column_name"], msg[:120])
+print(f"xong: base {bid}, {len(tables)} bảng")

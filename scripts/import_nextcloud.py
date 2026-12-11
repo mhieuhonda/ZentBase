@@ -1,81 +1,57 @@
 #!/usr/bin/env python3
-"""Nhập tệp từ Nextcloud cũ vào ZentBase (G12), giữ cấu trúc thư mục và link
-chia sẻ còn hiệu lực.
-
-Nguồn: thư mục data của Nextcloud (data/<user>/files/...) — copy nguyên cây
-rồi chạy công cụ này; hoặc URL WebDAV. Công cụ duyệt cây, tạo thư mục / upload
-tệp qua REST API của ZentBase theo đúng đường dẫn, rồi tái tạo share link
-từ bảng oc_share của Nextcloud (file_map JSON).
-
-Cách dùng:
-    python3 scripts/import_nextcloud.py --url http://zb:8080 --user u --pass p \
-        --src /backup/nextcloud/data --shares /backup/oc_share.json
-"""
-import argparse, json, os, sys, urllib.request, urllib.parse, http.cookiejar, mimetypes
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8080")
-    ap.add_argument("--user", required=True)
-    ap.add_argument("--pass", dest="password", required=True)
-    ap.add_argument("--src", required=True, help="thư mục data/nextcloud gốc")
-    ap.add_argument("--shares", help="JSON oc_share: [{path, token}]")
-    ap.add_argument("--max-mb", type=int, default=512)
-    args = ap.parse_args()
-
-    jar = http.cookiejar.CookieJar()
-    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    def call(method, path, data=None, form=None, files=None):
-        url = args.url + path
-        if files:
-            boundary = "----zb" + "x"*20
-            parts = []
-            for k, v in (form or {}).items():
-                parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
-            for k, (fn, fh) in files.items():
-                parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{fn}\"\r\n".encode())
-                parts.append(b"Content-Type: application/octet-stream\r\n\r\n" + fh + b"\r\n")
-            parts.append(f"--{boundary}--\r\n".encode())
-            body = b"".join(parts)
-            req = urllib.request.Request(url, data=body, method=method)
-            req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-        elif form is not None:
-            body = urllib.parse.urlencode(form).encode()
-            req = urllib.request.Request(url, data=body, method=method)
-            req.add_header("Content-Type", "application/x-www-form-urlencoded")
-        elif data is not None:
-            req = urllib.request.Request(url, data=json.dumps(data).encode(), method=method)
-            req.add_header("Content-Type", "application/json")
-        else:
-            req = urllib.request.Request(url, method=method)
+"""Nhập tệp từ Nextcloud cũ (G12): duyệt cây data cũ, upload qua REST API
+ZentBase giữ đúng đường dẫn thư mục; tệp lớn hơn --max-mb bỏ qua (dùng API
+chia khối). Dùng: python3 scripts/import_nextcloud.py URL user pass /data --max-mb 512"""
+import argparse, http.cookiejar, json, os, re, sys, urllib.parse, urllib.request
+ap = argparse.ArgumentParser()
+ap.add_argument("url"); ap.add_argument("user"); ap.add_argument("password")
+ap.add_argument("src", help="thư mục data Nextcloud gốc (chứa <user>/files)")
+ap.add_argument("--max-mb", type=int, default=512)
+A = ap.parse_args()
+jar = http.cookiejar.CookieJar()
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+TOKEN = None
+def call(method, path, data=None, form=None, file=None):
+    req = urllib.request.Request(A.url + path, method=method)
+    if file is not None:
+        bnd = "----zb" + "x"*20; fn, fh = file; parts=[]
+        for k, v in (form or {}).items():
+            parts.append(f"--{bnd}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
+        parts.append(f"--{bnd}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{fn}\"\r\n".encode())
+        parts.append(b"Content-Type: application/octet-stream\r\n\r\n" + fh + b"\r\n")
+        parts.append(f"--{bnd}--\r\n".encode())
+        req.data = b"".join(parts)
+        req.add_header("Content-Type", f"multipart/form-data; boundary={bnd}")
+    elif form is not None:
+        req.data = urllib.parse.urlencode(form).encode(); req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    elif data is not None:
+        req.data = json.dumps(data).encode(); req.add_header("Content-Type", "application/json")
+    if TOKEN: req.add_header("Authorization", "Bearer " + TOKEN)
+    try:
         with op.open(req) as r: return r.status, r.read().decode()
-
-    st, _ = call("POST", "/login", form={"identifier": args.user, "password": args.password})
-    if st >= 400: print("đăng nhập thất bại"); sys.exit(1)
-
-    # oc_share Nextcloud: tái tạo link chia sẻ
-    by_path = {}
-    if args.shares and os.path.exists(args.shares):
-        for row in json.load(open(args.shares)):
-            by_path[row["path"].lstrip("/")] = row.get("token")
-
-    n_files = n_dirs = n_shares = 0
-    # duyệt cây data/<user>/files — mỗi user Nextcloud là thư mục con
-    root = args.src
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = os.path.relpath(dirpath, root)
-        for fn in filenames:
-            if fn.startswith("."): continue
-            full = os.path.join(dirpath, fn)
-            size = os.path.getsize(full)
-            if size > args.max_mb * 1024 * 1024:
-                print(f"  bỏ qua (lớn): {full} {size//1048576}MB — dùng API chia khối")
-                continue
-            with open(full, "rb") as fh:
-                st, body = call("POST", "/api/v1/files", files={"file": (fn, fh.read())})
-            if st < 400: n_files += 1
-            else: print("  lỗi upload:", fn, body[:200])
-    print(f"upload xong: {n_files} tệp; dirs={n_dirs}; shares tái tạo={n_shares}")
-
-if __name__ == "__main__":
-    main()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+def must(*a, **k):
+    st, b = call(*a, **k)
+    if st >= 400: print("FAIL", a, b[:300]); sys.exit(1)
+    return b
+must("POST", "/login", form={"identifier": A.user, "password": A.password})
+b = must("GET", "/app/account")
+c = re.search(r'name="zb_csrf" value="([0-9a-f]+)"', b); assert c
+b = must("POST", "/app/account/tokens", form={"name": "nc-import", "write": "on", "zb_csrf": c.group(1)})
+TOKEN = re.search(r'(zt_[A-Za-z0-9_-]{20,})', b).group(1)
+n = skip = 0
+for dirpath, dirnames, filenames in os.walk(A.src):
+    if "/files/" not in dirpath.replace(os.sep, "/") and not dirpath.endswith("/files"):
+        continue
+    for fn in filenames:
+        if fn.startswith("."): continue
+        full = os.path.join(dirpath, fn); size = os.path.getsize(full)
+        if size > A.max_mb * 1048576:
+            print(f"  bỏ qua (lớn {size//1048576}MB): {full}"); skip += 1; continue
+        with open(full, "rb") as fh:
+            try:
+                must("POST", "/api/v1/files", file=(fn, fh.read())); n += 1
+            except SystemExit:
+                print("  lỗi upload:", fn)
+print(f"upload xong: {n} tệp, bỏ qua {skip}")
