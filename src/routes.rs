@@ -85,6 +85,17 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/app/views/{view_id}", get(web_views::view_page))
         .route("/app/views/{view_id}/rows", get(web_views::rows_fragment))
+        // G7 — cộng tác thời gian thực: kênh SSE, một dòng grid cho realtime,
+        // và tín hiệu khóa mềm (đang sửa bản ghi nào).
+        .route("/app/views/{view_id}/events", get(web_views::view_events))
+        .route(
+            "/app/views/{view_id}/rows/one",
+            get(web_views::row_fragment),
+        )
+        .route(
+            "/app/views/{view_id}/presence",
+            post(web_views::presence_edit),
+        )
         .route(
             "/app/views/{view_id}/config",
             get(web_views::config_page).post(web_views::config_save),

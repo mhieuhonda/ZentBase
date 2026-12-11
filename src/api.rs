@@ -256,6 +256,12 @@ pub async fn rename_table(
         json!({ "table_id": table_id }),
     )
     .await?;
+    state.hub.publish_structure(
+        table_id,
+        "table_renamed",
+        current.user.id,
+        &current.user.username,
+    );
     Ok(ok_json(json!({ "id": table_id, "name": name })))
 }
 
@@ -280,6 +286,12 @@ pub async fn drop_table(
         json!({ "table_id": table_id }),
     )
     .await?;
+    state.hub.publish_structure(
+        table_id,
+        "table_dropped",
+        current.user.id,
+        &current.user.username,
+    );
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -336,6 +348,13 @@ pub async fn add_field(
         json!({ "table_id": table_id, "field_id": id, "type": body.field_type }),
     )
     .await?;
+    // G7: cột mới đẩy ngay tới người đang mở bảng.
+    state.hub.publish_structure(
+        table_id,
+        "field_added",
+        current.user.id,
+        &current.user.username,
+    );
     Ok((
         StatusCode::CREATED,
         Json(json!({ "id": id, "key": body.key, "type": body.field_type })),
@@ -365,6 +384,12 @@ pub async fn remove_field(
                 json!({ "table_id": table_id, "field_id": field_id }),
             )
             .await?;
+            state.hub.publish_structure(
+                table_id,
+                "field_removed",
+                current.user.id,
+                &current.user.username,
+            );
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Err(e) => Ok(bad_request(format!("{:#}", e.0))),
@@ -558,6 +583,13 @@ pub async fn create_record(
                 json!({ "table_id": table_id, "record_id": r.id }),
             )
             .await?;
+            state.hub.publish_record(
+                table_id,
+                "created",
+                Some(r.id),
+                current.user.id,
+                &current.user.username,
+            );
             Ok((
                 StatusCode::CREATED,
                 Json(json!({ "id": r.id, "label": r.label, "data": r.data })),
@@ -603,6 +635,32 @@ pub async fn create_records_batch(
         json!({ "table_id": table_id, "created": created.len(), "failed": errors.len() }),
     )
     .await?;
+    // G7: hàng loạt lớn thì báo client tải lại view; ít thì đổi từng dòng.
+    if created.len() > 20 {
+        state.hub.publish_record(
+            table_id,
+            "reload",
+            None,
+            current.user.id,
+            &current.user.username,
+        );
+    } else {
+        for rec in &created {
+            if let Some(id) = rec
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+            {
+                state.hub.publish_record(
+                    table_id,
+                    "created",
+                    Some(id),
+                    current.user.id,
+                    &current.user.username,
+                );
+            }
+        }
+    }
     Ok((
         StatusCode::CREATED,
         Json(json!({ "created": created, "errors": errors })),
@@ -636,6 +694,13 @@ pub async fn update_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
+            state.hub.publish_record(
+                table_id,
+                "updated",
+                Some(record_id),
+                current.user.id,
+                &current.user.username,
+            );
             Ok(ok_json(
                 json!({ "id": r.id, "label": r.label, "data": r.data }),
             ))
@@ -670,6 +735,13 @@ pub async fn trash_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
+            state.hub.publish_record(
+                table_id,
+                "trashed",
+                Some(record_id),
+                current.user.id,
+                &current.user.username,
+            );
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(Ok(false)) => Ok(not_found()),
@@ -707,6 +779,13 @@ pub async fn restore_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
+            state.hub.publish_record(
+                table_id,
+                "restored",
+                Some(record_id),
+                current.user.id,
+                &current.user.username,
+            );
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(Ok(false)) => Ok(not_found()),
@@ -740,6 +819,13 @@ pub async fn purge_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
+            state.hub.publish_record(
+                table_id,
+                "purged",
+                Some(record_id),
+                current.user.id,
+                &current.user.username,
+            );
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(false) => Ok(not_found()),
@@ -832,6 +918,14 @@ pub async fn recompute_table(
         json!({ "table_id": table_id, "recomputed": recomputed }),
     )
     .await?;
+    // G7: tính lại đổi hàng loạt — client đang mở view tải lại cho khớp.
+    state.hub.publish_record(
+        table_id,
+        "reload",
+        None,
+        current.user.id,
+        &current.user.username,
+    );
     Ok(ok_json(json!({ "recomputed": recomputed })))
 }
 

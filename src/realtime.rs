@@ -1,0 +1,368 @@
+//! G7 — cộng tác thời gian thực: kênh SSE theo dạng xem, presence và khóa mềm.
+//!
+//! Hub trong bộ nhớ tiến trình giữ danh sách kết nối theo từng view. Mọi thay
+//! đổi bản ghi / cấu trúc bảng được đẩy qua `publish_record` / `publish_structure`;
+//! trình duyệt nhận SSE rồi tự đổi dòng grid hoặc tải lại trang. Không có trạng
+//! thái trong DB: một peer sống đúng theo kết nối SSE của nó, đóng tab là rời.
+//!
+//! Khóa mềm bản ghi chỉ là tín hiệu hiển thị ("X đang sửa") — không chặn ai ghi;
+//! xung đột dữ liệu thật xử lý bằng last-write-wins ở tầng `data`, kèm cảnh báo
+//! khi đóng/mở panel (so `modified_at` lúc mở với lúc lưu).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+/// Kênh đẩy xuống một trình duyệt đang mở view; đóng khi SSE đứt.
+pub type PeerTx = mpsc::Sender<HubEvent>;
+
+/// Dung tích kênh của một peer: đủ lớn cho một loạt sự kiện (import) mà không
+/// làm request chờ; peer nào chậm hơn thế thì bị bỏ lại chờ lần quét tới.
+const PEER_CHANNEL: usize = 128;
+
+/// Một sự kiện đẩy xuống kết nối SSE.
+#[derive(Clone)]
+pub struct HubEvent {
+    /// Tên sự kiện SSE: hello / presence / record / structure / ping.
+    pub name: &'static str,
+    /// Payload dạng JSON.
+    pub data: String,
+}
+
+/// Người dùng đang mở view: một tab = một peer.
+struct Peer {
+    user_id: Uuid,
+    username: String,
+    display_name: String,
+    /// Bản ghi panel / ô đang sửa (khóa mềm); None = chỉ đang xem.
+    editing: Option<Uuid>,
+    tx: PeerTx,
+}
+
+/// Mọi peer của một view, kèm bảng để đẩy sự kiện theo table.
+struct Room {
+    table_id: Uuid,
+    peers: HashMap<u64, Peer>,
+}
+
+/// Trung tâm realtime: room theo view, peer theo kết nối.
+#[derive(Default)]
+pub struct Hub {
+    rooms: Mutex<HashMap<Uuid, Room>>,
+    next_conn: AtomicU64,
+}
+
+/// Snapshot một peer gửi xuống client.
+fn peer_json(p: &Peer) -> Value {
+    json!({
+        "user_id": p.user_id,
+        "name": if p.display_name.is_empty() { &p.username } else { &p.display_name },
+        "username": p.username,
+        "editing": p.editing,
+    })
+}
+
+/// Danh sách người đang trong phòng — payload sự kiện presence.
+fn presence_value(room: &Room) -> Value {
+    Value::Array(room.peers.values().map(peer_json).collect())
+}
+
+/// Sự kiện presence của cả room, đóng gói sẵn để gửi.
+fn presence_event(room: &Room) -> HubEvent {
+    HubEvent {
+        name: "presence",
+        data: presence_value(room).to_string(),
+    }
+}
+
+impl Hub {
+    /// Một trình duyệt mở view: đăng ký peer, gửi hello cho nó và báo presence
+    /// cho những người còn lại. Trả receiver để nối vào luồng SSE.
+    pub fn join(
+        &self,
+        view_id: Uuid,
+        table_id: Uuid,
+        user_id: Uuid,
+        username: &str,
+        display_name: &str,
+    ) -> (u64, mpsc::Receiver<HubEvent>) {
+        let (tx, rx) = mpsc::channel(PEER_CHANNEL);
+        let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
+        let peer = Peer {
+            user_id,
+            username: username.to_owned(),
+            display_name: display_name.to_owned(),
+            editing: None,
+            tx: tx.clone(),
+        };
+        let hello = {
+            let mut rooms = self.lock();
+            let room = rooms.entry(view_id).or_insert_with(|| Room {
+                table_id,
+                peers: HashMap::new(),
+            });
+            room.table_id = table_id;
+            room.peers.insert(conn, peer);
+            // Hello cho người mới: id kết nối, chính mình, và presence hiện tại.
+            let hello = HubEvent {
+                name: "hello",
+                data: json!({
+                    "conn_id": conn,
+                    "me": { "user_id": user_id, "username": username },
+                    "peers": presence_value(room),
+                })
+                .to_string(),
+            };
+            let event = presence_event(room);
+            for p in room.peers.values() {
+                let _ = p.tx.try_send(event.clone());
+            }
+            hello
+        };
+        // Hello đứng trước sự kiện presence vừa broadcast (dung tích kênh đủ).
+        let _ = tx.try_send(hello);
+        (conn, rx)
+    }
+
+    /// Đánh dấu peer bắt đầu / ngừng sửa một bản ghi (khóa mềm) rồi báo presence.
+    /// Chỉ peer của chính người gửi mới được đổi — không mạo danh được nhau.
+    pub fn set_editing(
+        &self,
+        view_id: Uuid,
+        conn: u64,
+        user_id: Uuid,
+        record: Option<Uuid>,
+    ) -> Option<HubEvent> {
+        let mut rooms = self.lock();
+        let room = rooms.get_mut(&view_id)?;
+        let peer = room.peers.get_mut(&conn)?;
+        if peer.user_id != user_id {
+            return None;
+        }
+        peer.editing = record;
+        let event = presence_event(room);
+        for p in room.peers.values() {
+            let _ = p.tx.try_send(event.clone());
+        }
+        Some(event)
+    }
+
+    /// Đẩy một thay đổi bản ghi tới mọi view của bảng: client tự đổi dòng
+    /// tương ứng (`kind` = created / updated / trashed / restored / purged)
+    /// hoặc tải lại cả view (kind = reload — dành cho thay đổi hàng loạt).
+    pub fn publish_record(
+        &self,
+        table_id: Uuid,
+        kind: &str,
+        record_id: Option<Uuid>,
+        actor_id: Uuid,
+        actor: &str,
+    ) {
+        self.publish(table_id, "record", |view_id| {
+            json!({
+                "view_id": view_id,
+                "kind": kind,
+                "record_id": record_id,
+                "actor_id": actor_id,
+                "actor": actor,
+            })
+        });
+    }
+
+    /// Đẩy thay đổi cấu trúc (thêm / xoá / đổi tên cột, đổi tên bảng) — client
+    /// tải lại view để render lại đúng cột.
+    pub fn publish_structure(&self, table_id: Uuid, kind: &str, actor_id: Uuid, actor: &str) {
+        self.publish(table_id, "structure", |view_id| {
+            json!({
+                "view_id": view_id,
+                "kind": kind,
+                "actor_id": actor_id,
+                "actor": actor,
+            })
+        });
+    }
+
+    fn publish(&self, table_id: Uuid, name: &'static str, payload: impl Fn(Uuid) -> Value) {
+        let mut dead: Vec<(Uuid, u64)> = vec![];
+        {
+            let rooms = self.lock();
+            for (view_id, room) in rooms.iter() {
+                if room.table_id != table_id {
+                    continue;
+                }
+                let event = HubEvent {
+                    name,
+                    data: payload(*view_id).to_string(),
+                };
+                for (conn, peer) in room.peers.iter() {
+                    if peer.tx.try_send(event.clone()).is_err() {
+                        // Kênh đóng: trình duyệt đã rời — dọn ở vòng sau.
+                        dead.push((*view_id, *conn));
+                    }
+                }
+            }
+        }
+        if !dead.is_empty() {
+            let mut rooms = self.lock();
+            for (view_id, conn) in dead {
+                if let Some(room) = rooms.get_mut(&view_id) {
+                    if room.peers.remove(&conn).is_some() {
+                        let event = presence_event(room);
+                        for p in room.peers.values() {
+                            let _ = p.tx.try_send(event.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Quét định kỳ: ping mọi peer, peer nào đã đóng (tab tắt, mạng đứt) thì
+    /// gỡ ra và báo presence cho người còn lại; phòng trống thì xoá hẳn.
+    pub fn sweep(&self) {
+        let mut changed: Vec<Uuid> = vec![];
+        {
+            let mut rooms = self.lock();
+            rooms.retain(|view_id, room| {
+                let before = room.peers.len();
+                let ping = HubEvent {
+                    name: "ping",
+                    data: "{}".to_owned(),
+                };
+                room.peers
+                    .retain(|_, peer| peer.tx.try_send(ping.clone()).is_ok());
+                if room.peers.len() != before && !room.peers.is_empty() {
+                    changed.push(*view_id);
+                }
+                !room.peers.is_empty()
+            });
+        }
+        if !changed.is_empty() {
+            let rooms = self.lock();
+            for view_id in changed {
+                if let Some(room) = rooms.get(&view_id) {
+                    let event = presence_event(room);
+                    for p in room.peers.values() {
+                        let _ = p.tx.try_send(event.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Room>> {
+        // Chỉ giữ mutex cho thao tác bộ nhớ không await — không kẹt async.
+        self.rooms.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Vòng quét hub chạy nền: mỗi 3 giây một lần.
+pub async fn sweep_loop(hub: Arc<Hub>) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        hub.sweep();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(n: u8) -> (Uuid, String, String) {
+        (Uuid::new_v4(), format!("user{n}"), format!("Người {n}"))
+    }
+
+    fn drain(rx: &mut mpsc::Receiver<HubEvent>) -> Vec<HubEvent> {
+        let mut out = vec![];
+        while let Ok(e) = rx.try_recv() {
+            out.push(e);
+        }
+        out
+    }
+
+    #[test]
+    fn hello_rồi_presence_khi_người_thứ_hai_vào() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let (_, mut rx1) = hub.join(Uuid::new_v4(), Uuid::new_v4(), uid, &uname, &dname);
+        let events1 = drain(&mut rx1);
+        assert!(events1.iter().any(|e| e.name == "hello"));
+
+        let view = Uuid::new_v4();
+        let (_, mut rx2) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        let (_, mut rx1b) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        let events2 = drain(&mut rx2);
+        // Người vào sau cùng nhận hello, người trước nhận presence báo người mới.
+        assert!(events2.iter().any(|e| e.name == "hello"));
+        assert!(drain(&mut rx1b).iter().any(|e| e.name == "presence"));
+    }
+
+    #[test]
+    fn publish_record_chỉ_tới_view_cùng_bảng() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let table = Uuid::new_v4();
+        let view_a = Uuid::new_v4();
+        let view_b = Uuid::new_v4();
+        let view_khac = Uuid::new_v4();
+        let (_, mut rxa) = hub.join(view_a, table, uid, &uname, &dname);
+        let (_, mut rxb) = hub.join(view_b, table, uid, &uname, &dname);
+        let (_, mut rxk) = hub.join(view_khac, Uuid::new_v4(), uid, &uname, &dname);
+        drain(&mut rxa);
+        drain(&mut rxb);
+        drain(&mut rxk);
+
+        let record = Uuid::new_v4();
+        hub.publish_record(table, "updated", Some(record), uid, &uname);
+        assert!(drain(&mut rxa)
+            .iter()
+            .any(|e| e.name == "record" && e.data.contains(&record.to_string())));
+        assert!(drain(&mut rxb)
+            .iter()
+            .any(|e| e.name == "record" && e.data.contains(&record.to_string())));
+        assert!(!drain(&mut rxk).iter().any(|e| e.name == "record"));
+    }
+
+    #[test]
+    fn set_editing_báo_presence_với_bản_ghi_đang_sửa() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let view = Uuid::new_v4();
+        let (conn, mut rx) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        drain(&mut rx);
+
+        let rec = Uuid::new_v4();
+        assert!(hub.set_editing(view, conn, uid, Some(rec)).is_some());
+        let events = drain(&mut rx);
+        let presence = events
+            .iter()
+            .find(|e| e.name == "presence")
+            .expect("có presence");
+        assert!(presence.data.contains(&rec.to_string()));
+
+        // Kết nối lạ bị bỏ qua, không panic.
+        assert!(hub.set_editing(view, conn + 999, uid, None).is_none());
+    }
+
+    #[test]
+    fn sweep_gỡ_peer_đã_đóng() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let view = Uuid::new_v4();
+        let (_, mut rx1) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        let (conn2, rx2) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        drop(rx2); // đóng tab của peer 2
+        hub.sweep();
+
+        // Peer 1 còn lại và nhận presence không còn peer 2.
+        let events = drain(&mut rx1);
+        assert!(events.iter().any(|e| e.name == "presence"));
+        let left = hub.lock().get(&view).map(|r| r.peers.len()).unwrap_or(0);
+        assert_eq!(left, 1);
+        assert!(hub.set_editing(view, conn2, uid, None).is_none());
+    }
+}

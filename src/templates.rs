@@ -280,6 +280,9 @@ pub struct ViewCtx {
     pub record_count: i64,
     pub trashed_count: i64,
     pub trashed: bool,
+    /// G7: view có nhóm dòng theo trường — realtime tải lại cả view thay vì
+    /// đổi từng dòng (dòng đổi nhóm phải sắp lại vị trí).
+    pub grouped: bool,
     pub filter_summary: Vec<String>,
     /// Link chia sẻ hiển thị đúng một lần sau khi bật.
     pub share_link: Option<String>,
@@ -427,6 +430,11 @@ pub struct PanelCtx {
     pub is_new: bool,
     pub can_edit: bool,
     pub close_url: String,
+    /// G7: modified_at lúc panel mở — server so với hiện tại để cảnh báo
+    /// bản ghi đã bị người khác sửa từ lúc đó.
+    pub modified_at: String,
+    /// Đang ở trạng thái xung đột: hiển thị thêm nút "Ghi đè" (last-write-wins).
+    pub can_force: bool,
     /// G6: bình luận và dòng thời gian của bản ghi (rỗng với panel tạo mới).
     pub table_id: String,
     pub record_id: String,

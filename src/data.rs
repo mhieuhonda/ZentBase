@@ -1214,6 +1214,44 @@ fn truncate_label(v: &Value) -> String {
     s.chars().take(80).collect()
 }
 
+/// Đọc một bản ghi theo id nhưng chỉ trả về khi nó khớp bộ lọc của view
+/// (G7: realtime đổi đúng dòng đang hiển thị, không lộ dòng bị lọc ra).
+pub async fn record_in_view(
+    pool: &PgPool,
+    schema: &TableSchema,
+    filters: &[FilterCond],
+    trashed: bool,
+    id: Uuid,
+) -> Result<Option<RecordOut>, AppError> {
+    let physical = &schema.table.physical_name;
+    let mut where_parts: Vec<String> = vec![if trashed {
+        "deleted_at is not null".into()
+    } else {
+        "deleted_at is null".into()
+    }];
+    let mut binds = vec![Value::String(id.to_string())];
+    where_parts.push("id = $1::uuid".into());
+    for cond in filters {
+        let sql =
+            filter_condition(schema, cond, &mut binds).map_err(|e| AppError(anyhow::anyhow!(e)))?;
+        where_parts.push(sql);
+    }
+    let sql = format!(
+        "{} where {} limit 1",
+        record_select(schema, physical),
+        where_parts.join(" and ")
+    );
+    let mut query = sqlx::query(AssertSqlSafe(sql.as_str()));
+    for b in &binds {
+        query = bind_col(query, b);
+    }
+    let row = query
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| map_db_error(e, "đọc bản ghi trong view"))?;
+    Ok(row.map(|r| row_to_record(schema, r)))
+}
+
 /// Đọc một bản ghi theo id (kể cả trong thùng rác).
 pub async fn get_record(
     pool: &PgPool,

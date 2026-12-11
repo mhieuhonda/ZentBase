@@ -11,6 +11,7 @@ use chrono::Datelike;
 use askama::Template as _;
 use axum::extract::{ConnectInfo, Path, Query, RawForm, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -574,6 +575,94 @@ fn group_label(
     }
 }
 
+/// Các cột hiển thị của grid sau khi áp cột ẩn + độ rộng của người dùng.
+fn visible_fields(schema: &TableSchema, prefs: &DisplayPrefs) -> Vec<GridCol> {
+    let hidden: std::collections::HashSet<&String> = prefs.hidden.iter().collect();
+    schema
+        .fields
+        .iter()
+        .filter(|f| !hidden.contains(&f.key))
+        .map(|f| GridCol {
+            key: f.key.clone(),
+            name: f.name.clone(),
+            width: prefs.widths.get(&f.key).copied().unwrap_or(0),
+        })
+        .collect()
+}
+
+/// Các ô hiển thị của một dòng — dùng chung cho grid đầy đủ và dòng realtime.
+fn row_cells(
+    schema: &TableSchema,
+    fields: &[GridCol],
+    r: &data::RecordOut,
+    user_names: &HashMap<String, String>,
+    file_names: &HashMap<String, String>,
+    can_edit: bool,
+) -> Vec<CellCtx> {
+    fields
+        .iter()
+        .map(|c| {
+            let f = schema.field(&c.key);
+            CellCtx {
+                key: c.key.clone(),
+                text: f
+                    .and_then(|f| {
+                        display_value(&f.field_type, r.data.get(&f.key), user_names, file_names)
+                    })
+                    .or_else(|| {
+                        // Trường ẩn tên (auto) vẫn hiển thị giá trị thô.
+                        r.data.get(&c.key).and_then(cell_text)
+                    }),
+                // Attachment sửa ở panel (chọn tệp từ kho), không gõ ở ô.
+                editable: can_edit
+                    && f.map(|f| field_editable(&f.field_type) && f.field_type != "attachment")
+                        .unwrap_or(false),
+            }
+        })
+        .collect()
+}
+
+/// Tra tên user / tên tệp cho một bản ghi (dòng realtime của G7).
+async fn names_for_record(
+    state: &AppState,
+    schema: &TableSchema,
+    r: &data::RecordOut,
+) -> Result<(HashMap<String, String>, HashMap<String, String>), AppError> {
+    let mut user_ids = vec![];
+    for f in &schema.fields {
+        if matches!(f.field_type.as_str(), "user" | "created_by" | "modified_by") {
+            if let Some(Value::String(id)) = r.data.get(&f.key) {
+                user_ids.push(id.clone());
+            }
+        }
+    }
+    let user_names = user_names_for(&state.pool, &user_ids).await?;
+    let file_map = attachment_files(&state.pool, schema, &[r]).await?;
+    let file_names: HashMap<String, String> = file_map
+        .iter()
+        .map(|(id, f)| (id.clone(), f.name.clone()))
+        .collect();
+    Ok((user_names, file_names))
+}
+
+/// Một dòng grid hoàn chỉnh cho realtime: đổi đúng dòng đang thấy mà không
+/// tải lại cả view (không kèm header nhóm — view có nhóm thì tải lại cả view).
+#[allow(clippy::too_many_arguments)]
+async fn grid_row_ctx(
+    state: &AppState,
+    schema: &TableSchema,
+    fields: &[GridCol],
+    r: &data::RecordOut,
+    can_edit: bool,
+) -> Result<GridRowCtx, AppError> {
+    let (user_names, file_names) = names_for_record(state, schema, r).await?;
+    Ok(GridRowCtx {
+        id: r.id.to_string(),
+        group_header: None,
+        cells: row_cells(schema, fields, r, &user_names, &file_names, can_edit),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn build_grid(
     state: &AppState,
@@ -615,17 +704,7 @@ async fn build_grid(
         .map(|(id, f)| (id.clone(), f.name.clone()))
         .collect();
 
-    let hidden: std::collections::HashSet<&String> = prefs.hidden.iter().collect();
-    let fields: Vec<GridCol> = schema
-        .fields
-        .iter()
-        .filter(|f| !hidden.contains(&f.key))
-        .map(|f| GridCol {
-            key: f.key.clone(),
-            name: f.name.clone(),
-            width: prefs.widths.get(&f.key).copied().unwrap_or(0),
-        })
-        .collect();
+    let fields = visible_fields(schema, prefs);
 
     let mut rows: Vec<GridRowCtx> = vec![];
     let mut last_group: Option<String> = None;
@@ -640,32 +719,7 @@ async fn build_grid(
                 None
             }
         });
-        let cells: Vec<CellCtx> = fields
-            .iter()
-            .map(|c| {
-                let f = schema.field(&c.key);
-                CellCtx {
-                    key: c.key.clone(),
-                    text: f
-                        .and_then(|f| {
-                            display_value(
-                                &f.field_type,
-                                r.data.get(&f.key),
-                                &user_names,
-                                &file_names,
-                            )
-                        })
-                        .or_else(|| {
-                            // Trường ẩn tên (auto) vẫn hiển thị giá trị thô.
-                            r.data.get(&c.key).and_then(cell_text)
-                        }),
-                    // Attachment sửa ở panel (chọn tệp từ kho), không gõ ở ô.
-                    editable: can_edit
-                        && f.map(|f| field_editable(&f.field_type) && f.field_type != "attachment")
-                            .unwrap_or(false),
-                }
-            })
-            .collect();
+        let cells = row_cells(schema, &fields, r, &user_names, &file_names, can_edit);
         rows.push(GridRowCtx {
             id: r.id.to_string(),
             group_header: header,
@@ -1352,6 +1406,7 @@ async fn build_view_ctx(
         record_count,
         trashed_count,
         trashed,
+        grouped: cfg.group_field.is_some(),
         filter_summary,
         share_link,
         grid_frag,
@@ -1553,6 +1608,14 @@ pub async fn cell_save(
                 None,
             )
             .await?;
+            // G7: đẩy thay đổi tới mọi người đang mở view của bảng này.
+            state.hub.publish_record(
+                view.table_id,
+                "updated",
+                Some(record_id),
+                current.user.id,
+                &current.user.username,
+            );
             let mut user_ids = vec![];
             if matches!(f.field_type.as_str(), "user" | "created_by" | "modified_by") {
                 if let Some(Value::String(id)) = r.data.get(&f.key) {
@@ -1630,13 +1693,61 @@ fn attachment_ids(v: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Nguồn giá trị để dựng panel: từ bản ghi đang có, hoặc từ form người dùng
+/// vừa gửi — giữ nguyên công sức nhập khi phải cảnh báo xung đột (G7).
+#[derive(Default)]
+struct FieldInputs {
+    /// key → chuỗi giá trị của trường.
+    values: HashMap<String, String>,
+    /// key → các file_id đang chọn của attachment.
+    attach: HashMap<String, Vec<String>>,
+}
+
+impl FieldInputs {
+    fn from_record(schema: &TableSchema, record: &data::RecordOut) -> Self {
+        let mut values = HashMap::new();
+        let mut attach = HashMap::new();
+        for f in &schema.fields {
+            if f.field_type == "attachment" {
+                attach.insert(f.key.clone(), attachment_ids(record.data.get(&f.key)));
+            } else {
+                values.insert(f.key.clone(), value_string(record.data.get(&f.key)));
+            }
+        }
+        Self { values, attach }
+    }
+
+    fn from_form(schema: &TableSchema, form: &HashMap<String, Vec<String>>) -> Self {
+        let mut values = HashMap::new();
+        let mut attach = HashMap::new();
+        for f in &schema.fields {
+            if f.field_type == "attachment" {
+                attach.insert(f.key.clone(), form.get(&f.key).cloned().unwrap_or_default());
+                continue;
+            }
+            let raw = form
+                .get(&f.key)
+                .and_then(|vals| vals.first().cloned())
+                .unwrap_or_default();
+            // Checkbox không gửi gì khi bỏ chọn — hiển thị lại thành false.
+            let raw = if f.field_type == "checkbox" && raw.is_empty() {
+                "false".to_owned()
+            } else {
+                raw
+            };
+            values.insert(f.key.clone(), raw);
+        }
+        Self { values, attach }
+    }
+}
+
 /// Dựng mọi PanelField cho panel, kèm picker tệp từ kho cho attachment (G6):
 /// tệp của chính người dùng, mới cập nhật trước, tối đa 200 tệp.
 async fn panel_fields_for(
     state: &AppState,
     user: Uuid,
     schema: &TableSchema,
-    record: Option<&data::RecordOut>,
+    inputs: &FieldInputs,
     users: &[UserOption],
 ) -> Result<Vec<PanelField>, AppError> {
     let wants_attach = schema.fields.iter().any(|f| f.field_type == "attachment");
@@ -1651,14 +1762,10 @@ async fn panel_fields_for(
     };
 
     let mut ids: Vec<Uuid> = vec![];
-    if let Some(r) = record {
-        for f in &schema.fields {
-            if f.field_type == "attachment" {
-                for id in attachment_ids(r.data.get(&f.key)) {
-                    if let Ok(id) = Uuid::parse_str(&id) {
-                        ids.push(id);
-                    }
-                }
+    for selected in inputs.attach.values() {
+        for id in selected {
+            if let Ok(id) = Uuid::parse_str(id) {
+                ids.push(id);
             }
         }
     }
@@ -1675,12 +1782,10 @@ async fn panel_fields_for(
         if !field_editable(&f.field_type) {
             continue;
         }
-        let value = record
-            .map(|r| value_string(r.data.get(&f.key)))
-            .unwrap_or_default();
+        let value = inputs.values.get(&f.key).cloned().unwrap_or_default();
         let (chips, options): (Vec<AttachmentChip>, Vec<(String, String, bool)>) =
             if f.field_type == "attachment" {
-                let selected = attachment_ids(record.and_then(|r| r.data.get(&f.key)));
+                let selected = inputs.attach.get(&f.key).cloned().unwrap_or_default();
                 let chips = selected
                     .iter()
                     .filter_map(|id| current.get(id).map(attachment_chip))
@@ -1748,6 +1853,17 @@ fn multi_form(form: &HashMap<String, String>) -> HashMap<String, Vec<String>> {
         .collect()
 }
 
+/// Nguồn dựng panel sửa: bản ghi từ DB, hoặc form vừa gửi khi cảnh báo xung đột.
+enum PanelSource<'a> {
+    Record(&'a data::RecordOut),
+    /// Bản ghi mới nhất từ DB (baseline, bình luận) + form người dùng vừa gửi
+    /// (giữ giá trị họ đang nhập, không mất công sức).
+    Conflict {
+        record: &'a data::RecordOut,
+        form: &'a HashMap<String, Vec<String>>,
+    },
+}
+
 /// Dựng PanelCtx đầy đủ cho một bản ghi đang có: form + bình luận + dòng
 /// thời gian (G6). Panel mở ra coi như đã đọc hết bình luận hiện tại.
 async fn record_panel_ctx(
@@ -1755,10 +1871,16 @@ async fn record_panel_ctx(
     current: &CurrentUser,
     view: &views::ViewRow,
     schema: &TableSchema,
-    record: &data::RecordOut,
+    source: PanelSource<'_>,
     error: String,
     ok: (String, String),
 ) -> Result<crate::templates::PanelCtx, AppError> {
+    let (record, inputs, can_force) = match &source {
+        PanelSource::Record(r) => (*r, FieldInputs::from_record(schema, r), false),
+        PanelSource::Conflict { record, form } => {
+            (*record, FieldInputs::from_form(schema, form), true)
+        }
+    };
     let label = cell_text(&record.label).unwrap_or_else(|| record.id.to_string());
     let target = comments::Target::Record {
         table_id: view.table_id,
@@ -1782,7 +1904,7 @@ async fn record_panel_ctx(
             state,
             current.user.id,
             schema,
-            Some(record),
+            &inputs,
             &all_users(&state.pool).await?,
         )
         .await?,
@@ -1792,6 +1914,9 @@ async fn record_panel_ctx(
         is_new: false,
         can_edit: current.can(authz::RECORD_EDIT),
         close_url: format!("/app/views/{}", view.id),
+        // Baseline cho lần lưu kế tiếp: bản ghi mới nhất hiện có.
+        modified_at: record.modified_at.clone(),
+        can_force,
         table_id: view.table_id.to_string(),
         record_id: record.id.to_string(),
         comments: cmts,
@@ -1820,7 +1945,7 @@ pub async fn record_panel_get(
         &current,
         &view,
         &schema,
-        &r,
+        PanelSource::Record(&r),
         String::new(),
         Default::default(),
     )
@@ -1849,6 +1974,9 @@ fn parse_multi_form(raw: &axum::body::Bytes) -> HashMap<String, Vec<String>> {
         })
 }
 
+/// Lưu panel. G7: nếu bản ghi đã bị người khác sửa từ lúc panel mở
+/// (`expected_modified` lệch), trả 409 kèm cảnh báo và giá trị người dùng
+/// đang nhập; chọn "Ghi đè" (force) thì last-write-wins.
 pub async fn record_panel_save(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -1866,6 +1994,44 @@ pub async fn record_panel_save(
     let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
+    let expected = form
+        .get("expected_modified")
+        .and_then(|v| v.first().cloned())
+        .unwrap_or_default();
+    let force = form
+        .get("force")
+        .and_then(|v| v.first().map(String::as_str))
+        .is_some_and(|v| v == "1");
+    if !expected.is_empty() && !force {
+        if let Some(latest) = data::get_record(&state.pool, &schema, record_id).await? {
+            if latest.modified_at != expected {
+                let p = record_panel_ctx(
+                    &state,
+                    &current,
+                    &view,
+                    &schema,
+                    PanelSource::Conflict {
+                        record: &latest,
+                        form: &form,
+                    },
+                    "Bản ghi đã bị người khác sửa từ lúc bạn mở panel. Kiểm tra lại giá trị mới rồi lưu, hoặc chọn “Ghi đè thay đổi”.".into(),
+                    Default::default(),
+                )
+                .await?;
+                let mut res = if is_htmx(&headers) {
+                    HtmlTemplate(PanelTemplate { p }).into_response()
+                } else {
+                    HtmlTemplate(PanelPageTemplate {
+                        user: user_view(&current),
+                        p,
+                    })
+                    .into_response()
+                };
+                *res.status_mut() = StatusCode::CONFLICT;
+                return Ok(res);
+            }
+        }
+    }
     let data_value = match collect_panel_data(&form, &schema) {
         Ok(v) => v,
         Err(e) => {
@@ -1891,12 +2057,20 @@ pub async fn record_panel_save(
                 None,
             )
             .await?;
+            // G7: đẩy thay đổi tới mọi người đang mở view của bảng này.
+            state.hub.publish_record(
+                view.table_id,
+                "updated",
+                Some(record_id),
+                current.user.id,
+                &current.user.username,
+            );
             let p = record_panel_ctx(
                 &state,
                 &current,
                 &view,
                 &schema,
-                &r,
+                PanelSource::Record(&r),
                 String::new(),
                 ("saved".into(), "Đã lưu thay đổi.".into()),
             )
@@ -1938,7 +2112,7 @@ async fn panel_error(
                 current,
                 view,
                 schema,
-                &r,
+                PanelSource::Record(&r),
                 message,
                 Default::default(),
             )
@@ -1977,7 +2151,7 @@ async fn new_panel_ctx(
             state,
             current.user.id,
             schema,
-            None,
+            &FieldInputs::default(),
             &all_users(&state.pool).await?,
         )
         .await?,
@@ -1987,6 +2161,8 @@ async fn new_panel_ctx(
         is_new: true,
         can_edit: current.can(authz::RECORD_EDIT),
         close_url: format!("/app/views/{}", view.id),
+        modified_at: String::new(),
+        can_force: false,
         table_id: view.table_id.to_string(),
         record_id: String::new(),
         comments: vec![],
@@ -2061,6 +2237,13 @@ pub async fn record_new_save(
                 None,
             )
             .await?;
+            state.hub.publish_record(
+                view.table_id,
+                "created",
+                Some(r.id),
+                current.user.id,
+                &current.user.username,
+            );
             if is_htmx(&headers) {
                 let p = new_panel_ctx(
                     &state,
@@ -2178,6 +2361,13 @@ pub async fn move_record(
         None,
     )
     .await?;
+    state.hub.publish_record(
+        view.table_id,
+        "updated",
+        Some(record_id),
+        current.user.id,
+        &current.user.username,
+    );
     Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response())
 }
 
@@ -2208,6 +2398,13 @@ pub async fn trash_record(
         None,
     )
     .await?;
+    state.hub.publish_record(
+        view.table_id,
+        "trashed",
+        Some(record_id),
+        current.user.id,
+        &current.user.username,
+    );
     Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response())
 }
 
@@ -2238,6 +2435,13 @@ pub async fn restore_record(
         None,
     )
     .await?;
+    state.hub.publish_record(
+        view.table_id,
+        "restored",
+        Some(record_id),
+        current.user.id,
+        &current.user.username,
+    );
     Ok(Redirect::to(&format!("/app/views/{view_id}?trash=1")).into_response())
 }
 
@@ -2359,6 +2563,13 @@ pub async fn form_submit(
                 None,
             )
             .await?;
+            state.hub.publish_record(
+                view.table_id,
+                "created",
+                Some(r.id),
+                current.user.id,
+                &current.user.username,
+            );
             Ok(Redirect::to(&format!("/app/views/{view_id}?ok=created")).into_response())
         }
         Err(e) => {
@@ -3469,4 +3680,130 @@ pub async fn share_form_submit(
             Ok(res)
         }
     }
+}
+
+// ---------- G7: cộng tác thời gian thực ----------
+
+/// Kênh SSE của một view: presence (ai đang xem, ai đang sửa) và thay đổi
+/// bản ghi / cấu trúc bảng. Mỗi kết nối là một peer trong hub — đóng tab
+/// là rời view, presence tự cập nhật qua vòng quét của hub.
+pub async fn view_events(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(view_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let Some(view) = views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found_page());
+    };
+    let (_conn, rx) = state.hub.join(
+        view.id,
+        view.table_id,
+        current.user.id,
+        &current.user.username,
+        &current.user.display_name,
+    );
+    // Receiver → stream sự kiện SSE; client đứt kết nối thì body bị thả,
+    // kênh đóng và vòng quét của hub tự gỡ peer.
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|ev| {
+            let sse = Event::default().event(ev.name).data(ev.data);
+            (Ok::<_, std::convert::Infallible>(sse), rx)
+        })
+    });
+    Ok(Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(std::time::Duration::from_secs(5))
+                .text("ping"),
+        )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct PresenceForm {
+    /// id kết nối SSE nhận từ sự kiện hello.
+    pub conn: Option<u64>,
+    /// Bản ghi đang sửa (panel / ô); rỗng = ngừng sửa.
+    pub record: Option<String>,
+}
+
+/// Khóa mềm bản ghi (G7): đánh dấu mình đang sửa một bản ghi để người cùng
+/// view thấy cảnh báo. Chỉ là tín hiệu hiển thị — không chặn ai ghi.
+pub async fn presence_edit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(view_id): Path<Uuid>,
+    axum::Form(form): axum::Form<PresenceForm>,
+) -> Response {
+    let record = form.record.as_deref().and_then(|s| {
+        if s.is_empty() {
+            None
+        } else {
+            Uuid::parse_str(s).ok()
+        }
+    });
+    if let Some(conn) = form.conn {
+        state
+            .hub
+            .set_editing(view_id, conn, current.user.id, record);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+pub struct RowQuery {
+    pub record_id: Uuid,
+    pub trash: Option<String>,
+}
+
+/// Một dòng grid (fragment `<tr>`) cho realtime: client đổi đúng dòng đang
+/// thấy. Bản ghi không khớp view (bị lọc ra / khác thùng rác) trả 204 rỗng —
+/// client không thêm bớt gì cả.
+pub async fn row_fragment(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(view_id): Path<Uuid>,
+    Query(q): Query<RowQuery>,
+) -> Result<Response, AppError> {
+    let Some(view) = views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found_page());
+    };
+    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+        return Ok(not_found_page());
+    };
+    let trashed = q.trash.as_deref() == Some("1");
+    let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
+    let Some(r) =
+        data::record_in_view(&state.pool, &schema, &cfg.filters, trashed, q.record_id).await?
+    else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let prefs = views::get_view_prefs(&state.pool, current.user.id, view.id).await?;
+    let can_edit = current.can(authz::RECORD_EDIT);
+    let fields = visible_fields(&schema, &prefs);
+    let row = grid_row_ctx(&state, &schema, &fields, &r, can_edit).await?;
+    let frag = crate::templates::GridFrag {
+        g: GridCtx {
+            col_span: fields.len() + 1,
+            fields,
+            rows: vec![row],
+            row_height: if prefs.row_height.is_empty() {
+                "normal".into()
+            } else {
+                prefs.row_height.clone()
+            },
+            next_cursor: None,
+        },
+        view_id: view.id.to_string(),
+        load_more: false,
+        can_edit,
+        trashed,
+        read_only: false,
+    };
+    let html = GridRowsTemplate {
+        v: crate::templates::GridRowsView { grid_frag: frag },
+    }
+    .render()
+    .map_err(|e| AppError(anyhow::anyhow!("lỗi render dòng realtime: {e}")))?;
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response())
 }

@@ -13,6 +13,7 @@ mod error;
 mod fields;
 mod files;
 mod ratelimit;
+mod realtime;
 mod records_extra;
 mod routes;
 mod state;
@@ -62,6 +63,7 @@ async fn main() -> anyhow::Result<()> {
         config: Arc::new(config),
         rate_limiter: Arc::new(ratelimit::RateLimiter::default()),
         files: Arc::new(file_store),
+        hub: Arc::new(realtime::Hub::default()),
     };
     // Worker nền: dọn phiên upload treo mỗi giờ.
     {
@@ -76,6 +78,8 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    // G7: vòng quét hub realtime — gỡ kết nối chết, giữ presence đúng.
+    tokio::spawn(realtime::sweep_loop(state.hub.clone()));
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
