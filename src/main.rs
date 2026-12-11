@@ -24,6 +24,7 @@ mod ratelimit;
 mod realtime;
 mod records_extra;
 mod routes;
+mod search;
 mod state;
 mod templates;
 mod views;

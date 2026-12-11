@@ -31,6 +31,7 @@ use crate::export;
 use crate::imports;
 use crate::openapi;
 use crate::ratelimit;
+use crate::search;
 use crate::state::AppState;
 use crate::templates::{
     AccountTemplate, AuditTemplate, AuditView, DashboardTemplate, HtmlTemplate,
@@ -471,6 +472,8 @@ fn api_routes(state: AppState) -> Router<AppState> {
         .merge(export::router())
         // G9 — Notes / Calendar / Photos.
         .merge(api_apps::router())
+        // G10 — tìm kiếm toàn cục: bản ghi, tệp, ghi chú, sự kiện.
+        .merge(search::router())
         .route_layer(axum::middleware::from_fn_with_state(state, api_token_guard))
 }
 

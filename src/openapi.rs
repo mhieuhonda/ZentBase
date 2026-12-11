@@ -680,6 +680,13 @@ pub const ENDPOINTS: &[Ep] = &[
         tag: "ảnh",
         summary: "Chia sẻ album chỉ đọc",
     },
+    // G10 — tìm kiếm toàn cục.
+    Ep {
+        method: "get",
+        path: "/api/v1/search",
+        tag: "tìm kiếm",
+        summary: "Tìm toàn cục: bản ghi, tệp, ghi chú, sự kiện",
+    },
 ];
 
 /// Tham số đường dẫn của một endpoint: các đoạn `{x}`.
