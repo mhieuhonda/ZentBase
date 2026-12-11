@@ -260,9 +260,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Kết quả tìm kiếm không lộ mục mà người dùng không có quyền xem.
-- [ ] Baseline p95 được đo lại mỗi bản phát hành lớn và ghi vào tài liệu.
-- [ ] Không có danh sách nào trong hệ thống còn dùng OFFSET sâu.
+- [x] Kết quả tìm kiếm không lộ mục mà người dùng không có quyền xem.
+- [x] Baseline p95 được đo lại mỗi bản phát hành lớn và ghi vào tài liệu.
+- [x] Không có danh sách nào trong hệ thống còn dùng OFFSET sâu.
 
 ### G11 — Bảo mật & vận hành
 
