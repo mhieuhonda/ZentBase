@@ -60,6 +60,7 @@ fn user_view(current: &CurrentUser) -> UserView {
         role_key: u.role_key.clone().unwrap_or_else(|| "member".to_owned()),
         can_manage_members: current.can(authz::MEMBER_MANAGE),
         can_read_audit: current.can(authz::AUDIT_READ),
+        csrf: current.user.csrf_secret.clone(),
     }
 }
 
@@ -665,6 +666,11 @@ async fn grid_row_ctx(
     })
 }
 
+/// Bí mật CSRF cho template render — rỗng khi trang công khai (không phiên).
+fn csrf_of(current: Option<&CurrentUser>) -> &str {
+    current.map(|c| c.user.csrf_secret.as_str()).unwrap_or("")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn build_grid(
     state: &AppState,
@@ -675,6 +681,7 @@ async fn build_grid(
     trashed: bool,
     cursor: Option<(Vec<Value>, Uuid)>,
     can_edit: bool,
+    csrf: &str,
 ) -> Result<crate::templates::GridFrag, AppError> {
     let sorts = effective_sorts(cfg);
     let params = ListParams {
@@ -735,6 +742,7 @@ async fn build_grid(
         )
     });
     Ok(crate::templates::GridFrag {
+        csrf: csrf.to_owned(),
         g: GridCtx {
             col_span: fields.len() + 1,
             fields,
@@ -1215,10 +1223,12 @@ async fn build_view_ctx(
             trashed,
             parse_cursor(q),
             can_edit,
+            csrf_of(current),
         )
         .await?
     } else {
         crate::templates::GridFrag {
+            csrf: csrf_of(current).to_owned(),
             g: GridCtx {
                 fields: vec![],
                 rows: vec![],
@@ -1390,6 +1400,7 @@ async fn build_view_ctx(
     }
 
     Ok(ViewCtx {
+        csrf: csrf_of(current).to_owned(),
         table_id: schema.table.id.to_string(),
         table_name: schema.table.name.clone(),
         base_id: schema.table.base_id.to_string(),
@@ -1479,6 +1490,7 @@ pub async fn rows_fragment(
         trashed,
         parse_cursor(&q),
         current.can(authz::RECORD_EDIT),
+        &current.user.csrf_secret,
     )
     .await?;
     frag.load_more = true;
@@ -1556,6 +1568,7 @@ pub async fn cell_edit_get(
     };
     let value = value_string(r.data.get(&f.key));
     Ok(HtmlTemplate(CellEditTemplate {
+        csrf: current.user.csrf_secret.clone(),
         view_id: view_id.to_string(),
         record_id: record_id.to_string(),
         error: String::new(),
@@ -1587,6 +1600,7 @@ pub async fn cell_save(
     let raw = form.get("value").cloned().unwrap_or_default();
     let render_error = |message: String| -> Response {
         HtmlTemplate(CellEditTemplate {
+            csrf: current.user.csrf_secret.clone(),
             view_id: view_id.to_string(),
             record_id: record_id.to_string(),
             error: message,
@@ -1901,6 +1915,7 @@ async fn record_panel_ctx(
         crate::activity::record_timeline(&state.pool, view.table_id, record.id, 30).await?,
     );
     Ok(crate::templates::PanelCtx {
+        csrf: current.user.csrf_secret.clone(),
         view_id: view.id.to_string(),
         action_url: format!("/app/views/{}/records/{}/panel", view.id, record.id),
         title: format!("Chi tiết: {label}"),
@@ -2150,6 +2165,7 @@ async fn new_panel_ctx(
     ok: (String, String),
 ) -> Result<crate::templates::PanelCtx, AppError> {
     Ok(crate::templates::PanelCtx {
+        csrf: current.user.csrf_secret.clone(),
         view_id: view.id.to_string(),
         action_url: format!("/app/views/{}/records/new/panel", view.id),
         title: "Thêm bản ghi".into(),
@@ -3799,6 +3815,7 @@ pub async fn row_fragment(
     let fields = visible_fields(&schema, &prefs);
     let row = grid_row_ctx(&state, &schema, &fields, &r, can_edit).await?;
     let frag = crate::templates::GridFrag {
+        csrf: current.user.csrf_secret.clone(),
         g: GridCtx {
             col_span: fields.len() + 1,
             fields,

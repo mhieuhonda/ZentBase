@@ -22,6 +22,7 @@
             <p class="note">Bạn đang đăng nhập bằng một email khác. Hãy đăng xuất rồi đăng nhập bằng đúng email được mời, hoặc mở lại đường link sau khi đã đăng nhập đúng.</p>
             {% else %}
             <form method="post" action="/invite/{{ token }}/accept" class="form">
+                <input type="hidden" name="zb_csrf" value="{{ csrf }}">
                 <button type="submit" class="btn-primary">Chấp nhận lời mời</button>
             </form>
             {% endif %}

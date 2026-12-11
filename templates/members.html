@@ -36,7 +36,7 @@
             </select>
         </label>
         <button type="submit" class="btn-primary">Tạo đường link mời</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 
     {% match invite_link %}
     {% when Some with (link) %}
@@ -76,7 +76,7 @@
                                 <option value="viewer"{% if m.role_key == "viewer" %} selected{% endif %}>Người xem</option>
                             </select>
                             <button type="submit" class="btn-ghost">Lưu</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
                     <td>
@@ -94,12 +94,12 @@
                         <form method="post" action="/app/admin/members/deactivate" class="inline-form">
                             <input type="hidden" name="user_id" value="{{ m.id }}">
                             <button type="submit" class="btn-danger">Vô hiệu hoá</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% else %}
                         <form method="post" action="/app/admin/members/activate" class="inline-form">
                             <input type="hidden" name="user_id" value="{{ m.id }}">
                             <button type="submit" class="btn-ghost">Kích hoạt lại</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
                 </tr>

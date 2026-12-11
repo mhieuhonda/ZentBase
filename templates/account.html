@@ -10,6 +10,8 @@
 
 {% if ok == "password_changed" %}
 <p class="note">Đã đổi mật khẩu. Mọi phiên khác đã bị đăng xuất.</p>
+{% else if ok == "session_revoked" %}
+<p class="note">Đã thu hồi phiên của thiết bị đó.</p>
 {% endif %}
 {% if err == "wrong_current" %}
 <p class="error">Mật khẩu hiện tại không đúng.</p>
@@ -44,7 +46,7 @@
         </label>
         <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Sau khi đổi, mọi thiết bị khác sẽ bị đăng xuất.</p>
         <button type="submit" class="btn-primary">Đổi mật khẩu</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad">
@@ -73,7 +75,7 @@
                     <td>
                         <form method="post" action="/app/account/tokens/{{ t.id }}/revoke" class="inline-form">
                             <button type="submit" class="linklike danger">Thu hồi</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                     </td>
                 </tr>
                 {% endfor %}
@@ -90,7 +92,7 @@
             <input type="number" name="expires_in_days" min="1" max="3650" placeholder="90">
         </label>
         <button type="submit" class="btn-primary">Tạo token</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     <p class="hint muted">Dùng ở header: <code>Authorization: Bearer zt_…</code>. Thu hồi token không đăng xuất phiên trình duyệt.</p>
 </section>
 
@@ -102,15 +104,23 @@
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Thiết bị</th><th>IP</th><th>Đăng nhập lúc</th><th>Hết hạn</th></tr>
+                <tr><th>Thiết bị</th><th>IP</th><th>Hoạt động cuối</th><th>Đăng nhập lúc</th><th>Hết hạn</th><th></th></tr>
             </thead>
             <tbody>
                 {% for s in sessions %}
                 <tr>
-                    <td>{{ s.agent }}{% if s.current %} <span class="badge badge-accent">Thiết bị này</span>{% endif %}</td>
+                    <td><span title="{{ s.agent }}">{{ s.device }}</span>{% if s.current %} <span class="badge badge-accent">Thiết bị này</span>{% endif %}</td>
                     <td>{{ s.ip }}</td>
+                    <td>{{ s.last_seen }}</td>
                     <td>{{ s.created }}</td>
                     <td>{{ s.expires }}</td>
+                    <td>
+                        {% if !s.current %}
+                        <form method="post" action="/app/account/sessions/{{ s.sid }}/revoke" class="inline-form">
+                            <button type="submit" class="linklike danger" data-confirm="Đăng xuất thiết bị này?">Thu hồi</button>
+                        {% include "csrf_field.html" %}</form>
+                        {% endif %}
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -119,7 +129,7 @@
     {% endif %}
     <form method="post" action="/logout-all" class="inline-form">
         <button type="submit" class="btn-danger">Đăng xuất mọi thiết bị</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     <p class="hint muted">Thời gian hiển thị theo múi giờ UTC.</p>
 </section>
 {% endblock %}

@@ -28,6 +28,6 @@
 {% if unread > 0 %}
 <form method="post" action="/app/notifications/read" class="inline-form pad-top">
     <button type="submit" class="btn-ghost">Đánh dấu tất cả đã đọc</button>
-</form>
+{% include "csrf_field.html" %}</form>
 {% endif %}
 {% endblock %}

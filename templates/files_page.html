@@ -35,7 +35,7 @@
 
 {% if can_upload && mode == "browse" %}
 <div class="view-toolbar">
-    <form method="post" action="/app/files/upload" enctype="multipart/form-data" class="upload-form">
+    <form method="post" action="/app/files/upload?zb_csrf={{ user.csrf }}" enctype="multipart/form-data" class="upload-form">
         <input type="hidden" name="folder_id" value="{{ folder }}">
         <input type="file" name="file" required>
         <button type="submit" class="btn-ghost">Tải lên</button>
@@ -44,7 +44,7 @@
         <input type="hidden" name="parent" value="{{ folder }}">
         <input type="text" name="name" placeholder="Thư mục mới" maxlength="180" required>
         <button type="submit" class="btn-ghost">＋ Thư mục</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     <form method="get" action="/app/files" class="view-new">
         <input type="text" name="q" placeholder="Tìm theo tên hoặc nội dung" value="{{ query }}">
         <button type="submit" class="btn-ghost">Tìm</button>
@@ -87,12 +87,12 @@
                         <form method="post" action="/app/folders/{{ f.id }}/restore" class="inline-form">
                             <input type="hidden" name="back" value="{{ folder }}">
                             <button type="submit" class="linklike">Khôi phục</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/folders/{{ f.id }}/purge" class="inline-form"
-                              onsubmit="return confirm('Xoá vĩnh viễn thư mục và mọi tệp bên trong?')">
+                              data-confirm="Xoá vĩnh viễn thư mục và mọi tệp bên trong?">
                             <input type="hidden" name="back" value="{{ folder }}">
                             <button type="submit" class="linklike danger">Xoá hẳn</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% else %}
                         <details class="menu">
                             <summary aria-label="Thao tác thư mục">⋯</summary>
@@ -101,25 +101,25 @@
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <input type="text" name="name" value="{{ f.name }}" maxlength="180" required>
                                     <button type="submit" class="linklike">Đổi tên</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/folders/{{ f.id }}/move">
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <select name="folder" aria-label="Dời đến">
                                         {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                                     </select>
                                     <button type="submit" class="linklike">Di chuyển</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/folders/{{ f.id }}/copy">
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <select name="folder" aria-label="Sao chép đến">
                                         {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                                     </select>
                                     <button type="submit" class="linklike">Sao chép</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/folders/{{ f.id }}/trash">
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                             </div>
                         </details>
                         {% endif %}
@@ -164,12 +164,12 @@
                         <form method="post" action="/app/files/{{ f.id }}/restore" class="inline-form">
                             <input type="hidden" name="back" value="{{ folder }}">
                             <button type="submit" class="linklike">Khôi phục</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/files/{{ f.id }}/purge" class="inline-form"
-                              onsubmit="return confirm('Xoá vĩnh viễn tệp này?')">
+                              data-confirm="Xoá vĩnh viễn tệp này?">
                             <input type="hidden" name="back" value="{{ folder }}">
                             <button type="submit" class="linklike danger">Xoá hẳn</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% else %}
                         <a class="linklike" href="/app/files/{{ f.id }}/download">Tải xuống</a>
                         <details class="menu">
@@ -179,25 +179,25 @@
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <input type="text" name="name" value="{{ f.name }}" maxlength="180" required>
                                     <button type="submit" class="linklike">Đổi tên</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/files/{{ f.id }}/move">
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <select name="folder" aria-label="Dời đến">
                                         {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                                     </select>
                                     <button type="submit" class="linklike">Di chuyển</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/files/{{ f.id }}/copy">
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <select name="folder" aria-label="Sao chép đến">
                                         {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                                     </select>
                                     <button type="submit" class="linklike">Sao chép</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/files/{{ f.id }}/trash">
                                     <input type="hidden" name="back" value="{{ folder }}">
                                     <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                             </div>
                         </details>
                         {% endif %}

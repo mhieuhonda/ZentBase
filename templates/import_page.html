@@ -10,7 +10,7 @@
 
 <section class="card pad">
     <h2>Tải tệp lên</h2>
-    <form method="post" action="/app/tables/{{ table_id }}/import" class="form" enctype="multipart/form-data">
+    <form method="post" action="/app/tables/{{ table_id }}/import?zb_csrf={{ user.csrf }}" class="form" enctype="multipart/form-data">
         <label>Tệp CSV / XLSX / JSON (tối đa 64 MB)
             <input type="file" name="file" accept=".csv,.xlsx,.json" required>
         </label>

@@ -12,12 +12,14 @@ mod cache;
 mod comments;
 mod compute;
 mod config;
+mod csrf;
 mod data;
 mod error;
 mod export;
 mod fields;
 mod files;
 mod imports;
+mod metrics;
 mod notify;
 mod openapi;
 mod ratelimit;
@@ -25,6 +27,7 @@ mod realtime;
 mod records_extra;
 mod routes;
 mod search;
+mod security;
 mod state;
 mod templates;
 mod views;
@@ -37,6 +40,7 @@ mod webhooks;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::Context;
 
@@ -47,13 +51,21 @@ async fn main() -> anyhow::Result<()> {
     // Nạp biến môi trường từ .env nếu có (không bắt buộc khi chạy trong container).
     dotenvy::dotenv().ok();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                tracing_subscriber::EnvFilter::new("zentbase=info,tower_http=info")
-            }),
-        )
-        .init();
+    let log_json = std::env::var("ZB_LOG_FORMAT")
+        .map(|v| v.eq_ignore_ascii_case("json"))
+        .unwrap_or(false);
+    let builder = tracing_subscriber::fmt().with_env_filter(
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            tracing_subscriber::EnvFilter::new("zentbase=info,tower_http=info")
+        }),
+    );
+    // G11: log có cấu trúc — JSON khi ZB_LOG_FORMAT=json (đặt sẵn trong compose).
+    if log_json {
+        builder.json().init();
+    } else {
+        builder.init();
+    }
+    metrics::STARTED_AT.get_or_init(Instant::now);
 
     let config = config::Config::from_env()?;
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -98,6 +110,16 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(imports::import_loop(state.clone()));
     // G9: worker quét ảnh mới cho Photos — 30 giây một vòng, đủ cho tiêu chí "trong một phút".
     tokio::spawn(web_apps::photo_scan_loop(state.clone()));
+    // G11: dọn bảng hash rate limit mỗi 10 phút — khoá IP / phiên cũ không ở lại.
+    {
+        let limiter = state.rate_limiter.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                limiter.prune(std::time::Duration::from_secs(300));
+            }
+        });
+    }
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

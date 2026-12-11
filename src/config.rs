@@ -9,6 +9,8 @@ pub struct Config {
     pub db_max_connections: u32,
     /// Tuổi thọ phiên đăng nhập, tính bằng giây; gia hạn trượt theo hoạt động.
     pub session_ttl_secs: u64,
+    /// Hết hạn không hoạt động (G11): phiên lặng quá lâu bị coi như hết hạn.
+    pub session_idle_secs: u64,
     /// Bật cờ `Secure` cho cookie phiên — chỉ khi chạy HTTPS.
     pub secure_cookies: bool,
     /// Tuổi thọ đường link mời thành viên, tính bằng giây (mặc định 72 giờ).
@@ -30,6 +32,13 @@ pub struct Config {
     pub file_quota_mb: i64,
     /// Số phiên bản tệp giữ lại cho mỗi tệp.
     pub file_versions: i32,
+    // ---- G11: bảo mật & vận hành ----
+    /// Trần request API mỗi phút, trên một IP / một phiên (G11).
+    pub rate_api_per_min: u32,
+    /// Trần thao tác ghi mỗi phút trên trang web, trên một IP / một phiên.
+    pub rate_web_per_min: u32,
+    /// Bearer token bảo vệ /metrics; bỏ trống thì chỉ cho loopback.
+    pub metrics_token: Option<String>,
 }
 
 /// Các vai hợp lệ cho `ZB_DEFAULT_ROLE`; khớp với seed trong migration 0003.
@@ -64,6 +73,11 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(10),
             session_ttl_secs: ttl_hours.max(1) * 3600,
+            session_idle_secs: get("ZB_SESSION_IDLE_MINUTES")
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v >= 1)
+                .unwrap_or(720)
+                * 60,
             secure_cookies: get("ZB_SECURE_COOKIES")
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
                 .unwrap_or(false),
@@ -83,6 +97,15 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .filter(|v| (1..=100).contains(v))
                 .unwrap_or(5),
+            rate_api_per_min: get("ZB_RATE_API_PER_MIN")
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v >= 10)
+                .unwrap_or(240),
+            rate_web_per_min: get("ZB_RATE_WEB_PER_MIN")
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v >= 10)
+                .unwrap_or(200),
+            metrics_token: get("ZB_METRICS_TOKEN").filter(|v| !v.trim().is_empty()),
         })
     }
 }
@@ -145,5 +168,33 @@ mod tests {
             _ => None,
         });
         assert!(cfg.is_err(), "vai lạ phải bị chặn ngay khi khởi động");
+    }
+
+    #[test]
+    fn g11_defaults_are_applied() {
+        let cfg = Config::from_lookup(|k| (k == "DATABASE_URL").then(|| "postgres://t".into()))
+            .expect("cấu hình phải hợp lệ");
+        assert_eq!(cfg.session_idle_secs, 720 * 60, "lặng 12 giờ mặc định");
+        assert_eq!(cfg.rate_api_per_min, 240);
+        assert_eq!(cfg.rate_web_per_min, 200);
+        assert!(
+            cfg.metrics_token.is_none(),
+            "metrics chỉ cho loopback mặc định"
+        );
+    }
+
+    #[test]
+    fn g11_values_are_parsed_from_env() {
+        let cfg = Config::from_lookup(|k| match k {
+            "DATABASE_URL" => Some("postgres://t".into()),
+            "ZB_SESSION_IDLE_MINUTES" => Some("30".into()),
+            "ZB_RATE_API_PER_MIN" => Some("600".into()),
+            "ZB_METRICS_TOKEN" => Some("op-secret".into()),
+            _ => None,
+        })
+        .expect("cấu hình phải hợp lệ");
+        assert_eq!(cfg.session_idle_secs, 1800);
+        assert_eq!(cfg.rate_api_per_min, 600);
+        assert_eq!(cfg.metrics_token.as_deref(), Some("op-secret"));
     }
 }

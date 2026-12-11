@@ -30,31 +30,31 @@
             <form method="post" action="/app/files/{{ id }}/rename">
                 <input type="text" name="name" value="{{ name }}" maxlength="180" required>
                 <button type="submit" class="linklike">Đổi tên</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/move">
                 <select name="folder" aria-label="Dời đến">
                     {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                 </select>
                 <button type="submit" class="linklike">Di chuyển</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/copy">
                 <select name="folder" aria-label="Sao chép đến">
                     {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                 </select>
                 <button type="submit" class="linklike">Sao chép</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
             {% if is_trashed %}
             <form method="post" action="/app/files/{{ id }}/restore">
                 <button type="submit" class="linklike">Khôi phục từ thùng rác</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/purge"
-                  onsubmit="return confirm('Xoá vĩnh viễn tệp này?')">
+                  data-confirm="Xoá vĩnh viễn tệp này?">
                 <button type="submit" class="linklike danger">Xoá hẳn</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
             {% else %}
             <form method="post" action="/app/files/{{ id }}/trash">
                 <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
             {% endif %}
         </div>
     </details>
@@ -98,7 +98,7 @@
                         {% if can_upload && !v.is_current %}
                         <form method="post" action="/app/files/{{ id }}/versions/{{ v.version }}/restore" class="inline-form">
                             <button type="submit" class="linklike">Khôi phục</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
                 </tr>
@@ -128,7 +128,7 @@
                         <form method="post" action="/app/shares/{{ s.id }}/revoke" class="inline-form">
                             <input type="hidden" name="back" value="/app/files/{{ id }}">
                             <button type="submit" class="linklike danger">Thu hồi</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                     </td>
                 </tr>
                 {% endfor %}
@@ -146,7 +146,7 @@
         </label>
         <label class="check-row"><input type="checkbox" name="download_only" value="1"> Chỉ cho phép tải xuống</label>
         <button type="submit" class="btn-primary">Tạo link chia sẻ</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     {% else %}
     <p class="muted">Bạn không có quyền tạo link chia sẻ.</p>
     {% endif %}
@@ -165,7 +165,7 @@
                 <form method="post" action="/app/comments/{{ c.id }}/delete" class="inline-form">
                     <input type="hidden" name="back" value="/app/files/{{ id }}">
                     <button type="submit" class="linklike danger">Xoá</button>
-                </form>
+                {% include "csrf_field.html" %}</form>
                 {% endif %}
             </div>
             <p class="comment-body">{{ c.body }}</p>
@@ -179,7 +179,7 @@
             <textarea name="body" rows="2" maxlength="2000" required></textarea>
         </label>
         <button type="submit" class="btn-primary">Gửi bình luận</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad" aria-label="Dòng thời gian tệp">

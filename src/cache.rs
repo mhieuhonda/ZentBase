@@ -36,12 +36,12 @@ use crate::error::AppError;
 pub const META_TTL: Duration = Duration::from_secs(5);
 
 /// Bảng hash nhỏ có TTL; hết hạn thì mục tự coi như miss ở lần đọc sau.
-pub struct TtlCache<T> {
+pub struct TtlCache<K, T> {
     ttl: Duration,
-    inner: Mutex<HashMap<Uuid, (Instant, Arc<T>)>>,
+    inner: Mutex<HashMap<K, (Instant, Arc<T>)>>,
 }
 
-impl<T> TtlCache<T> {
+impl<K: Eq + std::hash::Hash + Clone, T> TtlCache<K, T> {
     pub fn new(ttl: Duration) -> Self {
         TtlCache {
             ttl,
@@ -50,20 +50,20 @@ impl<T> TtlCache<T> {
     }
 
     /// Giá trị còn hạn của `key`, hoặc `None` nếu chưa có / đã hết hạn.
-    pub fn get(&self, key: Uuid) -> Option<Arc<T>> {
+    pub fn get(&self, key: &K) -> Option<Arc<T>> {
         let mut guard = self.inner.lock().expect("khóa cache metadata");
-        match guard.get(&key) {
+        match guard.get(key) {
             Some((at, value)) if at.elapsed() < self.ttl => Some(Arc::clone(value)),
             _ => {
                 // Lục xốp tại chỗ: mục hết hạn bị vứt ngay khi bị đọc.
-                guard.remove(&key);
+                guard.remove(key);
                 None
             }
         }
     }
 
     /// Ghi đè giá trị của `key`, trả về arc chia sẻ cho người vừa ghi.
-    pub fn insert(&self, key: Uuid, value: T) -> Arc<T> {
+    pub fn insert(&self, key: K, value: T) -> Arc<T> {
         let arc = Arc::new(value);
         self.inner
             .lock()
@@ -73,17 +73,19 @@ impl<T> TtlCache<T> {
     }
 
     /// Huỷ ghi một mục — gọi sau khi metadata tương ứng vừa thay đổi.
-    pub fn invalidate(&self, key: Uuid) {
-        self.inner.lock().expect("khóa cache metadata").remove(&key);
+    pub fn invalidate(&self, key: &K) {
+        self.inner.lock().expect("khóa cache metadata").remove(key);
     }
 }
 
-/// Metadata nóng của hệ thống: quyền người dùng và schema bảng.
+/// Metadata nóng của hệ thống: quyền người dùng, schema bảng và bí mật CSRF.
 pub struct MetaCache {
     /// Quyền toàn cục theo user id — nguồn: `user_roles` + `role_permissions`.
-    perms: TtlCache<HashSet<String>>,
+    perms: TtlCache<Uuid, HashSet<String>>,
     /// Schema bảng theo table id — nguồn: `db_tables` + `fields`.
-    schemas: TtlCache<TableSchema>,
+    schemas: TtlCache<Uuid, TableSchema>,
+    /// Bí mật CSRF của phiên còn sống, theo token-hash của cookie (G11).
+    guards: TtlCache<String, crate::csrf::SessionGuard>,
 }
 
 impl Default for MetaCache {
@@ -91,6 +93,7 @@ impl Default for MetaCache {
         MetaCache {
             perms: TtlCache::new(META_TTL),
             schemas: TtlCache::new(META_TTL),
+            guards: TtlCache::new(META_TTL),
         }
     }
 }
@@ -103,7 +106,7 @@ impl MetaCache {
         pool: &PgPool,
         user_id: Uuid,
     ) -> anyhow::Result<HashSet<String>> {
-        if let Some(hit) = self.perms.get(user_id) {
+        if let Some(hit) = self.perms.get(&user_id) {
             return Ok((*hit).clone());
         }
         let perms = crate::authz::load_permissions(pool, user_id).await?;
@@ -112,7 +115,33 @@ impl MetaCache {
     }
 
     pub fn invalidate_permissions(&self, user_id: Uuid) {
-        self.perms.invalidate(user_id);
+        self.perms.invalidate(&user_id);
+    }
+
+    /// Bí mật CSRF gắn với một cookie phiên; phiên đã đăng xuất / hết hạn
+    /// không có trong cache (tra DB mỗi lần cũng rẻ, nhưng đây là đường nóng
+    /// của mọi thao tác ghi từ trình duyệt).
+    pub async fn session_guard(
+        &self,
+        pool: &PgPool,
+        token_hash: &str,
+    ) -> Result<Option<crate::csrf::SessionGuard>, AppError> {
+        if let Some(hit) = self.guards.get(&token_hash.to_owned()) {
+            return Ok(Some((*hit).clone()));
+        }
+        match crate::csrf::load_session_guard(pool, token_hash).await? {
+            Some(g) => {
+                let g2 = g.clone();
+                self.guards.insert(token_hash.to_owned(), g);
+                Ok(Some(g2))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Hủy bí mật CSRF khi phiên bị đăng xuất / thu hồi.
+    pub fn invalidate_session_guard(&self, token_hash: &str) {
+        self.guards.invalidate(&token_hash.to_owned());
     }
 
     /// Schema bảng, có TTL; mọi thay đổi cấu trúc phải huỷ ghi mục này.
@@ -121,7 +150,7 @@ impl MetaCache {
         pool: &PgPool,
         table_id: Uuid,
     ) -> Result<Option<Arc<TableSchema>>, AppError> {
-        if let Some(hit) = self.schemas.get(table_id) {
+        if let Some(hit) = self.schemas.get(&table_id) {
             return Ok(Some(hit));
         }
         match data::load_schema(pool, table_id).await? {
@@ -131,7 +160,7 @@ impl MetaCache {
     }
 
     pub fn invalidate_schema(&self, table_id: Uuid) {
-        self.schemas.invalidate(table_id);
+        self.schemas.invalidate(&table_id);
     }
 }
 
@@ -244,22 +273,22 @@ mod tests {
 
     #[test]
     fn ttl_cache_hit_then_expire() {
-        let cache: TtlCache<u32> = TtlCache::new(Duration::from_millis(40));
+        let cache: TtlCache<Uuid, u32> = TtlCache::new(Duration::from_millis(40));
         let key = Uuid::new_v4();
-        assert!(cache.get(key).is_none(), "chưa ghi thì phải miss");
+        assert!(cache.get(&key).is_none(), "chưa ghi thì phải miss");
         cache.insert(key, 7);
-        assert_eq!(*cache.get(key).expect("vừa ghi phải hit"), 7);
+        assert_eq!(*cache.get(&key).expect("vừa ghi phải hit"), 7);
         std::thread::sleep(Duration::from_millis(60));
-        assert!(cache.get(key).is_none(), "hết TTL phải miss");
+        assert!(cache.get(&key).is_none(), "hết TTL phải miss");
     }
 
     #[test]
     fn ttl_cache_invalidate_drops_entry() {
-        let cache: TtlCache<&'static str> = TtlCache::new(Duration::from_secs(60));
-        let key = Uuid::new_v4();
-        cache.insert(key, "sẵn");
-        cache.invalidate(key);
-        assert!(cache.get(key).is_none(), "huỷ ghi xong không được hit");
+        let cache: TtlCache<String, &'static str> = TtlCache::new(Duration::from_secs(60));
+        let key = "token-hash".to_owned();
+        cache.insert(key.clone(), "sẵn");
+        cache.invalidate(&key);
+        assert!(cache.get(&key).is_none(), "huỷ ghi xong không được hit");
     }
 
     #[test]

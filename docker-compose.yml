@@ -25,11 +25,22 @@ services:
       ZB_STORAGE: local
       ZB_STORAGE_DIR: /app/data/storage
       RUST_LOG: zentbase=info,tower_http=info
+      # G11: log JSON cho stack thu thập log; metrics cần token khi Prometheus
+      # gõ từ container khác (đổi giá trị khi chạy thật).
+      ZB_LOG_FORMAT: json
+      ZB_METRICS_TOKEN: zentbase-metrics-đổi-khi-triển-khai
     volumes:
       - file-data:/app/data/storage
     depends_on:
       db:
         condition: service_healthy
+    # G11: healthcheck sâu — db + migration + storage.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/ready || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
 volumes:
   db-data:

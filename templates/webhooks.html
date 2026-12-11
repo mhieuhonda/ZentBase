@@ -37,7 +37,7 @@
         </label>
         <p class="hint muted">Khoá bí mật (secret) để verify chữ ký hiển thị một lần qua API sau khi tạo: <code>POST /api/v1/webhooks</code>.</p>
         <button type="submit" class="btn-primary">Tạo webhook</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad">
@@ -68,13 +68,13 @@
                     <td class="row-actions">
                         <form method="post" action="/app/webhooks/{{ h.id }}/toggle" class="inline-form">
                             <button type="submit" class="linklike">{% if h.is_active %}Tắt{% else %}Bật{% endif %}</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/webhooks/{{ h.id }}/test" class="inline-form">
                             <button type="submit" class="linklike">Thử</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/webhooks/{{ h.id }}/delete" class="inline-form">
                             <button type="submit" class="linklike danger">Xoá</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                     </td>
                 </tr>
                 {% endfor %}

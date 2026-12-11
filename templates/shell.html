@@ -7,6 +7,7 @@
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/app.css">
     <script src="/static/vendor/htmx.min.js" defer></script>
+    <script src="/static/js/app.js" defer></script>
 </head>
 <body>
     <header class="topbar">
@@ -37,7 +38,7 @@
             </a>
             <form method="post" action="/logout" class="inline-form">
                 <button type="submit" class="linklike">Đăng xuất</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
         </div>
     </header>
     <main class="container">

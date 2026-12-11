@@ -1,0 +1,28 @@
+# Kiểm toán phụ thuộc định kỳ (G11): cargo audit rà Cargo.lock theo cơ sở
+# dữ liệu RUSTSec. Lỗ hổng (cảnh báo nặng) làm job fail → chặn merge;
+# cảnh báo "unmaintained" chỉ ghi nhận, không chặn.
+name: audit
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Quét hằng tuần thứ Hai 03:17 UTC (ngoài giờ cao điểm, lệch giờ tròn).
+    - cron: "17 3 * * 1"
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+      # Cài từ crates.io với --locked để chính là bản được Cargo.lock cố định.
+      - run: cargo install cargo-audit --locked
+      # Lỗ hổng bảo mật làm cargo audit exit khác 0 — job đỏ, chặn merge.
+      # Cảnh báo unmaintained / yanked không chặn (không phải "nặng").
+      # Cơ sở dữ liệu RUSTSec được tải mới mỗi lần chạy — cron hằng tuần bắt
+      # được lỗ hổng mới phát hiện sau lần commit.
+      - run: cargo audit

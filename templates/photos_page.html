@@ -30,7 +30,7 @@
     <form method="post" action="/app/photos/albums" class="view-new">
         <input type="text" name="name" placeholder="Album mới" maxlength="180" required>
         <button type="submit" class="btn-ghost">＋ Album</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </div>
 
 <section class="card pad">
@@ -70,17 +70,17 @@
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/rename">
                                     <input type="text" name="name" value="{{ a.name }}" maxlength="180" required>
                                     <button type="submit" class="linklike">Đổi tên</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/share">
                                     <input type="number" name="days" min="1" max="365" value="30" aria-label="Số ngày">
                                     <button type="submit" class="linklike">Chia sẻ chỉ đọc</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/unshare">
                                     <button type="submit" class="linklike">Thu hồi link</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/trash">
                                     <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                             </div>
                         </details>
                     </td>

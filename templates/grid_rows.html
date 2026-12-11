@@ -23,11 +23,11 @@
         {% if v.grid_frag.trashed %}
         <form method="post" action="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/restore" class="inline-form">
             <button type="submit" class="linklike">Khôi phục</button>
-        </form>
+        <input type="hidden" name="zb_csrf" value="{{ v.grid_frag.csrf }}"></form>
         {% else %}
         <form method="post" action="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/trash" class="inline-form">
             <button type="submit" class="linklike">Xoá</button>
-        </form>
+        <input type="hidden" name="zb_csrf" value="{{ v.grid_frag.csrf }}"></form>
         {% endif %}
         {% endif %}
     </td>

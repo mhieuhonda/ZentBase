@@ -84,7 +84,7 @@
             <textarea name="body" rows="3" maxlength="20000" placeholder="Chuẩn bị gì, ai tham dự…"></textarea>
         </label>
         <button type="submit" class="btn-primary">Tạo sự kiện</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad">
@@ -92,7 +92,7 @@
     <p class="muted">Xuất toàn bộ sự kiện ra <code>.ics</code> để dùng với Google Calendar, Apple Calendar; nhập lại từ file iCal bất kỳ.</p>
     <div class="view-toolbar">
         <a class="btn-ghost" href="/app/calendar/export.ics">⬇ Xuất .ics</a>
-        <form method="post" action="/app/calendar/import" enctype="multipart/form-data" class="upload-form">
+        <form method="post" action="/app/calendar/import?zb_csrf={{ user.csrf }}" enctype="multipart/form-data" class="upload-form">
             <input type="file" name="file" accept=".ics,text/calendar" required>
             <button type="submit" class="btn-ghost">Nhập iCal</button>
         </form>

@@ -55,7 +55,7 @@
         </select>
         <input type="text" name="name" placeholder="Tên dạng xem" maxlength="80" required>
         <button type="submit" class="btn-ghost">＋ Thêm</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     {% endif %}
 </nav>
 
@@ -72,12 +72,12 @@
     {% if v.can_share %}
     <form method="post" action="/app/views/{{ v.view_id }}/share" class="inline-form">
         <button type="submit" class="linklike">{% if v.shared %}Tắt chia sẻ{% else %}Chia sẻ link chỉ đọc{% endif %}</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     {% endif %}
     {% if v.can_admin %}
     <form method="post" action="/app/views/{{ v.view_id }}/lock" class="inline-form">
         <button type="submit" class="linklike">{% if v.is_locked %}Mở khóa cấu hình{% else %}Khóa cấu hình{% endif %}</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     {% endif %}
     {% if v.is_locked %}
     <span class="badge" title="Cấu hình dạng xem đã khóa, chỉ quản trị viên được sửa">Khóa cấu hình</span>

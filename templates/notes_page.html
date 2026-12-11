@@ -55,7 +55,7 @@
             <input type="checkbox" name="pinned" value="1"> Ghim lên đầu
         </label>
         <button type="submit" class="btn-primary">Tạo ghi chú</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad">
@@ -92,17 +92,17 @@
                                     <textarea name="body" rows="5" required>{% raw %}{{% endraw %}</textarea>
                                     <input type="hidden" name="body_placeholder" value="1">
                                     <button type="submit" class="linklike">Lưu</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/notes/{{ n.id }}/share">
                                     <input type="number" name="days" min="1" max="365" value="30" aria-label="Số ngày có hiệu lực">
                                     <button type="submit" class="linklike">Tạo link chia sẻ</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/notes/{{ n.id }}/unshare">
                                     <button type="submit" class="linklike">Thu hồi link chia sẻ</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/notes/{{ n.id }}/trash">
                                     <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
-                                </form>
+                                {% include "csrf_field.html" %}</form>
                             </div>
                         </details>
                     </td>
@@ -128,7 +128,7 @@
                     <td class="cell-actions">
                         <form method="post" action="/app/notes/{{ n.id }}/restore" class="inline-form">
                             <button type="submit" class="linklike">Khôi phục</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                     </td>
                 </tr>
                 {% endfor %}

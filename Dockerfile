@@ -21,4 +21,7 @@ COPY --from=build /src/target/release/zentbase /usr/local/bin/zentbase
 COPY --from=build /src/static /app/static
 USER zentbase
 EXPOSE 8080
+# G11: healthcheck sâu — db + migration + storage (wget của busybox có sẵn).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=5 \
+    CMD wget -qO- http://127.0.0.1:8080/health/ready || exit 1
 ENTRYPOINT ["/usr/local/bin/zentbase"]

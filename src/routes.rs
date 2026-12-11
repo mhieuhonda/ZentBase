@@ -3,9 +3,12 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use axum::extract::Request;
 use axum::extract::{ConnectInfo, Form, Path, Query, State};
+use axum::http::header::RETRY_AFTER;
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::{delete, get, post};
 use axum::Router;
@@ -26,12 +29,15 @@ use crate::authz::{
     ROLE_OWNER,
 };
 use crate::comments;
+use crate::csrf;
 use crate::error::AppError;
 use crate::export;
 use crate::imports;
+use crate::metrics;
 use crate::openapi;
 use crate::ratelimit;
 use crate::search;
+use crate::security;
 use crate::state::AppState;
 use crate::templates::{
     AccountTemplate, AuditTemplate, AuditView, DashboardTemplate, HtmlTemplate,
@@ -57,6 +63,10 @@ const AUDIT_PAGE_SIZE: i64 = 100;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        // G11: healthcheck sâu (db + migration + storage) cho orchestrator.
+        .route("/health/ready", get(health_ready))
+        // G11: metrics Prometheus — loopback hoặc Bearer ZB_METRICS_TOKEN.
+        .route("/metrics", get(metrics::serve))
         .route("/", get(root))
         .route("/login", get(login_page).post(login_submit))
         .route("/register", get(register_page).post(register_submit))
@@ -69,6 +79,11 @@ pub fn router(state: AppState) -> Router {
         .route("/app/account/password", post(change_password))
         // G8 — quản lý API token cá nhân trên trang tài khoản.
         .route("/app/account/tokens", post(api_tokens::token_create_submit))
+        // G11 — thu hồi từng thiết bị từ danh sách phiên.
+        .route(
+            "/app/account/sessions/{id}/revoke",
+            post(session_revoke_submit),
+        )
         .route(
             "/app/account/tokens/{id}/revoke",
             post(api_tokens::token_revoke_submit),
@@ -360,7 +375,38 @@ pub fn router(state: AppState) -> Router {
             axum::middleware::from_fn(crate::cache::static_etag).layer(ServeDir::new("static")),
         )
         .fallback(not_found)
-        .layer(TraceLayer::new_for_http())
+        // G11: chống CSRF cho thao tác ghi của trình duyệt (mọi route).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            csrf::csrf_guard,
+        ))
+        // G11: rate limit phân tầng theo IP / người dùng, chạy trước CSRF
+        // để hết trần không tốn truy vấn DB.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit_tier,
+        ))
+        .layer(
+            // G11: log request có cấu trúc — method/path/remote trong span,
+            // status/dur_ms khi trả; tự thành JSON khi ZB_LOG_FORMAT=json.
+            TraceLayer::new_for_http()
+                .make_span_with(|req: &axum::extract::Request| {
+                    tracing::info_span!(
+                        "http",
+                        method = %req.method(),
+                        path = %req.uri().path(),
+                        remote = req
+                            .extensions()
+                            .get::<ConnectInfo<SocketAddr>>()
+                            .map(|c| c.0.ip().to_string()),
+                    )
+                })
+                .on_response(|res: &Response, dur: Duration, _span: &tracing::Span| {
+                    tracing::info!(status = %res.status(), dur_ms = dur.as_millis() as u64, "request");
+                }),
+        )
+        // G11: header bảo mật + CSP chặt, kèm đếm metric — mọi phản hồi.
+        .layer(axum::middleware::from_fn(security_headers_with_metrics))
         .with_state(state)
 }
 
@@ -483,6 +529,76 @@ fn api_routes(state: AppState) -> Router<AppState> {
 
 /// Guard API token cho /api/v1: xác thực Bearer một lần, chặn token chỉ-đọc
 /// với mọi phương thức ghi, và đính user đã giải vào request extensions.
+/// Middleware rate limit phân tầng (G11): API theo IP + phiên; thao tác ghi
+/// trên web theo IP + phiên. GET trang thường không giới hạn (đọc rẻ).
+async fn rate_limit_tier(
+    State(state): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = req.uri().path().to_owned();
+    let is_unsafe = matches!(
+        req.method(),
+        &axum::http::Method::POST
+            | &axum::http::Method::PUT
+            | &axum::http::Method::PATCH
+            | &axum::http::Method::DELETE
+    );
+    let ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    // Bí mật định danh người dùng: Bearer token, không thì cookie phiên —
+    // hash làm khoá để không lưu giá trị bí mật trong bộ nhớ limiter.
+    let identity = auth::bearer_token(req.headers())
+        .or_else(|| auth::cookie_token(req.headers(), auth::SESSION_COOKIE));
+    let window = Duration::from_secs(60);
+    let (action, per_min) = if path.starts_with("/api/") {
+        ("api", state.config.rate_api_per_min as usize)
+    } else if path.starts_with("/app/") && is_unsafe {
+        ("web", state.config.rate_web_per_min as usize)
+    } else {
+        return next.run(req).await;
+    };
+    if let Some(ip) = ip {
+        if !state
+            .rate_limiter
+            .check(&ratelimit::action_key(ip, action), per_min, window)
+        {
+            return too_many_requests(&path);
+        }
+    }
+    if let Some(identity) = identity {
+        if !state
+            .rate_limiter
+            .check(&ratelimit::user_key(&identity, action), per_min, window)
+        {
+            return too_many_requests(&path);
+        }
+    }
+    next.run(req).await
+}
+
+/// Phản hồi 429 kèm Retry-After theo định dạng của đường dẫn.
+fn too_many_requests(path: &str) -> Response {
+    if path.starts_with("/api/") {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(RETRY_AFTER, "60")],
+            axum::Json(serde_json::json!({
+                "error": "quá nhiều yêu cầu — thử lại sau một phút"
+            })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(RETRY_AFTER, "60")],
+        "Quá nhiều yêu cầu — thử lại sau một phút.",
+    )
+        .into_response()
+}
+
 async fn api_token_guard(
     State(state): State<AppState>,
     mut req: axum::extract::Request,
@@ -523,6 +639,60 @@ async fn api_token_guard(
 }
 
 /// Healthcheck: phản ánh đúng trạng thái kết nối PostgreSQL.
+/// Gộp hai middleware nhẹ của G11: metric đếm request và header bảo mật —
+/// một lần duyệt response thay vì hai.
+async fn security_headers_with_metrics(req: Request, next: Next) -> Response {
+    let res = metrics::track_request(req, next).await;
+    security::security_headers_response(res)
+}
+
+/// Healthcheck sâu (G11): DB trả lời, migration mới nhất đã áp, storage đọc
+/// ghi được. Dùng cho liveness/readiness của orchestrator và sau nâng cấp.
+async fn health_ready(State(state): State<AppState>) -> impl IntoResponse {
+    let db_ok = sqlx::query("select 1").execute(&state.pool).await.is_ok();
+    let latest =
+        sqlx::query_scalar::<_, i64>("select coalesce(max(version), -1) from _sqlx_migrations")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(-1);
+    let migrations = sqlx::migrate!();
+    let expected = migrations.iter().map(|m| m.version).max().unwrap_or(-1);
+    let migrations_ok = latest == expected;
+    // Thăm dò storage: ghi rồi đọc lại 16 byte — phủ cả local và S3.
+    let storage_ok = async {
+        let key = "health/ready";
+        if state
+            .files
+            .put(key, bytes::Bytes::from_static(b"zentbase-ready-probe"))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        state.files.get(key).await.is_ok()
+    }
+    .await;
+    let ready = db_ok && migrations_ok && storage_ok;
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(json!({
+            "status": if ready { "ready" } else { "not-ready" },
+            "version": env!("CARGO_PKG_VERSION"),
+            "uptime_secs": metrics::STARTED_AT.get().map(|t| t.elapsed().as_secs()).unwrap_or(0),
+            "checks": {
+                "database": db_ok,
+                "migrations": migrations_ok,
+                "storage": storage_ok,
+            },
+        })),
+    )
+}
+
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     let db_ok = sqlx::query("SELECT 1").execute(&state.pool).await.is_ok();
     let status = if db_ok {
@@ -792,8 +962,18 @@ async fn register_submit(
     Ok(res)
 }
 
-async fn logout(State(state): State<AppState>, current: CurrentUser) -> Result<Response, AppError> {
+async fn logout(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
     auth::revoke_session(&state.pool, current.user.session_id).await?;
+    // G11: huỷ cả cache CSRF của cookie này để token hết tác dụng ngay.
+    if let Some(token) = auth::cookie_token(&headers, auth::SESSION_COOKIE) {
+        state
+            .meta
+            .invalidate_session_guard(&auth::token_hash(&token));
+    }
     auth::audit(
         &state.pool,
         Some(current.user.id),
@@ -825,6 +1005,28 @@ async fn logout_all(
     let mut res = Redirect::to("/login").into_response();
     set_cookie(&mut res, &auth::clear_session_cookie(&state.config));
     Ok(res)
+}
+
+/// G11 — thu hồi một phiên đăng nhập từ danh sách thiết bị trên trang tài
+/// khoản; chỉ cho phiên của chính người đó.
+async fn session_revoke_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let revoked = auth::revoke_session_of(&state.pool, id, current.user.id).await?;
+    if revoked {
+        auth::audit(
+            &state.pool,
+            Some(current.user.id),
+            "auth.session_revoked",
+            &current.user.username,
+            json!({ "session_id": id }),
+            None,
+        )
+        .await?;
+    }
+    Ok(Redirect::to("/app/account?ok=session_revoked").into_response())
 }
 
 async fn dashboard(current: CurrentUser) -> Result<impl IntoResponse, AppError> {
@@ -859,10 +1061,10 @@ pub async fn account_page_with_token(
 ) -> Result<AccountTemplate, AppError> {
     // host(ip) trả về text để không cần feature ipnet; id đổi tên là ip_output tránh đè cột ip.
     let rows = sqlx::query_as::<_, SessionListRow>(
-        "select id, host(ip) as ip_host, user_agent, created_at, expires_at
+        "select id, host(ip) as ip_host, user_agent, created_at, expires_at, last_seen_at
          from sessions
          where user_id = $1 and revoked_at is null and expires_at > now()
-         order by created_at desc",
+         order by last_seen_at desc",
     )
     .bind(current.user.id)
     .fetch_all(&state.pool)
@@ -874,8 +1076,11 @@ pub async fn account_page_with_token(
             current: r.id == current.user.session_id,
             ip: r.ip_host.unwrap_or_default(),
             agent: truncate(&r.user_agent, 60),
+            device: device_label(&r.user_agent),
+            last_seen: fmt_time(r.last_seen_at),
             created: fmt_time(r.created_at),
             expires: fmt_time(r.expires_at),
+            sid: r.id.to_string(),
         })
         .collect();
 
@@ -1514,12 +1719,17 @@ async fn invite_page(
 
     let current = auth::session_user(&state.pool, &headers, &state.config).await?;
     let logged_in = current.is_some();
+    let csrf = current
+        .as_ref()
+        .map(|u| u.csrf_secret.clone())
+        .unwrap_or_default();
     let email_mismatch = current
         .map(|u| !u.email.eq_ignore_ascii_case(&row.email))
         .unwrap_or(false);
 
     Ok(HtmlTemplate(InviteAcceptTemplate {
         token,
+        csrf,
         invite_email: row.email,
         role_name: row.role_name,
         logged_in,
@@ -1541,6 +1751,7 @@ async fn invite_register_submit(
     let redisplay = |row: InviteRow, error: String, username: String| {
         HtmlTemplate(InviteAcceptTemplate {
             token: token.clone(),
+            csrf: String::new(),
             invite_email: row.email.clone(),
             role_name: row.role_name.clone(),
             logged_in: false,
@@ -1878,6 +2089,7 @@ fn user_view(current: &CurrentUser) -> UserView {
         role_key: u.role_key.clone().unwrap_or_else(|| "member".to_owned()),
         can_manage_members: current.can(authz::MEMBER_MANAGE),
         can_read_audit: current.can(authz::AUDIT_READ),
+        csrf: current.user.csrf_secret.clone(),
     }
 }
 
@@ -1896,6 +2108,47 @@ struct SessionListRow {
     user_agent: String,
     created_at: chrono::DateTime<chrono::Utc>,
     expires_at: chrono::DateTime<chrono::Utc>,
+    last_seen_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Tên thiết bị thân thiện từ User-Agent: "Chrome · Windows 11".
+/// Best-effort — chuỗi lạ trả về nguyên bản đã cắt ngắn.
+fn device_label(ua: &str) -> String {
+    if ua.trim().is_empty() {
+        return "Không rõ".into();
+    }
+    let browser = if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("Firefox/") {
+        "Firefox"
+    } else if ua.contains("OPR/") {
+        "Opera"
+    } else if ua.contains("Chrome/") {
+        "Chrome"
+    } else if ua.contains("Safari/") && ua.contains("Version/") {
+        "Safari"
+    } else if let Some(rest) = ua.split_once(' ').map(|(_, r)| r) {
+        // client không phải trình duyệt: lấy token đầu làm tên (curl, script…)
+        return format!("Ứng dụng · {}", truncate(rest, 30));
+    } else {
+        "Trình duyệt"
+    };
+    let os = if ua.contains("Windows NT 10") || ua.contains("Windows NT 11") {
+        "Windows"
+    } else if ua.contains("Windows") {
+        "Windows (cũ)"
+    } else if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("iPhone") || ua.contains("iPad") {
+        "iOS"
+    } else if ua.contains("Mac OS X") {
+        "macOS"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        "Nền tảng khác"
+    };
+    format!("{browser} · {os}")
 }
 
 async fn count_users(pool: &sqlx::PgPool) -> Result<i64, AppError> {

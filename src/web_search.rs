@@ -55,5 +55,6 @@ fn user_view(current: &CurrentUser) -> UserView {
         role_key: u.role_key.clone().unwrap_or_else(|| "member".to_owned()),
         can_manage_members: current.can(crate::authz::MEMBER_MANAGE),
         can_read_audit: current.can(crate::authz::AUDIT_READ),
+        csrf: current.user.csrf_secret.clone(),
     }
 }

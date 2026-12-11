@@ -57,7 +57,7 @@
         {% endif %}
         {% endfor %}
         <button type="submit" class="btn-primary">Thêm bản ghi</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
 </section>
 {% endif %}
 
@@ -87,11 +87,11 @@
                         {% if trashed %}
                         <form method="post" action="/app/tables/{{ table_id }}/records/{{ r.id }}/restore" class="inline-form">
                             <button type="submit" class="linklike">Khôi phục</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% else %}
                         <form method="post" action="/app/tables/{{ table_id }}/records/{{ r.id }}/trash" class="inline-form">
                             <button type="submit" class="linklike">Xoá</button>
-                        </form>
+                        {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
                 </tr>

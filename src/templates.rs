@@ -152,6 +152,8 @@ pub struct AuditTemplate {
 #[template(path = "invite_accept.html")]
 pub struct InviteAcceptTemplate {
     pub token: String,
+    /// Bí mật CSRF của phiên (rỗng khi chưa đăng nhập) — form chấp nhận dùng.
+    pub csrf: String,
     pub invite_email: String,
     pub role_name: String,
     pub logged_in: bool,
@@ -180,6 +182,8 @@ pub struct UserView {
     pub role_key: String,
     pub can_manage_members: bool,
     pub can_read_audit: bool,
+    /// Bí mật CSRF của phiên (G11) — mọi biểu mẫu mang qua csrf_field.html.
+    pub csrf: String,
 }
 
 impl UserView {
@@ -233,8 +237,14 @@ pub struct SessionView {
     pub current: bool,
     pub ip: String,
     pub agent: String,
+    /// Tên thiết bị thân thiện (G11): "Chrome · Windows"…
+    pub device: String,
+    /// Hoạt động cuối (G11) — hết hạn không hoạt động dựa trên mốc này.
+    pub last_seen: String,
     pub created: String,
     pub expires: String,
+    /// Id phiên để dựng nút thu hồi từng thiết bị (G11).
+    pub sid: String,
 }
 
 #[derive(Template)]
@@ -328,6 +338,8 @@ pub struct ViewTab {
 #[allow(dead_code)]
 pub struct ViewCtx {
     pub table_id: String,
+    /// Bí mật CSRF của phiên render (rỗng khi render công khai) — G11.
+    pub csrf: String,
     pub table_name: String,
     pub base_id: String,
     pub base_name: String,
@@ -374,6 +386,8 @@ pub struct GridCol {
 pub struct GridFrag {
     pub g: GridCtx,
     pub view_id: String,
+    /// Bí mật CSRF của phiên render (rỗng khi render công khai) — G11.
+    pub csrf: String,
     /// True khi render từ /rows: kèm nút tải thêm dạng hx-swap-oob.
     pub load_more: bool,
     pub can_edit: bool,
@@ -447,6 +461,7 @@ pub struct CellDisplayTemplate {
 #[template(path = "cell_edit.html")]
 pub struct CellEditTemplate {
     pub view_id: String,
+    pub csrf: String,
     pub record_id: String,
     pub error: String,
     pub f: PanelField,
@@ -485,6 +500,8 @@ pub struct AttachmentChip {
 
 pub struct PanelCtx {
     pub view_id: String,
+    /// Bí mật CSRF của phiên render — G11.
+    pub csrf: String,
     pub title: String,
     pub fields: Vec<PanelField>,
     /// URL POST của form (tạo mới hoặc lưu sửa).

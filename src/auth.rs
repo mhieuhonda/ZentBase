@@ -127,12 +127,18 @@ pub struct SessionUserRow {
     pub is_bootstrap_admin: bool,
     pub session_id: Uuid,
     pub expires_at: DateTime<Utc>,
+    /// Bí mật CSRF của phiên (G11); rỗng khi xác thực bằng API token.
+    pub csrf_secret: String,
+    /// Hoạt động cuối của phiên (G11) — hết hạn không hoạt động dựa vào cột này.
+    pub last_seen_at: DateTime<Utc>,
     /// Vai toàn cục có thứ bậc cao nhất của người dùng (owner > admin > member > viewer).
     pub role_key: Option<String>,
     pub role_name: Option<String>,
 }
 
-/// Tra cứu phiên còn hiệu lực từ token cookie; đồng thời gia hạn trượt khi gần hết hạn.
+/// Tra cứu phiên còn hiệu lực từ token cookie; đồng thời gia hạn trượt khi gần
+/// hết hạn và chấm hoạt động cuối (throttle 1 phút, G11). Phiên lặng hơn
+/// `ZB_SESSION_IDLE_MINUTES` coi như hết hạn không hoạt động.
 pub async fn session_user(
     pool: &PgPool,
     headers: &HeaderMap,
@@ -143,7 +149,7 @@ pub async fn session_user(
     };
     let row = sqlx::query_as::<_, SessionUserRow>(
         "select u.id, u.username, u.email, u.display_name, u.is_bootstrap_admin,
-                s.id as session_id, s.expires_at,
+                s.id as session_id, s.expires_at, s.csrf_secret, s.last_seen_at,
                 r.key as role_key, r.name as role_name
          from sessions s
          join users u on u.id = s.user_id
@@ -159,17 +165,24 @@ pub async fn session_user(
          where s.token_hash = $1
            and s.revoked_at is null
            and s.expires_at > now()
+           and s.last_seen_at > now() - make_interval(secs => $2)
            and u.is_active",
     )
     .bind(token_hash(&token))
+    .bind(config.session_idle_secs as i32)
     .fetch_optional(pool)
     .await?;
 
     if let Some(row) = &row {
         let ttl = chrono::Duration::seconds(config.session_ttl_secs as i64);
-        if row.expires_at - Utc::now() < ttl / 2 {
+        let near_expiry = row.expires_at - Utc::now() < ttl / 2;
+        let seen_stale = Utc::now() - row.last_seen_at > chrono::Duration::seconds(60);
+        if near_expiry || seen_stale {
             sqlx::query(
-                "update sessions set expires_at = now() + make_interval(secs => $1) where id = $2",
+                "update sessions
+                 set expires_at = now() + make_interval(secs => $1),
+                     last_seen_at = now()
+                 where id = $2",
             )
             .bind(config.session_ttl_secs as i32)
             .bind(row.session_id)
@@ -232,6 +245,7 @@ pub async fn resolve_api_token(pool: &PgPool, token: &str) -> anyhow::Result<Opt
         "select u.id, u.username, u.email, u.display_name, u.is_bootstrap_admin,
                 '00000000-0000-0000-0000-000000000000'::uuid as session_id,
                 now() + interval '1 day' as expires_at,
+                '' as csrf_secret, now() as last_seen_at,
                 r.key as role_key, r.name as role_name
          from users u
          left join lateral (
@@ -280,15 +294,18 @@ pub async fn create_session(
     ttl_secs: u64,
 ) -> Result<String, AppError> {
     let token = new_session_token();
+    // Bí mật CSRF riêng cho phiên (G11) — mọi biểu mẫu của phiên mang theo nó.
+    let csrf_secret = new_session_token();
     sqlx::query(
-        "insert into sessions (user_id, token_hash, user_agent, ip, expires_at)
-         values ($1, $2, $3, $4::inet, now() + make_interval(secs => $5))",
+        "insert into sessions (user_id, token_hash, user_agent, ip, expires_at, csrf_secret)
+         values ($1, $2, $3, $4::inet, now() + make_interval(secs => $5), $6)",
     )
     .bind(user_id)
     .bind(token_hash(&token))
     .bind(user_agent)
     .bind(ip)
     .bind(ttl_secs as i32)
+    .bind(csrf_secret)
     .execute(pool)
     .await?;
     Ok(token)
@@ -300,6 +317,25 @@ pub async fn revoke_session(pool: &PgPool, session_id: Uuid) -> Result<(), AppEr
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Thu hồi một phiên, chỉ khi phiên thuộc đúng người yêu cầu (G11: danh sách
+/// thiết bị). Trả về false nếu phiên không phải của họ — không lộ gì thêm.
+pub async fn revoke_session_of(
+    pool: &PgPool,
+    session_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, AppError> {
+    let affected = sqlx::query(
+        "update sessions set revoked_at = now()
+         where id = $1 and user_id = $2 and revoked_at is null",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(affected > 0)
 }
 
 /// Thu hồi toàn bộ phiên của người dùng; trả về số phiên bị thu hồi.

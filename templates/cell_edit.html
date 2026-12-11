@@ -34,7 +34,7 @@
         <a class="linklike" href="/app/views/{{ view_id }}"
            hx-get="/app/views/{{ view_id }}/records/{{ record_id }}/cell/{{ f.key }}?display=1"
            hx-target="closest td" hx-swap="outerHTML">Huỷ</a>
-    </form>
+    <input type="hidden" name="zb_csrf" value="{{ csrf }}"></form>
     {% if !error.is_empty() %}
     <p class="error">{{ error }}</p>
     {% endif %}

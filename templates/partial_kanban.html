@@ -23,7 +23,7 @@
                     {% endfor %}
                 </select>
                 <button type="submit" class="linklike">Chuyển</button>
-            </form>
+            <input type="hidden" name="zb_csrf" value="{{ v.csrf }}"></form>
             {% endif %}
         </div>
         {% endfor %}

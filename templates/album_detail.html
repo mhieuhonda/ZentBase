@@ -23,7 +23,7 @@
                 <input type="hidden" name="file_id" value="{{ p.id }}">
                 <input type="hidden" name="remove" value="1">
                 <button type="submit" class="linklike danger" title="Bỏ khỏi album">×</button>
-            </form>
+            {% include "csrf_field.html" %}</form>
         </div>
         {% endfor %}
     </div>
@@ -41,7 +41,7 @@
             <button type="submit" class="photo-tile" title="Thêm {{ p.name }} vào album">
                 <img src="/app/files/{{ p.id }}/thumbnail" alt="{{ p.name }}" loading="lazy">
             </button>
-        </form>
+        {% include "csrf_field.html" %}</form>
         {% endfor %}
     </div>
 </section>
