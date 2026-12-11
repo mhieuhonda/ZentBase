@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::cache::MetaCache;
 use crate::config::Config;
 use crate::files::FileStore;
 use crate::ratelimit::RateLimiter;
@@ -16,4 +17,6 @@ pub struct AppState {
     pub files: Arc<FileStore>,
     /// Kênh SSE theo view của G7: presence và đẩy thay đổi bản ghi.
     pub hub: Arc<Hub>,
+    /// Cache trong process cho metadata nóng (quyền, schema bảng) của G10.
+    pub meta: Arc<MetaCache>,
 }

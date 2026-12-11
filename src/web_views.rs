@@ -1190,7 +1190,7 @@ async fn build_view_ctx(
     share_link: Option<String>,
     error: String,
 ) -> Result<ViewCtx, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Err(AppError(anyhow::anyhow!("bảng của dạng xem không tồn tại")));
     };
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -1464,7 +1464,7 @@ pub async fn rows_fragment(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -1516,7 +1516,7 @@ pub async fn cell_edit_get(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let Some(f) = schema.field(&field_key) else {
@@ -1578,7 +1578,7 @@ pub async fn cell_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let Some(f) = schema.field(&field_key) else {
@@ -1938,7 +1938,7 @@ pub async fn record_panel_get(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let Some(r) = data::get_record(&state.pool, &schema, record_id).await? else {
@@ -1995,7 +1995,7 @@ pub async fn record_panel_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let expected = form
@@ -2186,7 +2186,7 @@ pub async fn record_new_get(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let p = new_panel_ctx(
@@ -2223,7 +2223,7 @@ pub async fn record_new_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let data_value = match collect_panel_data(&form, &schema) {
@@ -2330,7 +2330,7 @@ pub async fn move_record(
     let Some(group_key) = cfg.group_field else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let value = form.get("value").cloned().unwrap_or_default();
@@ -2468,7 +2468,7 @@ pub async fn record_comment_submit(
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
     axum::Form(form): axum::Form<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found_page());
     };
     match data::get_record(&state.pool, &schema, record_id).await? {
@@ -2545,7 +2545,7 @@ pub async fn form_submit(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -2624,7 +2624,7 @@ pub async fn create_view_submit(
     Path(table_id): Path<Uuid>,
     axum::Form(form): axum::Form<CreateViewForm>,
 ) -> Result<Response, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found_page());
     };
     match views::create_view(
@@ -3231,7 +3231,7 @@ pub async fn config_page(
     if let Err(reason) = views::check_modifiable(&view, is_admin) {
         return deny_view_locked(&state, &current, &view, &reason).await;
     }
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -3298,7 +3298,7 @@ pub async fn config_save(
     if let Err(reason) = views::check_modifiable(&view, is_admin) {
         return deny_view_locked(&state, &current, &view, &reason).await;
     }
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let pairs: Vec<(String, String)> = form.into_iter().collect();
@@ -3345,7 +3345,7 @@ pub async fn display_page(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let prefs = views::get_view_prefs(&state.pool, current.user.id, view_id).await?;
@@ -3386,7 +3386,7 @@ pub async fn display_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let mut prefs = DisplayPrefs::default();
@@ -3421,7 +3421,7 @@ pub async fn export_csv(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -3527,7 +3527,7 @@ pub async fn share_page(
     };
     // Form view chia sẻ = chính biểu mẫu công khai (nếu bật công khai).
     if view.view_type == "form" {
-        let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+        let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
             return Ok(not_found_page());
         };
         let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -3574,7 +3574,7 @@ pub async fn share_form_submit(
     if view.view_type != "form" {
         return Ok(not_found_page());
     }
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
@@ -3784,7 +3784,7 @@ pub async fn row_fragment(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
     let trashed = q.trash.as_deref() == Some("1");

@@ -30,6 +30,7 @@ sha2 = "0.10"
 sqlx = { version = "0.9.0", features = ["postgres", "runtime-tokio", "chrono", "uuid", "json"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
+tower = { version = "0.5", default-features = false }
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

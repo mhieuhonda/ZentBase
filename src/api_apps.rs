@@ -5,7 +5,7 @@
 //! `/n/ /e/ /a/` và ảnh công khai `/f/photo/…` không cần đăng nhập.
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -528,10 +528,17 @@ async fn shared_album_photo(
 pub async fn shared_photo_thumb(
     State(state): State<AppState>,
     Path((token, id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let Some(f) = shared_album_photo(&state.pool, &token, id).await else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplateNotFound).into_response());
     };
+    // G10: thumbnail bất biến theo checksum — ETag + 304 tiết kiệm băng thông.
+    const THUMB_CACHE: &str = "private, max-age=86400";
+    if let Some(not_modified) = crate::cache::respond_with_etag(&headers, &f.checksum, THUMB_CACHE)
+    {
+        return Ok(not_modified);
+    }
     Ok(photo_thumb_response(&state, &f).await)
 }
 
@@ -547,14 +554,20 @@ pub async fn shared_photo_raw(
         .get(&files::blob_key(&f.checksum))
         .await
         .map_err(|e| AppError(anyhow::anyhow!(e)))?;
-    Ok((
+    let mut res = (
         [
             (header::CONTENT_TYPE, f.content_type.clone()),
             (header::CACHE_CONTROL, "private, max-age=3600".to_owned()),
         ],
         bytes,
     )
-        .into_response())
+        .into_response();
+    crate::cache::apply_etag(
+        &mut res,
+        &crate::cache::content_etag(&f.checksum),
+        "private, max-age=3600",
+    );
+    Ok(res)
 }
 
 struct HtmlTemplateNotFound;

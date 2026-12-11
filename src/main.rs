@@ -8,6 +8,7 @@ mod api_tokens;
 mod apps;
 mod auth;
 mod authz;
+mod cache;
 mod comments;
 mod compute;
 mod config;
@@ -73,6 +74,7 @@ async fn main() -> anyhow::Result<()> {
         rate_limiter: Arc::new(ratelimit::RateLimiter::default()),
         files: Arc::new(file_store),
         hub: Arc::new(realtime::Hub::default()),
+        meta: Arc::new(cache::MetaCache::default()),
     };
     // Worker nền: dọn phiên upload treo mỗi giờ.
     {

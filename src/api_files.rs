@@ -664,8 +664,10 @@ pub async fn restore_file_version(
 // ---------- tải xuống / xem ----------
 
 /// Phản hồi stream blob kèm header tải xuống / xem trước.
+/// G10: gắn ETag từ checksum và trả 304 khi client còn bản hợp lệ.
 async fn blob_response(
     state: &AppState,
+    headers: &HeaderMap,
     f: &FileRow,
     version: Option<i32>,
     attachment: bool,
@@ -682,17 +684,30 @@ async fn blob_response(
         }
         None => f.checksum.clone(),
     };
+    let cache_control = "private, max-age=3600";
+    if let Some(not_modified) = crate::cache::respond_with_etag(headers, &checksum, cache_control) {
+        return Ok(not_modified);
+    }
     let stream = state
         .files
         .get_stream(&files::blob_key(&checksum))
         .await
         .map_err(|e| AppError(anyhow::anyhow!(e)))?;
     let mut res = Response::new(axum::body::Body::from_stream(stream));
-    let headers = res.headers_mut();
-    headers.insert(
+    let out_headers = res.headers_mut();
+    out_headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&f.content_type)
             .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    out_headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&crate::cache::content_etag(&checksum))
+            .expect("etag từ checksum hex luôn hợp lệ"),
+    );
+    out_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
     );
     let disposition = if attachment { "attachment" } else { "inline" };
     let encoded: String = f
@@ -710,7 +725,7 @@ async fn blob_response(
         "{disposition}; filename=\"{encoded}\"; filename*=UTF-8''{}",
         files::url_encode(&f.name)
     )) {
-        headers.insert(header::CONTENT_DISPOSITION, hv);
+        out_headers.insert(header::CONTENT_DISPOSITION, hv);
     }
     Ok(res)
 }
@@ -719,6 +734,7 @@ pub async fn download_file(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     let Some(f) = files::file_of(&state.pool, id).await? else {
@@ -728,13 +744,14 @@ pub async fn download_file(
         return Ok(forbidden("tệp không thuộc về bạn"));
     }
     let version = q.get("version").and_then(|v| v.parse().ok());
-    blob_response(&state, &f, version, true).await
+    blob_response(&state, &headers, &f, version, true).await
 }
 
 pub async fn raw_file(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let Some(f) = files::file_of(&state.pool, id).await? else {
         return Ok(not_found());
@@ -742,19 +759,27 @@ pub async fn raw_file(
     if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
         return Ok(forbidden("tệp không thuộc về bạn"));
     }
-    blob_response(&state, &f, None, false).await
+    blob_response(&state, &headers, &f, None, false).await
 }
 
 pub async fn thumbnail(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let Some(f) = files::file_of(&state.pool, id).await? else {
         return Ok(not_found());
     };
     if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
         return Ok(forbidden("tệp không thuộc về bạn"));
+    }
+    // Thumbnail sinh từ blob checksum — cùng checksum là cùng ảnh: ETag theo
+    // checksum và 304 khi client còn ảnh trong cache (G10).
+    const THUMB_CACHE: &str = "private, max-age=86400";
+    if let Some(not_modified) = crate::cache::respond_with_etag(&headers, &f.checksum, THUMB_CACHE)
+    {
+        return Ok(not_modified);
     }
     let key = files::thumb_key(&f.checksum);
     if !state.files.exists(&key).await {
@@ -773,7 +798,7 @@ pub async fn thumbnail(
         match thumb {
             Some(t) => {
                 let _ = state.files.put(&key, t.clone()).await;
-                return Ok(([(header::CONTENT_TYPE, "image/png")], t).into_response());
+                return Ok(thumb_response(&f.checksum, t));
             }
             None => return Ok(not_found()),
         }
@@ -783,7 +808,18 @@ pub async fn thumbnail(
         .get(&key)
         .await
         .map_err(|e| AppError(anyhow::anyhow!(e)))?;
-    Ok(([(header::CONTENT_TYPE, "image/png")], bytes).into_response())
+    Ok(thumb_response(&f.checksum, bytes))
+}
+
+/// Phản hồi PNG của thumbnail kèm ETag + Cache-Control.
+fn thumb_response(checksum: &str, bytes: bytes::Bytes) -> Response {
+    let mut res = ([(header::CONTENT_TYPE, "image/png")], bytes).into_response();
+    crate::cache::apply_etag(
+        &mut res,
+        &crate::cache::content_etag(checksum),
+        "private, max-age=86400",
+    );
+    res
 }
 
 // ---------- thư mục ----------

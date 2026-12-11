@@ -775,6 +775,7 @@ mod tests {
                 .expect("kho tệp"),
             ),
             hub: std::sync::Arc::new(crate::realtime::Hub::default()),
+            meta: std::sync::Arc::new(crate::cache::MetaCache::default()),
         };
         let router = crate::routes::router(state);
 

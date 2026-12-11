@@ -249,6 +249,8 @@ pub async fn rename_table(
             .into_response());
     }
     data::rename_table(&state.pool, table_id, name).await?;
+    // Cấu trúc đã đổi: huỷ cache schema của bảng (G10).
+    state.meta.invalidate_schema(table_id);
     audit_data(
         &state,
         Some(current.user.id),
@@ -281,6 +283,8 @@ pub async fn drop_table(
             .into_response());
     }
     data::drop_table(&state.pool, table_id).await?;
+    // Bảng đã xoá: cache schema nếu còn sẽ phục vụ dữ liệu cũ — huỷ ngay (G10).
+    state.meta.invalidate_schema(table_id);
     audit_data(
         &state,
         Some(current.user.id),
@@ -306,7 +310,7 @@ pub async fn list_fields(
     State(state): State<AppState>,
     Path(table_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     let out: Vec<_> = schema
@@ -345,6 +349,8 @@ pub async fn add_field(
         Ok(id) => id,
         Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
     };
+    // Trường mới: cache schema của bảng đã cũ — huỷ để lần đọc sau nạp lại (G10).
+    state.meta.invalidate_schema(table_id);
     audit_data(
         &state,
         Some(current.user.id),
@@ -383,6 +389,8 @@ pub async fn remove_field(
     }
     match data::remove_field(&state.pool, table_id, field_id).await {
         Ok(()) => {
+            // Trường đã bỏ: cache schema cũ không còn đúng — huỷ ghi (G10).
+            state.meta.invalidate_schema(table_id);
             audit_data(
                 &state,
                 Some(current.user.id),
@@ -457,7 +465,7 @@ pub async fn list_records_api(
     Path(table_id): Path<Uuid>,
     Query(q): Query<RecordQuery>,
 ) -> Result<Response, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     let params = match parse_list_query(&schema, &q) {
@@ -551,7 +559,7 @@ pub async fn get_record_api(
     State(state): State<AppState>,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     match data::get_record(&state.pool, &schema, record_id).await? {
@@ -579,7 +587,7 @@ pub async fn create_record(
         )
             .into_response());
     }
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     match data::insert_record(&state.pool, &schema, current.user.id, &body.data).await {
@@ -624,7 +632,7 @@ pub async fn create_records_batch(
         )
             .into_response());
     }
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     if body.records.is_empty() || body.records.len() > 1000 {
@@ -694,7 +702,7 @@ pub async fn update_record(
         )
             .into_response());
     }
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     match data::update_record(&state.pool, &schema, current.user.id, record_id, &body.data).await {
@@ -825,7 +833,7 @@ pub async fn purge_record(
         )
             .into_response());
     }
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     match records_extra::purge_record(&state.pool, &schema, record_id).await {
@@ -889,7 +897,7 @@ pub async fn recompute_table(
         )
             .into_response());
     }
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     // (key, expression) của từng trường formula — đủ dữ liệu để tính lại.
@@ -1223,7 +1231,7 @@ pub async fn create_view_api(
     Path(table_id): Path<Uuid>,
     Json(body): Json<CreateViewBody>,
 ) -> Result<Response, AppError> {
-    let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
     match crate::views::create_view(
@@ -1307,7 +1315,7 @@ pub async fn patch_view_api(
         .await?;
     }
     if let Some(config) = &body.config {
-        let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+        let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
             return Ok(not_found());
         };
         match crate::views::save_view_config(&state.pool, &schema, &view, is_admin, config).await {
@@ -1477,7 +1485,7 @@ pub async fn view_records_api(
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
-    let Some(schema) = data::load_schema(&state.pool, view.table_id).await? else {
+    let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found());
     };
     let cfg =

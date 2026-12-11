@@ -11,6 +11,7 @@ use axum::routing::{delete, get, post};
 use axum::Router;
 use serde::Deserialize;
 use serde_json::json;
+use tower::Layer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
@@ -59,7 +60,6 @@ pub fn router(state: AppState) -> Router {
         .route("/register", get(register_page).post(register_submit))
         .route("/logout", post(logout))
         .route("/logout-all", post(logout_all))
-        .route("/app", get(dashboard))
         .route("/app/account", get(account))
         .route("/app/account/password", post(change_password))
         // G8 — quản lý API token cá nhân trên trang tài khoản.
@@ -349,7 +349,11 @@ pub fn router(state: AppState) -> Router {
             get(api_apps::shared_photo_thumb),
         )
         .route("/f/photo/{token}/{id}/raw", get(api_apps::shared_photo_raw))
-        .nest_service("/static", ServeDir::new("static"))
+        .nest_service(
+            "/static",
+            // G10: ETag + Cache-Control và 304 cho tài nguyên tĩnh.
+            axum::middleware::from_fn(crate::cache::static_etag).layer(ServeDir::new("static")),
+        )
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -1226,6 +1230,8 @@ async fn role_submit(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // Vai đã đổi: huỷ cache quyền của người bị đổi để hiệu lực ngay (G10).
+    state.meta.invalidate_permissions(target_id);
 
     auth::audit(
         &state.pool,
@@ -1708,6 +1714,8 @@ async fn invite_accept_submit(
     if marked == 0 {
         return Ok(invite_invalid(StatusCode::GONE));
     }
+    // Vai mới nhận từ lời mời: huỷ cache quyền để tính đúng từ request sau (G10).
+    state.meta.invalidate_permissions(current.user.id);
 
     auth::audit(
         &state.pool,
