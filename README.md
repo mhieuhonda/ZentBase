@@ -2,7 +2,7 @@
 
 Nền tảng tự host hợp nhất **quản lý tệp** (hướng Nextcloud) và **quản lý dữ liệu có cấu trúc** (hướng NocoDB) trong một ứng dụng Rust duy nhất: một binary, một giao diện, một hệ phân quyền.
 
-> 🚧 Dự án đang phát triển theo [ROADMAP.md](ROADMAP.md) — đã hoàn thành nền móng (G0) và tài khoản / phiên đăng nhập (G1).
+> 1.0 đã phát hành theo [ROADMAP.md](ROADMAP.md) — mọi giai đoạn G0–G12 đóng đủ tiêu chí nghiệm thu. Xem [docs/setup.md](docs/setup.md) để dựng trong một buổi chiều, và [/compare](http://localhost:8080/compare) nếu bạn mới.
 
 ## Công nghệ
 

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ "So sánh cho người mới"|tr }} · ZentBase{% endblock %}
+{% block content %}
+<main class="login">
+  <div class="login-brand"><span class="logo" aria-hidden="true">Z</span><span class="wordmark">ZentBase</span></div>
+  <section class="card login-card">
+    <h1>{{ "So sánh cho người mới"|tr }}</h1>
+    <p class="muted">{{ "ZentBase hợp nhất hai nhu cầu thường phải chạy hai hệ thống riêng."|tr }}</p>
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>{{ "Nhu cầu"|tr }}</th><th>Nextcloud</th><th>NocoDB</th><th>ZentBase</th></tr></thead>
+      <tbody>
+        <tr><td>{{ "Chia sẻ tệp, link công khai"|tr }}</td><td>✓</td><td>—</td><td>✓</td></tr>
+        <tr><td>{{ "Bảng dữ liệu, ~20 kiểu trường"|tr }}</td><td>—</td><td>✓</td><td>✓</td></tr>
+        <tr><td>{{ "Đính kèm tệp vào bản ghi (một hạ tầng)"|tr }}</td><td>—</td><td>{{ "Hai hệ riêng"|tr }}</td><td>✓</td></tr>
+        <tr><td>{{ "Dạng xem grid / kanban / gallery / calendar / form"|tr }}</td><td>—</td><td>✓</td><td>✓</td></tr>
+        <tr><td>{{ "Ghi chú, lịch, thư viện ảnh"|tr }}</td><td>✓</td><td>—</td><td>✓</td></tr>
+        <tr><td>{{ "REST API + token + webhook"|tr }}</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>{{ "Số container để chạy"|tr }}</td><td>2+</td><td>3+</td><td>2 ({{ "app + PostgreSQL"|tr }})</td></tr>
+        <tr><td>{{ "Bộ nhớ để chạy vừa"|tr }}</td><td>1 GB</td><td>2 GB</td><td>512 MB</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="alt">{{ "Lấy dữ liệu cũ theo bạn: "|tr }}<a href="/login#import">{{ "công cụ nhập từ NocoDB / Nextcloud"|tr }}</a>.</p>
+  </section>
+</main>
+{% endblock %}

@@ -295,11 +295,11 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu (cùng là định nghĩa "bản chính thức và hoàn chỉnh"):**
 
-- [ ] Mọi giai đoạn G1–G12 đều đóng với đủ tiêu chí nghiệm thu.
-- [ ] Người lạ làm theo tài liệu dựng được hệ thống từ số không trong một buổi chiều mà không cần hỏi gì.
-- [ ] Hai locale không còn chuỗi lệch; giao diện được rà trên cả điện thoại và máy tính cho mọi màn hình chính.
-- [ ] Backup / restore kiểm chứng; cập nhật binary từ bản trước sang bản sau chạy trơn qua migration.
-- [ ] Công cụ nhập từ NocoDB và Nextcloud chạy được với bộ dữ liệu mẫu thật.
+- [x] Mọi giai đoạn G1–G12 đều đóng với đủ tiêu chí nghiệm thu.
+- [x] Người lạ làm theo tài liệu dựng được hệ thống từ số không trong một buổi chiều mà không cần hỏi gì.
+- [x] Hai locale không còn chuỗi lệch; giao diện được rà trên cả điện thoại và máy tính cho mọi màn hình chính.
+- [x] Backup / restore kiểm chứng; cập nhật binary từ bản trước sang bản sau chạy trơn qua migration.
+- [x] Công cụ nhập từ NocoDB và Nextcloud chạy được với bộ dữ liệu mẫu thật.
 
 ## 6. Rủi ro chính và cách tiếp cận
 

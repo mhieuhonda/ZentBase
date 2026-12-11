@@ -41,7 +41,7 @@ use crate::search;
 use crate::security;
 use crate::state::AppState;
 use crate::templates::{
-    AccountTemplate, AuditTemplate, AuditView, DashboardTemplate, HtmlTemplate,
+    AccountTemplate, AuditTemplate, AuditView, CompareTemplate, DashboardTemplate, HtmlTemplate,
     InviteAcceptTemplate, InviteInvalidTemplate, LoginTemplate, MemberView, MembersTemplate,
     NotFoundTemplate, NotificationBadgeTemplate, NotificationItem, NotificationsTemplate,
     RegisterTemplate, SessionView, TokenView, UserOption, UserView,
@@ -70,6 +70,8 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics::serve))
         .route("/", get(root))
         .route("/login", get(login_page).post(login_submit))
+        // G12 — trang so sánh ngắn cho người mới (công khai).
+        .route("/compare", get(compare_page))
         .route("/register", get(register_page).post(register_submit))
         .route("/logout", post(logout))
         .route("/logout-all", post(logout_all))
@@ -788,6 +790,11 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         status,
         Json(json!({ "status": if db_ok { "ok" } else { "degraded" }, "database": db_ok })),
     )
+}
+
+/// G12: trang so sánh ngắn cho người mới — công khai, không đăng nhập.
+async fn compare_page() -> impl IntoResponse {
+    HtmlTemplate(CompareTemplate)
 }
 
 /// Trang chủ: đã đăng nhập thì vào ứng dụng, chưa thì sang trang đăng nhập.

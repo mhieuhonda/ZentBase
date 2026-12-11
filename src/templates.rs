@@ -39,6 +39,11 @@ pub struct RegisterTemplate {
     pub email: String,
 }
 
+/// Trang so sánh cho người mới (G12) — công khai, không cần đăng nhập.
+#[derive(Template)]
+#[template(path = "compare.html")]
+pub struct CompareTemplate;
+
 // ---------- trang trong ứng dụng (kế thừa shell.html) ----------
 
 #[derive(Template)]
