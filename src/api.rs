@@ -13,9 +13,11 @@ use uuid::Uuid;
 
 use crate::auth::audit;
 use crate::authz::{Access, BaseCreate, CurrentUser};
+use crate::comments;
 use crate::compute;
 use crate::data::{self, FieldDef, ListParams};
 use crate::error::AppError;
+use crate::files;
 use crate::records_extra;
 use crate::state::AppState;
 
@@ -428,10 +430,11 @@ pub async fn list_records_api(
         Ok(p) => p,
         Err(e) => return Ok(bad_request(e)),
     };
-    let (records, next) = match data::list_records(&state.pool, &schema, &params).await {
+    let (mut records, next) = match data::list_records(&state.pool, &schema, &params).await {
         Ok(r) => r,
         Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
     };
+    enrich_attachments(&state, &schema, &mut records).await?;
     let items: Vec<_> = records
         .iter()
         .map(|r| json!({ "id": r.id, "label": r.label, "data": r.data }))
@@ -448,6 +451,68 @@ pub async fn list_records_api(
     Ok(ok_json(json!({ "records": items, "next": next_json })))
 }
 
+// ---------- liên kết dữ liệu ↔ tệp (G6) ----------
+
+/// Đôn thông tin kho tệp (tên, dung lượng, loại, đang ở thùng rác) vào giá trị
+/// attachment của bản ghi trước khi trả về — client không phải tra hai API.
+async fn enrich_attachments(
+    state: &AppState,
+    schema: &data::TableSchema,
+    records: &mut [data::RecordOut],
+) -> Result<(), AppError> {
+    let mut ids: Vec<Uuid> = vec![];
+    for r in records.iter() {
+        for f in &schema.fields {
+            if f.field_type != "attachment" {
+                continue;
+            }
+            if let Some(Value::Array(arr)) = r.data.get(&f.key) {
+                for item in arr {
+                    if let Some(id) = item.get("file_id").and_then(Value::as_str) {
+                        if let Ok(id) = Uuid::parse_str(id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let found = files::files_by_ids(&state.pool, &ids).await?;
+    let map: std::collections::HashMap<Uuid, &files::FileRow> =
+        found.iter().map(|f| (f.id, f)).collect();
+    for r in records.iter_mut() {
+        for f in &schema.fields {
+            if f.field_type != "attachment" {
+                continue;
+            }
+            let Some(Value::Array(arr)) = r.data.get_mut(&f.key) else {
+                continue;
+            };
+            for item in arr.iter_mut() {
+                let Some(id) = item.get("file_id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Ok(id) = Uuid::parse_str(id) else {
+                    continue;
+                };
+                let Some(file) = map.get(&id) else { continue };
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("name".into(), json!(file.name));
+                    obj.insert("size".into(), json!(file.size));
+                    obj.insert("content_type".into(), json!(file.content_type));
+                    obj.insert("trashed".into(), json!(file.deleted_at.is_some()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn get_record_api(
     State(state): State<AppState>,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
@@ -456,10 +521,13 @@ pub async fn get_record_api(
         return Ok(not_found());
     };
     match data::get_record(&state.pool, &schema, record_id).await? {
-        Some(r) => Ok(ok_json(json!({
-            "id": r.id, "label": r.label, "data": r.data,
-            "created_at": r.created_at, "modified_at": r.modified_at,
-        }))),
+        Some(mut r) => {
+            enrich_attachments(&state, &schema, std::slice::from_mut(&mut r)).await?;
+            Ok(ok_json(json!({
+                "id": r.id, "label": r.label, "data": r.data,
+                "created_at": r.created_at, "modified_at": r.modified_at,
+            })))
+        }
         None => Ok(not_found()),
     }
 }
@@ -590,7 +658,9 @@ pub async fn trash_record(
         )
             .into_response());
     }
-    match records_extra::trash_record_by_id(&state.pool, table_id, record_id).await {
+    match records_extra::trash_record_by_id(&state.pool, Some(current.user.id), table_id, record_id)
+        .await
+    {
         Ok(Ok(true)) => {
             audit_data(
                 &state,
@@ -620,7 +690,14 @@ pub async fn restore_record(
         )
             .into_response());
     }
-    match records_extra::restore_record_by_id(&state.pool, table_id, record_id).await {
+    match records_extra::restore_record_by_id(
+        &state.pool,
+        Some(current.user.id),
+        table_id,
+        record_id,
+    )
+    .await
+    {
         Ok(Ok(true)) => {
             audit_data(
                 &state,
@@ -756,6 +833,222 @@ pub async fn recompute_table(
     )
     .await?;
     Ok(ok_json(json!({ "recomputed": recomputed })))
+}
+
+// ---------- bình luận / dòng thời gian / thông báo (G6) ----------
+
+#[derive(Deserialize)]
+pub struct CommentBody {
+    pub body: String,
+}
+
+fn comment_json(c: &comments::CommentRow) -> Value {
+    json!({
+        "id": c.id,
+        "author": c.author,
+        "author_id": c.author_id,
+        "body": c.body,
+        "mentions": c.mentions,
+        "created_at": c.created_at.to_rfc3339(),
+    })
+}
+
+fn activity_json(a: &crate::activity::ActivityRow) -> Value {
+    json!({
+        "action": a.action,
+        "label": crate::activity::activity_label(&a.action),
+        "actor": a.actor,
+        "detail": a.detail,
+        "created_at": a.created_at.to_rfc3339(),
+    })
+}
+
+pub async fn list_record_comments(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    let target = comments::Target::Record {
+        table_id,
+        record_id,
+    };
+    let rows = comments::list_comments(&state.pool, target).await?;
+    let unread = comments::unread_count(&state.pool, current.user.id, target).await?;
+    let out: Vec<_> = rows.iter().map(comment_json).collect();
+    Ok(ok_json(json!({ "comments": out, "unread": unread })))
+}
+
+/// Bình luận trên bản ghi: chỉ cần đăng nhập — người xem vẫn thảo luận được.
+/// Tác giả được đánh dấu đọc ngay bình luận của mình.
+pub async fn create_record_comment(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<CommentBody>,
+) -> Result<Response, AppError> {
+    let target = comments::Target::Record {
+        table_id,
+        record_id,
+    };
+    let row = match comments::create_comment(&state.pool, current.user.id, target, &body.body).await
+    {
+        Ok(r) => r,
+        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+    };
+    comments::mark_read(&state.pool, current.user.id, target).await?;
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "comment.created",
+        "",
+        json!({ "table_id": table_id, "record_id": record_id }),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "comment": comment_json(&row) })),
+    )
+        .into_response())
+}
+
+pub async fn list_record_activity(
+    State(state): State<AppState>,
+    Path((table_id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, AppError> {
+    let rows = crate::activity::record_timeline(&state.pool, table_id, record_id, 100).await?;
+    let out: Vec<_> = rows.iter().map(activity_json).collect();
+    Ok(ok_json(json!({ "activities": out })))
+}
+
+/// Bình luận trên tệp: chỉ chủ sở hữu hoặc admin (file.manage) thấy và viết.
+async fn file_for_comment(
+    state: &AppState,
+    current: &CurrentUser,
+    file_id: Uuid,
+) -> Result<Option<Response>, AppError> {
+    let Some(f) = files::file_of(&state.pool, file_id).await? else {
+        return Ok(Some(not_found()));
+    };
+    if f.owner_id != current.user.id && !current.can(crate::authz::FILE_MANAGE) {
+        return Ok(Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "tệp không thuộc về bạn" })),
+            )
+                .into_response(),
+        ));
+    }
+    Ok(None)
+}
+
+pub async fn list_file_comments(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(file_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    if let Some(res) = file_for_comment(&state, &current, file_id).await? {
+        return Ok(res);
+    }
+    let target = comments::Target::File { file_id };
+    let rows = comments::list_comments(&state.pool, target).await?;
+    let unread = comments::unread_count(&state.pool, current.user.id, target).await?;
+    let out: Vec<_> = rows.iter().map(comment_json).collect();
+    Ok(ok_json(json!({ "comments": out, "unread": unread })))
+}
+
+pub async fn create_file_comment(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(file_id): Path<Uuid>,
+    Json(body): Json<CommentBody>,
+) -> Result<Response, AppError> {
+    if let Some(res) = file_for_comment(&state, &current, file_id).await? {
+        return Ok(res);
+    }
+    let target = comments::Target::File { file_id };
+    let row = match comments::create_comment(&state.pool, current.user.id, target, &body.body).await
+    {
+        Ok(r) => r,
+        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+    };
+    comments::mark_read(&state.pool, current.user.id, target).await?;
+    audit_data(
+        &state,
+        Some(current.user.id),
+        "comment.created",
+        "",
+        json!({ "file_id": file_id }),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "comment": comment_json(&row) })),
+    )
+        .into_response())
+}
+
+pub async fn list_file_activity(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(file_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    if let Some(res) = file_for_comment(&state, &current, file_id).await? {
+        return Ok(res);
+    }
+    let rows = crate::activity::file_timeline(&state.pool, file_id, 100).await?;
+    let out: Vec<_> = rows.iter().map(activity_json).collect();
+    Ok(ok_json(json!({ "activities": out })))
+}
+
+/// Xoá bình luận: tác giả hoặc admin (file.manage) — dùng cho cả hai loại đích.
+pub async fn delete_comment(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(comment_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    match comments::delete_comment(
+        &state.pool,
+        current.user.id,
+        current.can(crate::authz::FILE_MANAGE),
+        comment_id,
+    )
+    .await
+    {
+        Ok(true) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Ok(false) => Ok(not_found()),
+        Err(e) => Err(e),
+    }
+}
+
+pub async fn list_notifications(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
+    let rows = comments::list_notifications(&state.pool, current.user.id, 50).await?;
+    let unread = comments::unread_notifications(&state.pool, current.user.id).await?;
+    let out: Vec<_> = rows
+        .iter()
+        .map(|n| {
+            json!({
+                "id": n.id,
+                "kind": n.kind,
+                "body": n.body,
+                "link": n.link,
+                "read": n.read_at.is_some(),
+                "created_at": n.created_at.to_rfc3339(),
+            })
+        })
+        .collect();
+    Ok(ok_json(json!({ "notifications": out, "unread": unread })))
+}
+
+/// Đánh dấu mọi thông báo của người dùng là đã đọc.
+pub async fn read_notifications(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
+    let read = comments::mark_all_read(&state.pool, current.user.id).await?;
+    Ok(ok_json(json!({ "read": read })))
 }
 
 // ---------- view (G4) ----------
@@ -1095,10 +1388,11 @@ pub async fn view_records_api(
         search: None,
         filters: cfg.filters,
     };
-    let (records, next) = match data::list_records(&state.pool, &schema, &params).await {
+    let (mut records, next) = match data::list_records(&state.pool, &schema, &params).await {
         Ok(r) => r,
         Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
     };
+    enrich_attachments(&state, &schema, &mut records).await?;
     let items: Vec<_> = records
         .iter()
         .map(|r| json!({ "id": r.id, "label": r.label, "data": r.data }))

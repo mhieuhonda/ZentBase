@@ -1019,6 +1019,17 @@ async fn clone_file_record(
 
 // ---------- tệp ----------
 
+/// Ghi dòng thời gian cho tệp (G6); lỗi ghi không chặn thao tác chính.
+async fn note_file(
+    pool: &PgPool,
+    actor: Uuid,
+    file_id: Uuid,
+    action: &str,
+    detail: serde_json::Value,
+) {
+    crate::activity::log_file(pool, Some(actor), file_id, action, detail).await;
+}
+
 pub async fn file_of(pool: &PgPool, id: Uuid) -> Result<Option<FileRow>, AppError> {
     let row = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
@@ -1029,6 +1040,44 @@ pub async fn file_of(pool: &PgPool, id: Uuid) -> Result<Option<FileRow>, AppErro
     .fetch_optional(pool)
     .await?;
     Ok(row)
+}
+
+/// Tra nhiều tệp theo id (G6: hiện tên / kích thước của attachment trong
+/// bản ghi); tệp đã xoá hẳn không quay về.
+pub async fn files_by_ids(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<FileRow>, AppError> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = sqlx::query_as::<_, FileRow>(
+        "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
+                deleted_at, deleted_by, created_at, updated_at
+         from files where id = any($1)",
+    )
+    .bind(ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Tệp của một người dùng còn sống, mới cập nhật trước — cho bộ chọn tệp
+/// đính kèm của G6.
+pub async fn recent_files_of(
+    pool: &PgPool,
+    owner: Uuid,
+    limit: i64,
+) -> Result<Vec<FileRow>, AppError> {
+    let rows = sqlx::query_as::<_, FileRow>(
+        "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
+                deleted_at, deleted_by, created_at, updated_at
+         from files
+         where owner_id = $1 and deleted_at is null
+         order by updated_at desc limit $2",
+    )
+    .bind(owner)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
 }
 
 async fn owned_file(
@@ -1129,6 +1178,14 @@ pub async fn store_content(
                 .await
                 .map_err(|e| format!("{e}"))?
                 .ok_or("tệp vừa tạo không tìm thấy")?;
+            note_file(
+                pool,
+                owner,
+                id,
+                "file.uploaded",
+                serde_json::json!({ "name": name, "size": size }),
+            )
+            .await;
             Ok(StoreOutcome::Created(row))
         }
     }
@@ -1178,6 +1235,14 @@ pub async fn add_version(
         .await
         .map_err(|e| format!("{e}"))?;
     prune_versions(pool, file_id, keep_versions).await?;
+    note_file(
+        pool,
+        actor,
+        file_id,
+        "file.version_added",
+        serde_json::json!({ "version": next, "size": size }),
+    )
+    .await;
     file_of(pool, file_id)
         .await
         .map_err(|e| format!("{e}"))?
@@ -1215,10 +1280,18 @@ pub async fn rename_file(
     let name = sanitize_name(name)?;
     sqlx::query("update files set name = $2, updated_at = now() where id = $1")
         .bind(f.id)
-        .bind(name)
+        .bind(name.clone())
         .execute(pool)
         .await
         .map_err(name_conflict)?;
+    note_file(
+        pool,
+        owner,
+        f.id,
+        "file.renamed",
+        serde_json::json!({ "from": f.name, "to": name }),
+    )
+    .await;
     Ok(())
 }
 
@@ -1240,6 +1313,14 @@ pub async fn move_file(
         .execute(pool)
         .await
         .map_err(name_conflict)?;
+    note_file(
+        pool,
+        owner,
+        f.id,
+        "file.moved",
+        serde_json::json!({ "folder_id": new_folder }),
+    )
+    .await;
     Ok(())
 }
 
@@ -1291,6 +1372,14 @@ pub async fn copy_file(
     )
     .await?;
     tx.commit().await.map_err(|e| format!("{e}"))?;
+    note_file(
+        pool,
+        owner,
+        f.id,
+        "file.copied",
+        serde_json::json!({ "copy_id": new_id }),
+    )
+    .await;
     file_of(pool, new_id)
         .await
         .map_err(|e| format!("{e}"))?
@@ -1313,6 +1402,7 @@ pub async fn trash_file(
         .execute(pool)
         .await
         .map_err(|e| format!("{e}"))?;
+    note_file(pool, owner, f.id, "file.trashed", serde_json::json!({})).await;
     Ok(())
 }
 
@@ -1370,6 +1460,7 @@ pub async fn restore_file(
         .execute(pool)
         .await
         .map_err(|e| format!("{e}"))?;
+    note_file(pool, owner, f.id, "file.restored", serde_json::json!({})).await;
     Ok(())
 }
 
@@ -1446,6 +1537,14 @@ pub async fn restore_version(
     let Some((checksum, size, content_type)) = old else {
         return Err(format!("không có phiên bản {version}"));
     };
+    note_file(
+        pool,
+        owner,
+        f.id,
+        "file.version_restored",
+        serde_json::json!({ "version": version }),
+    )
+    .await;
     add_version(
         pool,
         f.id,
@@ -1918,6 +2017,16 @@ pub async fn create_share(
     .fetch_one(pool)
     .await
     .map_err(|e| format!("{e}"))?;
+    if let Some(fid) = file_id {
+        note_file(
+            pool,
+            owner,
+            fid,
+            "file.shared",
+            serde_json::json!({ "download_only": download_only }),
+        )
+        .await;
+    }
     Ok((row, token))
 }
 
@@ -1969,19 +2078,30 @@ pub async fn revoke_share(
     id: Uuid,
     is_admin: bool,
 ) -> Result<(), String> {
-    let n = sqlx::query(
+    // None ngoài = không có share nào khớp; None trong = share của thư mục.
+    let target: Option<Option<Uuid>> = sqlx::query_scalar(
         "update file_shares set revoked_at = now()
-         where id = $1 and (created_by = $2 or $3) and revoked_at is null",
+         where id = $1 and (created_by = $2 or $3) and revoked_at is null
+         returning file_id",
     )
     .bind(id)
     .bind(owner)
     .bind(is_admin)
-    .execute(pool)
+    .fetch_optional(pool)
     .await
-    .map_err(|e| format!("{e}"))?
-    .rows_affected();
-    if n == 0 {
+    .map_err(|e| format!("{e}"))?;
+    if target.is_none() {
         return Err("chia sẻ không tồn tại hoặc đã thu hồi".into());
+    }
+    if let Some(Some(file_target)) = target {
+        note_file(
+            pool,
+            owner,
+            file_target,
+            "file.unshared",
+            serde_json::json!({}),
+        )
+        .await;
     }
     Ok(())
 }

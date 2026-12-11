@@ -828,6 +828,72 @@ fn validate_write(schema: &TableSchema, data: &Value) -> Result<Map<String, Valu
     Ok(clean)
 }
 
+/// G6: tệp đính kèm phải là tệp còn sống trong kho; người thường chỉ gắn được
+/// tệp của mình, admin (file.manage) gắn được cả tệp của người khác.
+/// Kiểm tra tại lớp data nên API, web và biểu mẫu công khai đều như nhau.
+async fn check_attachments(
+    pool: &PgPool,
+    user: Uuid,
+    schema: &TableSchema,
+    clean: &Map<String, Value>,
+) -> Result<(), AppError> {
+    let mut ids: Vec<Uuid> = vec![];
+    for f in &schema.fields {
+        if f.field_type != "attachment" {
+            continue;
+        }
+        let Some(Value::Array(arr)) = clean.get(&f.key) else {
+            continue;
+        };
+        for item in arr {
+            match item.get("file_id").and_then(Value::as_str) {
+                Some(s) => match Uuid::parse_str(s) {
+                    Ok(id) => ids.push(id),
+                    Err(_) => {
+                        return Err(AppError(anyhow::anyhow!(
+                            "trường {}: tệp đính kèm cần file_id hợp lệ",
+                            f.key
+                        )))
+                    }
+                },
+                None => {
+                    return Err(AppError(anyhow::anyhow!(
+                        "trường {}: từng tệp đính kèm cần có file_id",
+                        f.key
+                    )))
+                }
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let admin = crate::authz::load_permissions(pool, user)
+        .await?
+        .contains(crate::authz::FILE_MANAGE);
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("select id, owner_id from files where id = any($1) and deleted_at is null")
+            .bind(&ids)
+            .fetch_all(pool)
+            .await?;
+    for id in &ids {
+        match rows.iter().find(|(fid, _)| fid == id) {
+            None => {
+                return Err(AppError(anyhow::anyhow!(
+                    "tệp đính kèm {id} không tồn tại hoặc đã bị xoá"
+                )))
+            }
+            Some((_, owner)) if *owner != user && !admin => {
+                return Err(AppError(anyhow::anyhow!(
+                    "tệp {id} không thuộc về bạn, không gắn được làm đính kèm"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Kiểm tra bản vá một phần (G4: sửa ô / panel): mỗi trường gửi lên đều phải
 /// hợp lệ, nhưng không bắt buộc gửi đủ trường bắt buộc như khi tạo mới.
 pub fn validate_patch(schema: &TableSchema, data: &Value) -> Result<Map<String, Value>, AppError> {
@@ -910,6 +976,7 @@ pub async fn insert_record(
     data: &Value,
 ) -> Result<RecordOut, AppError> {
     let clean = validate_write(schema, data)?;
+    check_attachments(pool, user, schema, &clean).await?;
     let id = Uuid::new_v4();
     let physical = &schema.table.physical_name;
     let split = split_write(schema, &clean);
@@ -969,7 +1036,20 @@ pub async fn insert_record(
     get_record(pool, schema, id)
         .await?
         .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi vừa tạo không tìm thấy")))?;
-    finalize_computed(pool, schema, id).await
+    // Dòng thời gian: bản ghi mới ra đời (bỏ actor rỗng của biểu mẫu công khai).
+    let rec = finalize_computed(pool, schema, id).await?;
+    if user != Uuid::nil() {
+        crate::activity::log_record(
+            pool,
+            Some(user),
+            schema.table.id,
+            id,
+            "record.created",
+            serde_json::json!({ "label": truncate_label(&rec.label) }),
+        )
+        .await;
+    }
+    Ok(rec)
 }
 
 pub async fn update_record(
@@ -981,6 +1061,11 @@ pub async fn update_record(
 ) -> Result<RecordOut, AppError> {
     // G4: bản vá một phần — chỉ các trường gửi lên mới được đổi.
     let clean = validate_patch(schema, data)?;
+    check_attachments(pool, user, schema, &clean).await?;
+    // Bản ghi cũ để tính diff cho dòng thời gian; thiếu nghĩa là không tồn tại.
+    let old = get_record(pool, schema, id)
+        .await?
+        .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi không tồn tại hoặc đã bị xoá")))?;
     let physical = &schema.table.physical_name;
     let split = split_write(schema, &clean);
 
@@ -1060,6 +1145,21 @@ pub async fn update_record(
             .await?;
         }
     }
+    // Dòng thời gian: chỉ ghi khi giá trị thật sự đổi.
+    if user != Uuid::nil() {
+        let diff = crate::activity::change_diff(schema, &old.data, &clean);
+        if !diff["fields"].as_array().is_some_and(|a| a.is_empty()) {
+            crate::activity::log_record(
+                pool,
+                Some(user),
+                schema.table.id,
+                id,
+                "record.updated",
+                diff,
+            )
+            .await;
+        }
+    }
     get_record(pool, schema, id)
         .await?
         .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi không tìm thấy sau khi sửa")))?;
@@ -1102,6 +1202,16 @@ async fn finalize_computed(
 
 fn map_db_error(e: sqlx::Error, what: &str) -> AppError {
     AppError(anyhow::anyhow!("{what}: {e}"))
+}
+
+/// Nhãn bản ghi rút gọn cho dòng thời gian, an toàn với chuỗi Unicode.
+fn truncate_label(v: &Value) -> String {
+    let s = match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    s.chars().take(80).collect()
 }
 
 /// Đọc một bản ghi theo id (kể cả trong thùng rác).

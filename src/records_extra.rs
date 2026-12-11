@@ -14,7 +14,12 @@ use crate::error::AppError;
 
 /// Đưa bản ghi vào thùng rác (soft delete). Trả về false nếu không tìm thấy
 /// bản ghi sống tương ứng.
-pub async fn trash_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Result<bool, AppError> {
+pub async fn trash_record(
+    pool: &PgPool,
+    actor: Option<Uuid>,
+    schema: &TableSchema,
+    id: Uuid,
+) -> Result<bool, AppError> {
     let physical = &schema.table.physical_name;
     let result = sqlx::query(AssertSqlSafe(format!(
         "update {physical} set deleted_at = now() where id = $1::uuid and deleted_at is null"
@@ -22,12 +27,25 @@ pub async fn trash_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Resu
     .bind(id)
     .execute(pool)
     .await?;
-    Ok(result.rows_affected() > 0)
+    let trashed = result.rows_affected() > 0;
+    if trashed {
+        crate::activity::log_record(
+            pool,
+            actor,
+            schema.table.id,
+            id,
+            "record.trashed",
+            serde_json::json!({}),
+        )
+        .await;
+    }
+    Ok(trashed)
 }
 
 /// Khôi phục bản ghi từ thùng rác. Trả về false nếu bản ghi không trong rác.
 pub async fn restore_record(
     pool: &PgPool,
+    actor: Option<Uuid>,
     schema: &TableSchema,
     id: Uuid,
 ) -> Result<bool, AppError> {
@@ -38,10 +56,23 @@ pub async fn restore_record(
     .bind(id)
     .execute(pool)
     .await?;
-    Ok(result.rows_affected() > 0)
+    let restored = result.rows_affected() > 0;
+    if restored {
+        crate::activity::log_record(
+            pool,
+            actor,
+            schema.table.id,
+            id,
+            "record.restored",
+            serde_json::json!({}),
+        )
+        .await;
+    }
+    Ok(restored)
 }
 
-/// Xoá vĩnh viễn một bản ghi đang nằm trong thùng rác.
+/// Xoá vĩnh viễn một bản ghi đang nằm trong thùng rác; dọn luôn bình luận,
+/// mốc đọc và dòng thời gian của bản ghi đó.
 pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Result<bool, AppError> {
     let physical = &schema.table.physical_name;
     let result = sqlx::query(AssertSqlSafe(format!(
@@ -50,6 +81,9 @@ pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Resu
     .bind(id)
     .execute(pool)
     .await?;
+    if result.rows_affected() > 0 {
+        crate::activity::cleanup_record(pool, schema.table.id, id).await?;
+    }
     Ok(result.rows_affected() > 0)
 }
 
@@ -89,11 +123,12 @@ pub async fn set_table_prefs(
 /// Nạp schema rồi thực hiện trash / restore / purge theo id bản ghi.
 pub async fn trash_record_by_id(
     pool: &PgPool,
+    actor: Option<Uuid>,
     table_id: Uuid,
     record_id: Uuid,
 ) -> Result<Result<bool, String>, AppError> {
     match load_schema(pool, table_id).await? {
-        Some(schema) => Ok(Ok(trash_record(pool, &schema, record_id).await?)),
+        Some(schema) => Ok(Ok(trash_record(pool, actor, &schema, record_id).await?)),
         None => Ok(Err("bảng không tồn tại".into())),
     }
 }
@@ -101,11 +136,12 @@ pub async fn trash_record_by_id(
 /// Wrapper tiện cho route: khôi phục bản ghi.
 pub async fn restore_record_by_id(
     pool: &PgPool,
+    actor: Option<Uuid>,
     table_id: Uuid,
     record_id: Uuid,
 ) -> Result<Result<bool, String>, AppError> {
     match load_schema(pool, table_id).await? {
-        Some(schema) => Ok(Ok(restore_record(pool, &schema, record_id).await?)),
+        Some(schema) => Ok(Ok(restore_record(pool, actor, &schema, record_id).await?)),
         None => Ok(Err("bảng không tồn tại".into())),
     }
 }
