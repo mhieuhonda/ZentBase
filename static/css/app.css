@@ -3,6 +3,7 @@
    Tương thích điện thoại và máy tính qua clamp() và lưới linh hoạt. */
 
 :root {
+    color-scheme: light;
     --bg: #f6f5f1;
     --surface: #fffefb;
     --ink: #22211d;
@@ -18,8 +19,23 @@
     --font-serif: Georgia, "Times New Roman", serif;
 }
 
+/* G12: chủ đề tối — bật tạm qua data-theme="dark",
+   hoặc theo hệ thống khi html chưa chọn gì (auto). */
+:root[data-theme="dark"] {
+        --bg: #161614;
+        --surface: #1e1e1b;
+        --ink: #eceae4;
+        --muted: #9d9a90;
+        --line: #2e2d29;
+        --accent: #35a285;
+        --accent-strong: #46b89a;
+        --accent-soft: #22352e;
+        --danger: #d4695a;
+        --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.3);
+}
+
 @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
         --bg: #161614;
         --surface: #1e1e1b;
         --ink: #eceae4;
@@ -472,10 +488,14 @@ h1 {
 
 /* ---- Tinh chỉnh dark mode và màn hình nhỏ ---- */
 
-@media (prefers-color-scheme: dark) {
-    .btn-primary {
-        color: #10201a;
-    }
+:root[data-theme="dark"] .btn-primary,
+:root:not([data-theme="light"]) .btn-primary {
+    color: #10201a;
+}
+
+/* G12: form control và thanh cuộn theo chủ đề. */
+:root[data-theme="dark"] {
+    color-scheme: dark;
 }
 
 @media (max-width: 560px) {

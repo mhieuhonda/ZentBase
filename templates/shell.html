@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/static/css/app.css">
     <script src="/static/vendor/htmx.min.js" defer></script>
     <script src="/static/js/app.js" defer></script>
+    <script src="/static/js/theme.js"></script>
 </head>
 <body>
     <header class="topbar">
@@ -32,6 +33,7 @@
                 {% if user.can_read_audit %}<a href="/app/admin/audit">{{ "Nhật ký"|tr }}</a>{% endif %}
             </nav>
             {% endif %}
+            <button type="button" id="theme-toggle" class="btn-ghost" title="{{ "Giao diện"|tr }}">Hệ thống</button>
             <a class="user-chip" href="/app/account" title="{{ "Tài khoản"|tr }}">
                 <span class="avatar" aria-hidden="true">{{ user.initial() }}</span>
                 <span class="user-name">{{ user.name() }}</span>
