@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use chrono::Datelike;
 
 use askama::Template as _;
-use axum::extract::{ConnectInfo, Path, Query, RawQuery, State};
+use axum::extract::{ConnectInfo, Path, Query, RawForm, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
@@ -1836,16 +1836,30 @@ pub async fn record_panel_get(
     }
 }
 
+/// Form HTML gửi mỗi tên một hoặc nhiều giá trị (checkbox attachment lặp
+/// tên). Đọc qua RawForm rồi gộp tay: serde_urlencoded không dựng được Vec từ
+/// một giá trị duy nhất, nên Form<HashMap<String, Vec<String>>> vỡ với mọi
+/// form một-giá-trị của trình duyệt.
+fn parse_multi_form(raw: &axum::body::Bytes) -> HashMap<String, Vec<String>> {
+    form_urlencoded::parse(raw.as_ref())
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .fold(HashMap::new(), |mut acc, (k, v)| {
+            acc.entry(k).or_default().push(v);
+            acc
+        })
+}
+
 pub async fn record_panel_save(
     State(state): State<AppState>,
     current: CurrentUser,
     headers: HeaderMap,
     Path((view_id, record_id)): Path<(Uuid, Uuid)>,
-    axum::Form(form): axum::Form<HashMap<String, Vec<String>>>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     if !current.can(authz::RECORD_EDIT) {
         return Ok(authz::forbidden_page());
     }
+    let form = parse_multi_form(&raw);
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
@@ -2018,11 +2032,12 @@ pub async fn record_new_save(
     current: CurrentUser,
     headers: HeaderMap,
     Path(view_id): Path<Uuid>,
-    axum::Form(form): axum::Form<HashMap<String, Vec<String>>>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     if !current.can(authz::RECORD_EDIT) {
         return Ok(authz::forbidden_page());
     }
+    let form = parse_multi_form(&raw);
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
