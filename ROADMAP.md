@@ -243,9 +243,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Ba ứng dụng chạy được trên cả mobile và desktop với cùng hệ phân quyền và chia sẻ.
-- [ ] Calendar nhập đúng file iCal mẫu lớn (vài nghìn sự kiện) không mất sự kiện.
-- [ ] Photos quét tự động tệp ảnh mới upload trong vòng một phút (worker).
+- [x] Ba ứng dụng chạy được trên cả mobile và desktop với cùng hệ phân quyền và chia sẻ.
+- [x] Calendar nhập đúng file iCal mẫu lớn (vài nghìn sự kiện) không mất sự kiện.
+- [x] Photos quét tự động tệp ảnh mới upload trong vòng một phút (worker).
 
 ### G10 — Tìm kiếm & hiệu năng
 
