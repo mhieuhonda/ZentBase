@@ -1,0 +1,87 @@
+{% extends "shell.html" %}
+
+{% block title %}Webhook · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Webhook</h1>
+    <p class="muted">Đẩy sự kiện tới URL của bạn, ký HMAC-SHA256, tự thử lại khi nhận lỗi.</p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>Thêm webhook</h2>
+    <form method="post" action="/app/webhooks" class="form">
+        <label>Tên
+            <input type="text" name="name" maxlength="60" required placeholder="Nhóm chat vận hành">
+        </label>
+        <label>URL nhận sự kiện
+            <input type="url" name="url" maxlength="500" required placeholder="https://example.com/hook">
+        </label>
+        <fieldset class="check-grid">
+            <legend>Sự kiện</legend>
+            <label class="check-row"><input type="checkbox" name="events" value="record.created" checked> record.created</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.updated" checked> record.updated</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.trashed"> record.trashed</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.restored"> record.restored</label>
+            <label class="check-row"><input type="checkbox" name="events" value="structure.field_added"> structure.field_added</label>
+            <label class="check-row"><input type="checkbox" name="events" value="structure.field_removed"> structure.field_removed</label>
+            <label class="check-row"><input type="checkbox" name="events" value="structure.table_renamed"> structure.table_renamed</label>
+            <label class="check-row"><input type="checkbox" name="events" value="file.uploaded"> file.uploaded</label>
+        </fieldset>
+        <label>Chỉ bảng cụ thể (tuỳ chọn — id bảng)
+            <input type="text" name="table_id" placeholder="bỏ trống = mọi bảng">
+        </label>
+        <p class="hint muted">Khoá bí mật (secret) để verify chữ ký hiển thị một lần qua API sau khi tạo: <code>POST /api/v1/webhooks</code>.</p>
+        <button type="submit" class="btn-primary">Tạo webhook</button>
+    </form>
+</section>
+
+<section class="card pad">
+    <h2>Webhook của bạn</h2>
+    {% if hooks.is_empty() %}
+    <p class="muted">Chưa có webhook nào.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Tên</th><th>URL</th><th>Sự kiện</th><th>Trạng thái</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for h in hooks %}
+                <tr>
+                    <td>{{ h.name }}{% if !h.table_id.is_empty() %} <span class="badge" title="Chỉ bảng {{ h.table_id }}">1 bảng</span>{% endif %}</td>
+                    <td><code>{{ h.url }}</code></td>
+                    <td>
+                        {% for e in h.events %}<span class="chip">{{ e }}</span>{% endfor %}
+                    </td>
+                    <td>
+                        {% if h.is_active %}
+                        <span class="badge badge-accent">Đang chạy</span>
+                        {% else %}
+                        <span class="badge" title="{{ h.disabled_note }}">Tắt tạm</span>
+                        {% endif %}
+                    </td>
+                    <td class="row-actions">
+                        <form method="post" action="/app/webhooks/{{ h.id }}/toggle" class="inline-form">
+                            <button type="submit" class="linklike">{% if h.is_active %}Tắt{% else %}Bật{% endif %}</button>
+                        </form>
+                        <form method="post" action="/app/webhooks/{{ h.id }}/test" class="inline-form">
+                            <button type="submit" class="linklike">Thử</button>
+                        </form>
+                        <form method="post" action="/app/webhooks/{{ h.id }}/delete" class="inline-form">
+                            <button type="submit" class="linklike danger">Xoá</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="hint muted">Thử lại theo lịch 15 giây → 1 phút → 5 phút → 15 phút → 1 giờ; 10 lần giao hàng chết liền nhau thì webhook bị tắt tạm.</p>
+    {% endif %}
+</section>
+{% endblock %}

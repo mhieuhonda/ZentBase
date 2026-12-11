@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::api;
 use crate::api_files;
+use crate::api_tokens;
 use crate::auth::{self};
 use crate::authz::{
     self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
@@ -24,17 +25,21 @@ use crate::authz::{
 };
 use crate::comments;
 use crate::error::AppError;
+use crate::export;
+use crate::imports;
+use crate::openapi;
 use crate::ratelimit;
 use crate::state::AppState;
 use crate::templates::{
     AccountTemplate, AuditTemplate, AuditView, DashboardTemplate, HtmlTemplate,
     InviteAcceptTemplate, InviteInvalidTemplate, LoginTemplate, MemberView, MembersTemplate,
     NotFoundTemplate, NotificationBadgeTemplate, NotificationItem, NotificationsTemplate,
-    RegisterTemplate, SessionView, UserOption, UserView,
+    RegisterTemplate, SessionView, TokenView, UserOption, UserView,
 };
 use crate::web_data;
 use crate::web_files;
 use crate::web_views;
+use crate::webhooks;
 
 /// Giới hạn dò: tối đa 10 lần đăng nhập và 5 lần đăng ký mỗi 5 phút cho một IP.
 const LOGIN_ATTEMPTS: usize = 10;
@@ -55,6 +60,20 @@ pub fn router(state: AppState) -> Router {
         .route("/app", get(dashboard))
         .route("/app/account", get(account))
         .route("/app/account/password", post(change_password))
+        // G8 — quản lý API token cá nhân trên trang tài khoản.
+        .route("/app/account/tokens", post(api_tokens::token_create_submit))
+        .route(
+            "/app/account/tokens/{id}/revoke",
+            post(api_tokens::token_revoke_submit),
+        )
+        // G8 — trang webhook cá nhân.
+        .route(
+            "/app/webhooks",
+            get(webhooks::page).post(webhooks::create_submit),
+        )
+        .route("/app/webhooks/{id}/toggle", post(webhooks::toggle_submit))
+        .route("/app/webhooks/{id}/delete", post(webhooks::delete_submit))
+        .route("/app/webhooks/{id}/test", post(webhooks::test_submit))
         // G2 — quản trị thành viên và audit log, được chặn qua extractor Access<P>.
         .route("/app/admin/members", get(members_page).post(invite_submit))
         .route("/app/admin/members/role", post(role_submit))
@@ -161,25 +180,6 @@ pub fn router(state: AppState) -> Router {
         .route("/share/{token}/submit", post(web_views::share_form_submit))
         // G6 — liên kết dữ liệu ↔ tệp: bình luận, dòng thời gian, thông báo.
         .route(
-            "/api/v1/tables/{table_id}/records/{record_id}/comments",
-            get(api::list_record_comments).post(api::create_record_comment),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/records/{record_id}/activity",
-            get(api::list_record_activity),
-        )
-        .route(
-            "/api/v1/files/{file_id}/comments",
-            get(api::list_file_comments).post(api::create_file_comment),
-        )
-        .route(
-            "/api/v1/files/{file_id}/activity",
-            get(api::list_file_activity),
-        )
-        .route("/api/v1/comments/{comment_id}", delete(api::delete_comment))
-        .route("/api/v1/notifications", get(api::list_notifications))
-        .route("/api/v1/notifications/read", post(api::read_notifications))
-        .route(
             "/app/tables/{table_id}/records/{record_id}/comments",
             post(web_views::record_comment_submit),
         )
@@ -207,58 +207,6 @@ pub fn router(state: AppState) -> Router {
             "/app/tables/{table_id}/records/{record_id}/restore",
             post(web_data::restore_record_submit),
         )
-        .route("/api/v1/bases", get(api::list_bases).post(api::create_base))
-        .route(
-            "/api/v1/bases/{base_id}/tables",
-            get(api::list_tables).post(api::create_table),
-        )
-        .route("/api/v1/bases/{base_id}", get(api::get_base))
-        .route(
-            "/api/v1/tables/{table_id}",
-            get(api::list_fields)
-                .delete(api::drop_table)
-                .patch(api::rename_table),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/fields",
-            get(api::list_fields).post(api::add_field),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/fields/{field_id}",
-            delete(api::remove_field),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/records",
-            get(api::list_records_api).post(api::create_record),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/records/batch",
-            post(api::create_records_batch),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/records/{record_id}",
-            get(api::get_record_api)
-                .put(api::update_record)
-                .delete(api::trash_record),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/records/{record_id}/restore",
-            post(api::restore_record),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/records/{record_id}/purge",
-            post(api::purge_record),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/prefs",
-            get(api::get_prefs).put(api::put_prefs),
-        )
-        .route(
-            "/api/v1/tables/{table_id}/recompute",
-            post(api::recompute_table),
-        )
-        // G5 — API tệp / thư mục / upload chia khối / chia sẻ / quota.
-        .merge(api_files::router())
         // G5 — trang web kho tệp + link chia sẻ công khai.
         .route("/app/files", get(web_files::files_page))
         .route("/app/files/upload", post(web_files::upload_submit))
@@ -317,7 +265,104 @@ pub fn router(state: AppState) -> Router {
             get(web_files::share_page).post(web_files::share_password_submit),
         )
         .route("/f/{token}/download", get(web_files::share_download))
-        // G4 — API dạng xem: CRUD, chia sẻ, khóa và bản ghi theo view.
+        // G8 — toàn bộ REST /api/v1 (có guard scope cho API token).
+        .merge(api_routes(state.clone()))
+        // G8 — đặc tả OpenAPI sinh từ code (công khai cho công cụ tích hợp).
+        .route("/api/openapi.json", get(openapi::serve))
+        // G8 — trang import của một bảng + trạng thái job cho HTMX.
+        .route(
+            "/app/tables/{table_id}/import",
+            get(imports::import_page).post(imports::import_submit),
+        )
+        .route(
+            "/app/imports/{id}/status",
+            get(imports::job_status_fragment),
+        )
+        .nest_service("/static", ServeDir::new("static"))
+        .fallback(not_found)
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+/// Toàn bộ REST `/api/v1`: tách riêng để phủ guard API token của G8.
+///
+/// Mọi request mang `Authorization: Bearer` được xác thực bằng API token
+/// (scope đọc / ghi); phiên cookie vẫn dùng được như cũ. Token hợp lệ được
+/// đính vào request để `CurrentUser` dùng lại — phân quyền đi qua một tầng.
+fn api_routes(state: AppState) -> Router<AppState> {
+    Router::new()
+        // G6 — bình luận, dòng thời gian, thông báo.
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/comments",
+            get(api::list_record_comments).post(api::create_record_comment),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/activity",
+            get(api::list_record_activity),
+        )
+        .route(
+            "/api/v1/files/{file_id}/comments",
+            get(api::list_file_comments).post(api::create_file_comment),
+        )
+        .route(
+            "/api/v1/files/{file_id}/activity",
+            get(api::list_file_activity),
+        )
+        .route("/api/v1/comments/{comment_id}", delete(api::delete_comment))
+        .route("/api/v1/notifications", get(api::list_notifications))
+        .route("/api/v1/notifications/read", post(api::read_notifications))
+        // G3 — base / bảng / trường / bản ghi.
+        .route("/api/v1/bases", get(api::list_bases).post(api::create_base))
+        .route(
+            "/api/v1/bases/{base_id}/tables",
+            get(api::list_tables).post(api::create_table),
+        )
+        .route("/api/v1/bases/{base_id}", get(api::get_base))
+        .route(
+            "/api/v1/tables/{table_id}",
+            get(api::list_fields)
+                .delete(api::drop_table)
+                .patch(api::rename_table),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/fields",
+            get(api::list_fields).post(api::add_field),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/fields/{field_id}",
+            delete(api::remove_field),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records",
+            get(api::list_records_api).post(api::create_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/batch",
+            post(api::create_records_batch),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}",
+            get(api::get_record_api)
+                .put(api::update_record)
+                .delete(api::trash_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/restore",
+            post(api::restore_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/records/{record_id}/purge",
+            post(api::purge_record),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/prefs",
+            get(api::get_prefs).put(api::put_prefs),
+        )
+        .route(
+            "/api/v1/tables/{table_id}/recompute",
+            post(api::recompute_table),
+        )
+        // G4 — dạng xem: CRUD, chia sẻ, khóa, bản ghi theo view.
         .route(
             "/api/v1/tables/{table_id}/views",
             get(api::list_views_api).post(api::create_view_api),
@@ -337,10 +382,60 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/views/{view_id}/records",
             get(api::view_records_api),
         )
-        .nest_service("/static", ServeDir::new("static"))
-        .fallback(not_found)
-        .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        // G5 — API tệp / thư mục / upload chia khối / chia sẻ / quota.
+        .merge(api_files::router())
+        // G8 — API token cá nhân.
+        .route(
+            "/api/v1/tokens",
+            get(api_tokens::list_api).post(api_tokens::create_api),
+        )
+        .route("/api/v1/tokens/{id}", delete(api_tokens::revoke_api))
+        // G8 — webhook, import, export.
+        .merge(webhooks::router())
+        .merge(imports::router())
+        .merge(export::router())
+        .route_layer(axum::middleware::from_fn_with_state(state, api_token_guard))
+}
+
+/// Guard API token cho /api/v1: xác thực Bearer một lần, chặn token chỉ-đọc
+/// với mọi phương thức ghi, và đính user đã giải vào request extensions.
+async fn api_token_guard(
+    State(state): State<AppState>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::http::Method;
+    if let Some(token) = auth::bearer_token(req.headers()) {
+        match auth::resolve_api_token(&state.pool, &token).await {
+            Ok(Some(resolved)) => {
+                let write = resolved.scopes.iter().any(|s| s == "write");
+                if !write && !matches!(*req.method(), Method::GET | Method::HEAD) {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({ "error": "token chỉ có phạm vi đọc" })),
+                    )
+                        .into_response();
+                }
+                req.extensions_mut().insert(resolved);
+            }
+            Ok(None) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": "API token không hợp lệ, đã thu hồi hoặc hết hạn" })),
+                )
+                    .into_response();
+            }
+            Err(err) => {
+                tracing::error!(?err, "lỗi tra cứu API token");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "lỗi tra cứu token" })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    next.run(req).await
 }
 
 /// Healthcheck: phản ánh đúng trạng thái kết nối PostgreSQL.
@@ -665,6 +760,19 @@ async fn account(
     current: CurrentUser,
     Query(q): Query<AccountQuery>,
 ) -> Result<impl IntoResponse, AppError> {
+    let mut page = account_page_with_token(&state, &current, String::new()).await?;
+    page.ok = q.ok.unwrap_or_default();
+    page.err = q.err.unwrap_or_default();
+    Ok(HtmlTemplate(page).into_response())
+}
+
+/// Dựng toàn bộ trang tài khoản: phiên + token API; `token` là token vừa tạo
+/// để hiển thị đúng một lần (rỗng khi render bình thường).
+pub async fn account_page_with_token(
+    state: &AppState,
+    current: &CurrentUser,
+    token: String,
+) -> Result<AccountTemplate, AppError> {
     // host(ip) trả về text để không cần feature ipnet; id đổi tên là ip_output tránh đè cột ip.
     let rows = sqlx::query_as::<_, SessionListRow>(
         "select id, host(ip) as ip_host, user_agent, created_at, expires_at
@@ -687,12 +795,45 @@ async fn account(
         })
         .collect();
 
-    Ok(HtmlTemplate(AccountTemplate {
-        user: user_view(&current),
+    // G8: token API của chính người dùng.
+    let tokens = api_tokens::list_tokens(&state.pool, current.user.id)
+        .await?
+        .into_iter()
+        .map(|t| {
+            let write = t
+                .scopes
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == "write"));
+            TokenView {
+                id: t.id.to_string(),
+                name: t.name,
+                prefix: t.prefix,
+                scope_label: if write {
+                    "đọc + ghi".into()
+                } else {
+                    "chỉ đọc".into()
+                },
+                created: fmt_time(t.created_at),
+                last_used: t.last_used_at.map(fmt_time).unwrap_or_else(|| "—".into()),
+                expires: t
+                    .expires_at
+                    .map(fmt_time)
+                    .unwrap_or_else(|| "không hết hạn".into()),
+                expiring: t
+                    .expires_at
+                    .is_some_and(|e| e - chrono::Utc::now() < chrono::Duration::days(7)),
+            }
+        })
+        .collect();
+
+    Ok(AccountTemplate {
+        user: user_view(current),
         sessions,
-        ok: q.ok.unwrap_or_default(),
-        err: q.err.unwrap_or_default(),
-    }))
+        tokens,
+        new_token: token,
+        ok: String::new(),
+        err: String::new(),
+    })
 }
 
 #[derive(Deserialize)]

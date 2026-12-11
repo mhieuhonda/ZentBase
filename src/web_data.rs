@@ -13,6 +13,7 @@ use crate::auth::audit;
 use crate::authz::CurrentUser;
 use crate::data;
 use crate::error::AppError;
+use crate::notify;
 use crate::records_extra;
 use crate::state::AppState;
 use crate::templates::{
@@ -429,13 +430,15 @@ pub async fn create_record_submit(
     {
         Ok(r) => {
             // G7: bản ghi mới đẩy tới người đang mở view của bảng này.
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 table_id,
                 "created",
-                Some(r.id),
+                r.id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(Redirect::to(&format!("/app/tables/{table_id}")).into_response())
         }
         // Lỗi validation hiển thị lại trang bảng kèm thông báo tiếng Việt.
@@ -489,13 +492,15 @@ pub async fn trash_record_submit(
         None,
     )
     .await?;
-    state.hub.publish_record(
+    notify::record_changed(
+        &state,
         table_id,
         "trashed",
-        Some(record_id),
+        record_id,
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(Redirect::to(&format!("/app/tables/{table_id}")).into_response())
 }
 
@@ -522,13 +527,15 @@ pub async fn restore_record_submit(
         None,
     )
     .await?;
-    state.hub.publish_record(
+    notify::record_changed(
+        &state,
         table_id,
         "restored",
-        Some(record_id),
+        record_id,
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(Redirect::to(&format!("/app/tables/{table_id}?trashed=1")).into_response())
 }
 

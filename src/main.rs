@@ -3,6 +3,7 @@
 mod activity;
 mod api;
 mod api_files;
+mod api_tokens;
 mod auth;
 mod authz;
 mod comments;
@@ -10,8 +11,12 @@ mod compute;
 mod config;
 mod data;
 mod error;
+mod export;
 mod fields;
 mod files;
+mod imports;
+mod notify;
+mod openapi;
 mod ratelimit;
 mod realtime;
 mod records_extra;
@@ -22,6 +27,7 @@ mod views;
 mod web_data;
 mod web_files;
 mod web_views;
+mod webhooks;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -80,6 +86,9 @@ async fn main() -> anyhow::Result<()> {
     }
     // G7: vòng quét hub realtime — gỡ kết nối chết, giữ presence đúng.
     tokio::spawn(realtime::sweep_loop(state.hub.clone()));
+    // G8: worker giao webhook (HMAC + retry theo lịch) và worker import.
+    tokio::spawn(webhooks::delivery_loop(state.clone()));
+    tokio::spawn(imports::import_loop(state.clone()));
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

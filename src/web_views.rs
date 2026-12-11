@@ -24,6 +24,7 @@ use crate::comments;
 use crate::data::{self, FilterCond, ListParams, SortSpec, TableSchema};
 use crate::error::AppError;
 use crate::files;
+use crate::notify;
 use crate::records_extra;
 use crate::state::AppState;
 use crate::templates::{
@@ -216,7 +217,8 @@ fn normalize_datetime_input(s: &str) -> String {
 }
 
 /// Chuỗi form → giá trị JSON đúng kiểu trường; Err kèm thông báo tiếng Việt.
-fn parse_form_value(field_type: &str, raw: &str) -> Result<Value, String> {
+/// Dùng chung cho sửa ô, panel và import CSV / XLSX / JSON (G8).
+pub(crate) fn parse_form_value(field_type: &str, raw: &str) -> Result<Value, String> {
     let raw = raw.trim();
     match field_type {
         "number" => {
@@ -1609,13 +1611,15 @@ pub async fn cell_save(
             )
             .await?;
             // G7: đẩy thay đổi tới mọi người đang mở view của bảng này.
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 view.table_id,
                 "updated",
-                Some(record_id),
+                record_id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             let mut user_ids = vec![];
             if matches!(f.field_type.as_str(), "user" | "created_by" | "modified_by") {
                 if let Some(Value::String(id)) = r.data.get(&f.key) {
@@ -2058,13 +2062,15 @@ pub async fn record_panel_save(
             )
             .await?;
             // G7: đẩy thay đổi tới mọi người đang mở view của bảng này.
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 view.table_id,
                 "updated",
-                Some(record_id),
+                record_id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             let p = record_panel_ctx(
                 &state,
                 &current,
@@ -2237,13 +2243,15 @@ pub async fn record_new_save(
                 None,
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 view.table_id,
                 "created",
-                Some(r.id),
+                r.id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             if is_htmx(&headers) {
                 let p = new_panel_ctx(
                     &state,
@@ -2361,13 +2369,15 @@ pub async fn move_record(
         None,
     )
     .await?;
-    state.hub.publish_record(
+    notify::record_changed(
+        &state,
         view.table_id,
         "updated",
-        Some(record_id),
+        record_id,
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response())
 }
 
@@ -2398,13 +2408,15 @@ pub async fn trash_record(
         None,
     )
     .await?;
-    state.hub.publish_record(
+    notify::record_changed(
+        &state,
         view.table_id,
         "trashed",
-        Some(record_id),
+        record_id,
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response())
 }
 
@@ -2435,13 +2447,15 @@ pub async fn restore_record(
         None,
     )
     .await?;
-    state.hub.publish_record(
+    notify::record_changed(
+        &state,
         view.table_id,
         "restored",
-        Some(record_id),
+        record_id,
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(Redirect::to(&format!("/app/views/{view_id}?trash=1")).into_response())
 }
 
@@ -2563,13 +2577,15 @@ pub async fn form_submit(
                 None,
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 view.table_id,
                 "created",
-                Some(r.id),
+                r.id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(Redirect::to(&format!("/app/views/{view_id}?ok=created")).into_response())
         }
         Err(e) => {

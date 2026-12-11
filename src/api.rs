@@ -18,6 +18,7 @@ use crate::compute;
 use crate::data::{self, FieldDef, ListParams};
 use crate::error::AppError;
 use crate::files;
+use crate::notify;
 use crate::records_extra;
 use crate::state::AppState;
 
@@ -256,12 +257,14 @@ pub async fn rename_table(
         json!({ "table_id": table_id }),
     )
     .await?;
-    state.hub.publish_structure(
+    notify::structure_changed(
+        &state,
         table_id,
         "table_renamed",
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(ok_json(json!({ "id": table_id, "name": name })))
 }
 
@@ -286,12 +289,14 @@ pub async fn drop_table(
         json!({ "table_id": table_id }),
     )
     .await?;
-    state.hub.publish_structure(
+    notify::structure_changed(
+        &state,
         table_id,
         "table_dropped",
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -349,12 +354,14 @@ pub async fn add_field(
     )
     .await?;
     // G7: cột mới đẩy ngay tới người đang mở bảng.
-    state.hub.publish_structure(
+    notify::structure_changed(
+        &state,
         table_id,
         "field_added",
         current.user.id,
         &current.user.username,
-    );
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "id": id, "key": body.key, "type": body.field_type })),
@@ -384,12 +391,14 @@ pub async fn remove_field(
                 json!({ "table_id": table_id, "field_id": field_id }),
             )
             .await?;
-            state.hub.publish_structure(
+            notify::structure_changed(
+                &state,
                 table_id,
                 "field_removed",
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Err(e) => Ok(bad_request(format!("{:#}", e.0))),
@@ -583,13 +592,15 @@ pub async fn create_record(
                 json!({ "table_id": table_id, "record_id": r.id }),
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 table_id,
                 "created",
-                Some(r.id),
+                r.id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok((
                 StatusCode::CREATED,
                 Json(json!({ "id": r.id, "label": r.label, "data": r.data })),
@@ -651,13 +662,15 @@ pub async fn create_records_batch(
                 .and_then(Value::as_str)
                 .and_then(|s| Uuid::parse_str(s).ok())
             {
-                state.hub.publish_record(
+                notify::record_changed(
+                    &state,
                     table_id,
                     "created",
-                    Some(id),
+                    id,
                     current.user.id,
                     &current.user.username,
-                );
+                )
+                .await;
             }
         }
     }
@@ -694,13 +707,15 @@ pub async fn update_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 table_id,
                 "updated",
-                Some(record_id),
+                record_id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(ok_json(
                 json!({ "id": r.id, "label": r.label, "data": r.data }),
             ))
@@ -735,13 +750,15 @@ pub async fn trash_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 table_id,
                 "trashed",
-                Some(record_id),
+                record_id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(Ok(false)) => Ok(not_found()),
@@ -779,13 +796,15 @@ pub async fn restore_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 table_id,
                 "restored",
-                Some(record_id),
+                record_id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(Ok(false)) => Ok(not_found()),
@@ -819,13 +838,15 @@ pub async fn purge_record(
                 json!({ "table_id": table_id, "record_id": record_id }),
             )
             .await?;
-            state.hub.publish_record(
+            notify::record_changed(
+                &state,
                 table_id,
                 "purged",
-                Some(record_id),
+                record_id,
                 current.user.id,
                 &current.user.username,
-            );
+            )
+            .await;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(false) => Ok(not_found()),

@@ -48,6 +48,53 @@
 </section>
 
 <section class="card pad">
+    <h2>API token</h2>
+    {% if !new_token.is_empty() %}
+    <p class="note">Token mới — Copy ngay, chỉ hiển thị một lần:</p>
+    <p><code class="token-reveal">{{ new_token }}</code></p>
+    {% endif %}
+    {% if tokens.is_empty() %}
+    <p class="muted">Chưa có token nào. Token giúp hệ thống khác gọi API thay bạn.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Tên</th><th>Token</th><th>Phạm vi</th><th>Tạo lúc</th><th>Lần cuối dùng</th><th>Hết hạn</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for t in tokens %}
+                <tr>
+                    <td>{{ t.name }}</td>
+                    <td><code>{{ t.prefix }}…</code></td>
+                    <td>{{ t.scope_label }}</td>
+                    <td>{{ t.created }}</td>
+                    <td>{{ t.last_used }}</td>
+                    <td>{% if t.expiring %}<span class="badge">{{ t.expires }}</span>{% else %}{{ t.expires }}{% endif %}</td>
+                    <td>
+                        <form method="post" action="/app/account/tokens/{{ t.id }}/revoke" class="inline-form">
+                            <button type="submit" class="linklike danger">Thu hồi</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    <form method="post" action="/app/account/tokens" class="form">
+        <label>Tên token
+            <input type="text" name="name" maxlength="60" required placeholder="Tích hợp kho">
+        </label>
+        <label class="check-row"><input type="checkbox" name="write" checked> Cho phép ghi (bỏ chọn = chỉ đọc)</label>
+        <label>Số ngày hết hạn (bỏ trống = không hết hạn)
+            <input type="number" name="expires_in_days" min="1" max="3650" placeholder="90">
+        </label>
+        <button type="submit" class="btn-primary">Tạo token</button>
+    </form>
+    <p class="hint muted">Dùng ở header: <code>Authorization: Bearer zt_…</code>. Thu hồi token không đăng xuất phiên trình duyệt.</p>
+</section>
+
+<section class="card pad">
     <h2>Phiên đang hoạt động</h2>
     {% if sessions.is_empty() %}
     <p class="muted">Không có phiên nào.</p>

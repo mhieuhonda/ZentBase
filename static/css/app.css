@@ -1387,3 +1387,25 @@ tr.being-edited > td.cell {
     outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
     outline-offset: -2px;
 }
+
+/* G8 — token & webhook */
+
+.token-reveal {
+    display: block;
+    padding: 0.6rem 0.8rem;
+    border: 1px dashed var(--accent);
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    word-break: break-all;
+    user-select: all;
+}
+
+.check-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.35rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0.75rem;
+    margin: 0.5rem 0;
+}

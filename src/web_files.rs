@@ -268,6 +268,15 @@ pub async fn upload_submit(
                             None,
                         )
                         .await;
+                        // G8: sự kiện file.uploaded tới webhook của chủ tệp.
+                        crate::notify::file_uploaded(
+                            &state,
+                            current.user.id,
+                            f.id,
+                            &f.name,
+                            f.size,
+                        )
+                        .await;
                         return Ok(Redirect::to(&format!(
                             "/app/files?folder={}&ok=uploaded",
                             folder_id.unwrap_or_default()

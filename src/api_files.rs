@@ -266,6 +266,9 @@ pub async fn upload_single(
                 json!({ "file_id": f.id, "size": f.size, "via": "single" }),
             )
             .await;
+            // G8: sự kiện file.uploaded tới webhook của chủ tệp.
+            crate::notify::file_uploaded(&state, current.current.user.id, f.id, &f.name, f.size)
+                .await;
             Ok((StatusCode::CREATED, Json(json!({ "file": file_json(&f) }))).into_response())
         }
         None => Ok(bad("thiếu trường 'file' trong dữ liệu multipart")),

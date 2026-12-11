@@ -48,10 +48,75 @@ pub struct DashboardTemplate {
 pub struct AccountTemplate {
     pub user: UserView,
     pub sessions: Vec<SessionView>,
+    /// G8: token API của người dùng (đã ẩn, chỉ còn tiền tố).
+    pub tokens: Vec<TokenView>,
+    /// Token vừa tạo, hiển thị đúng một lần (rỗng trong mọi render khác).
+    pub new_token: String,
     /// Mã kết quả thành công (flash qua query string), ví dụ password_changed.
     pub ok: String,
     /// Mã lỗi của form đổi mật khẩu (wrong_current / weak / mismatch / limited).
     pub err: String,
+}
+
+/// Một API token trong trang tài khoản.
+pub struct TokenView {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    /// "đọc" hoặc "đọc + ghi".
+    pub scope_label: String,
+    pub created: String,
+    pub last_used: String,
+    pub expires: String,
+    /// Token sắp hết hạn trong vòng 7 ngày.
+    pub expiring: bool,
+}
+
+/// Trang webhook cá nhân (G8).
+#[derive(Template)]
+#[template(path = "webhooks.html")]
+pub struct WebhooksTemplate {
+    pub user: UserView,
+    pub hooks: Vec<WebhookView>,
+    pub error: String,
+}
+
+/// Một webhook trong trang quản lý.
+pub struct WebhookView {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub events: Vec<String>,
+    /// Bảng lọc (rỗng = mọi bảng).
+    pub table_id: String,
+    pub is_active: bool,
+    /// Ghi chú thời điểm bị tắt tạm, rỗng nếu đang chạy.
+    pub disabled_note: String,
+}
+
+/// Trang import của một bảng (G8).
+#[derive(Template)]
+#[template(path = "import_page.html")]
+pub struct ImportPageTemplate {
+    pub user: UserView,
+    pub table_id: String,
+    pub table_name: String,
+    pub base_id: String,
+    pub jobs: Vec<ImportJobView>,
+}
+
+/// Một job import trong danh sách.
+pub struct ImportJobView {
+    pub id: String,
+    pub kind: String,
+    /// pending / running / done / failed.
+    pub status: String,
+    pub total: i32,
+    pub ok: i32,
+    pub error_count: i32,
+    pub created: String,
+    /// Còn đang chạy → trạng thái tự cập nhật qua HTMX.
+    pub running: bool,
 }
 
 #[derive(Template)]

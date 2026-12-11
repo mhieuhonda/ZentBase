@@ -94,6 +94,20 @@ impl FromRequestParts<AppState> for CurrentUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        // G8: API token đã được middleware của /api/v1 xác thực sẵn — dùng lại
+        // kết quả đó; token vẫn đi qua cùng tầng phân quyền phía dưới.
+        if let Some(resolved) = parts.extensions.get::<auth::ResolvedAuth>() {
+            return match load_permissions(&state.pool, resolved.user.id).await {
+                Ok(perms) => Ok(CurrentUser {
+                    user: resolved.user.clone(),
+                    perms,
+                }),
+                Err(err) => {
+                    tracing::error!(?err, "lỗi nạp quyền người dùng");
+                    Err(Redirect::to("/login"))
+                }
+            };
+        }
         match auth::session_user(&state.pool, &parts.headers, &state.config).await {
             Ok(Some(user)) => match load_permissions(&state.pool, user.id).await {
                 Ok(perms) => Ok(CurrentUser { user, perms }),

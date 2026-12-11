@@ -116,7 +116,7 @@ pub struct LoginUserRow {
     pub password_hash: String,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, Clone)]
 pub struct SessionUserRow {
     pub id: Uuid,
     pub username: String,
@@ -178,6 +178,98 @@ pub async fn session_user(
         }
     }
     Ok(row)
+}
+
+// ---------- token API (G8) ----------
+
+/// Người dùng xác thực qua API token, kèm scope đọc / ghi của token đó.
+#[derive(Clone)]
+pub struct ResolvedAuth {
+    pub user: SessionUserRow,
+    pub scopes: Vec<String>,
+}
+
+/// Giá trị sau "Bearer " của header Authorization, nếu có.
+pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    use axum::http::header::AUTHORIZATION;
+    let raw = headers.get(AUTHORIZATION)?.to_str().ok()?;
+    let (kind, value) = raw.split_once(' ')?;
+    if kind.eq_ignore_ascii_case("bearer") && !value.trim().is_empty() {
+        Some(value.trim().to_owned())
+    } else {
+        None
+    }
+}
+
+/// Tra cứu API token còn hiệu lực. None = token sai / đã thu hồi / đã hết hạn.
+/// Cập nhật last_used_at theo nhịp 1 phút để không ghi DB mỗi request.
+pub async fn resolve_api_token(pool: &PgPool, token: &str) -> anyhow::Result<Option<ResolvedAuth>> {
+    if !token.starts_with("zt_") {
+        return Ok(None);
+    }
+    #[derive(sqlx::FromRow)]
+    struct TokenRow {
+        user_id: Uuid,
+        scopes: serde_json::Value,
+        last_used_at: Option<DateTime<Utc>>,
+    }
+    let Some(row) = sqlx::query_as::<_, TokenRow>(
+        "select user_id, scopes, last_used_at
+         from api_tokens
+         where token_hash = $1
+           and revoked_at is null
+           and (expires_at is null or expires_at > now())",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    // Người dùng + vai theo đúng truy vấn của phiên đăng nhập: token đi qua
+    // cùng tầng phân quyền, chỉ khác nguồn xác thực (không có bản ghi session).
+    let user = sqlx::query_as::<_, SessionUserRow>(
+        "select u.id, u.username, u.email, u.display_name, u.is_bootstrap_admin,
+                '00000000-0000-0000-0000-000000000000'::uuid as session_id,
+                now() + interval '1 day' as expires_at,
+                r.key as role_key, r.name as role_name
+         from users u
+         left join lateral (
+             select ro.key, ro.name
+             from user_roles ur
+             join roles ro on ro.id = ur.role_id
+             where ur.user_id = u.id and ur.base_id is null
+             order by case ro.key
+                 when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end
+             limit 1
+         ) r on true
+         where u.id = $1 and u.is_active",
+    )
+    .bind(row.user_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(user) = user else {
+        return Ok(None);
+    };
+    let scopes = row
+        .scopes
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let stale = row
+        .last_used_at
+        .is_none_or(|t| Utc::now() - t > chrono::Duration::seconds(60));
+    if stale {
+        sqlx::query("update api_tokens set last_used_at = now() where token_hash = $1")
+            .bind(token_hash(token))
+            .execute(pool)
+            .await?;
+    }
+    Ok(Some(ResolvedAuth { user, scopes }))
 }
 
 pub async fn create_session(
