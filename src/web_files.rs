@@ -38,6 +38,7 @@ fn user_view(current: &CurrentUser) -> UserView {
         can_manage_members: current.can(authz::MEMBER_MANAGE),
         can_read_audit: current.can(authz::AUDIT_READ),
         csrf: current.user.csrf_secret.clone(),
+        locale: current.user.locale.clone().unwrap_or_else(|| "vi".into()),
     }
 }
 
@@ -657,7 +658,7 @@ pub async fn restore_version_submit(
             StatusCode::UNPROCESSABLE_ENTITY,
             HtmlTemplate(crate::templates::MessagePageTemplate {
                 user: user_view(&current),
-                title: "Không khôi phục được phiên bản".into(),
+                title: crate::i18n::tr("Không khôi phục được phiên bản"),
                 message: e,
                 back_url: format!("/app/files/{}", id),
             }),
@@ -919,7 +920,7 @@ pub async fn share_file_submit(
             StatusCode::UNPROCESSABLE_ENTITY,
             HtmlTemplate(crate::templates::MessagePageTemplate {
                 user: user_view(&current),
-                title: "Không tạo được chia sẻ".into(),
+                title: crate::i18n::tr("Không tạo được chia sẻ"),
                 message: e,
                 back_url: format!("/app/files/{id}"),
             }),
@@ -965,7 +966,7 @@ pub async fn revoke_share_submit(
             StatusCode::UNPROCESSABLE_ENTITY,
             HtmlTemplate(crate::templates::MessagePageTemplate {
                 user: user_view(&current),
-                title: "Không thu hồi được".into(),
+                title: crate::i18n::tr("Không thu hồi được"),
                 message: e,
                 back_url: back,
             }),
@@ -1340,7 +1341,7 @@ pub async fn share_password_submit(
             HtmlTemplate(SharePublicTemplate {
                 token: token.clone(),
                 mode: "password".into(),
-                error: "Mật khẩu không đúng.".into(),
+                error: crate::i18n::tr("Mật khẩu không đúng."),
                 v: empty_share_ctx(),
             }),
         )

@@ -4,14 +4,14 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Tìm kiếm</h1>
-    <p class="muted">Cùng một từ khoá trên bản ghi, tệp, ghi chú và lịch — kết quả lọc theo quyền của bạn.</p>
+    <h1>{{ "Tìm kiếm"|tr }}</h1>
+    <p class="muted">{{ "Cùng một từ khoá trên bản ghi, tệp, ghi chú và lịch — kết quả lọc theo quyền của bạn."|tr }}</p>
 </div>
 
 <div class="view-toolbar">
     <form method="get" action="/app/search" class="view-new search-form">
-        <input type="search" name="q" placeholder="Tìm mọi thứ…" value="{{ query }}" aria-label="Từ khoá tìm">
-        <button type="submit" class="btn-ghost">Tìm</button>
+        <input type="search" name="q" placeholder="{{ "Tìm mọi thứ…"|tr }}" value="{{ query }}" aria-label="{{ "Từ khoá tìm"|tr }}">
+        <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
     </form>
 </div>
 
@@ -21,8 +21,8 @@
 
 {% if total > 0 %}
 <section class="card pad">
-    <h2>Bản ghi</h2>
-    {% if records.is_empty() %}<p class="muted">Không có bản ghi nào khớp.</p>{% endif %}
+    <h2>{{ "Bản ghi"|tr }}</h2>
+    {% if records.is_empty() %}<p class="muted">{{ "Không có bản ghi nào khớp."|tr }}</p>{% endif %}
     <ul class="search-hits">
         {% for h in records %}
         <li>
@@ -35,8 +35,8 @@
 </section>
 
 <section class="card pad">
-    <h2>Tệp</h2>
-    {% if files.is_empty() %}<p class="muted">Không có tệp nào khớp (tệp của bạn và tệp bạn được phép quản lý).</p>{% endif %}
+    <h2>{{ "Tệp"|tr }}</h2>
+    {% if files.is_empty() %}<p class="muted">{{ "Không có tệp nào khớp (tệp của bạn và tệp bạn được phép quản lý)."|tr }}</p>{% endif %}
     <ul class="search-hits">
         {% for h in files %}
         <li>
@@ -49,8 +49,8 @@
 </section>
 
 <section class="card pad">
-    <h2>Ghi chú</h2>
-    {% if notes.is_empty() %}<p class="muted">Không có ghi chú nào khớp.</p>{% endif %}
+    <h2>{{ "Ghi chú"|tr }}</h2>
+    {% if notes.is_empty() %}<p class="muted">{{ "Không có ghi chú nào khớp."|tr }}</p>{% endif %}
     <ul class="search-hits">
         {% for h in notes %}
         <li>
@@ -63,8 +63,8 @@
 </section>
 
 <section class="card pad">
-    <h2>Sự kiện</h2>
-    {% if events.is_empty() %}<p class="muted">Không có sự kiện nào khớp.</p>{% endif %}
+    <h2>{{ "Sự kiện"|tr }}</h2>
+    {% if events.is_empty() %}<p class="muted">{{ "Không có sự kiện nào khớp."|tr }}</p>{% endif %}
     <ul class="search-hits">
         {% for h in events %}
         <li>

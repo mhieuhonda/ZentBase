@@ -5,33 +5,33 @@
 {% block content %}
 <div class="page-head">
     <h1>Nhập dữ liệu — {{ table_name }}</h1>
-    <p class="muted"><a class="btn-ghost" href="/app/bases/{{ base_id }}">← Base</a></p>
+    <p class="muted"><a class="btn-ghost" href="/app/bases/{{ base_id }}">{{ "← Base"|tr }}</a></p>
 </div>
 
 <section class="card pad">
-    <h2>Tải tệp lên</h2>
+    <h2>{{ "Tải tệp lên"|tr }}</h2>
     <form method="post" action="/app/tables/{{ table_id }}/import?zb_csrf={{ user.csrf }}" class="form" enctype="multipart/form-data">
-        <label>Tệp CSV / XLSX / JSON (tối đa 64 MB)
+        <label>{{ "Tệp CSV / XLSX / JSON (tối đa 64 MB)"|tr }}
             <input type="file" name="file" accept=".csv,.xlsx,.json" required>
         </label>
         <label class="check-row">
             <input type="checkbox" name="auto_fields" checked>
-            Tự tạo cột cho header chưa khớp (nhận dạng kiểu: số, thập phân, ngày, đúng/sai)
+            {{ "Tự tạo cột cho header chưa khớp (nhận dạng kiểu: số, thập phân, ngày, đúng/sai)"|tr }}
         </label>
-        <p class="hint muted">Hàng đầu là tên cột, khớp theo key hoặc tên trường, không phân biệt hoa thường. Import chạy trên worker — không làm nghẽn trang khác.</p>
-        <button type="submit" class="btn-primary">Bắt đầu import</button>
+        <p class="hint muted">{{ "Hàng đầu là tên cột, khớp theo key hoặc tên trường, không phân biệt hoa thường. Import chạy trên worker — không làm nghẽn trang khác."|tr }}</p>
+        <button type="submit" class="btn-primary">{{ "Bắt đầu import"|tr }}</button>
     </form>
 </section>
 
 <section class="card pad">
-    <h2>Job gần đây</h2>
+    <h2>{{ "Job gần đây"|tr }}</h2>
     {% if jobs.is_empty() %}
-    <p class="muted">Chưa có lần import nào.</p>
+    <p class="muted">{{ "Chưa có lần import nào."|tr }}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Tệp / lúc</th><th>Đúng</th><th>Lỗi dòng</th><th>Tổng</th><th>Trạng thái</th></tr>
+                <tr><th>{{ "Tệp / lúc"|tr }}</th><th>{{ "Đúng"|tr }}</th><th>{{ "Lỗi dòng"|tr }}</th><th>{{ "Tổng"|tr }}</th><th>{{ "Trạng thái"|tr }}</th></tr>
             </thead>
             <tbody>
                 {% for j in jobs %}
@@ -42,12 +42,12 @@
                     <td>{{ j.total }}</td>
                     <td>
                         {% if j.running %}
-                        <span class="badge badge-accent">{% if j.status == "running" %}Đang chạy{% else %}Đang chờ{% endif %}</span>
+                        <span class="badge badge-accent">{% if j.status == "running" %}{{ "Đang chạy"|tr }}{% else %}{{ "Đang chờ"|tr }}{% endif %}</span>
                         <span hx-get="/app/imports/{{ j.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"></span>
                         {% else if j.status == "done" %}
-                        <span class="badge badge-accent">Hoàn tất</span>
+                        <span class="badge badge-accent">{{ "Hoàn tất"|tr }}</span>
                         {% else %}
-                        <span class="badge" title="Xem chi tiết qua API /api/v1/imports/{{ j.id }}">Thất bại</span>
+                        <span class="badge" title="Xem chi tiết qua API /api/v1/imports/{{ j.id }}">{{ "Thất bại"|tr }}</span>
                         {% endif %}
                     </td>
                 </tr>
@@ -55,7 +55,7 @@
             </tbody>
         </table>
     </div>
-    <p class="hint muted">Báo cáo lỗi từng dòng: <code>GET /api/v1/imports/&lt;id&gt;</code></p>
+    <p class="hint muted">{{ "Báo cáo lỗi từng dòng:"|tr }} <code>{{ "GET /api/v1/imports/&lt;id&gt;"|tr }}</code></p>
     {% endif %}
 </section>
 {% endblock %}

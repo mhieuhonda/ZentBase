@@ -5,10 +5,10 @@
 {% block content %}
 <main class="container public-shell">
     <section class="card pad">
-        <p class="muted">Album được chia sẻ qua ZentBase — chỉ đọc</p>
+        <p class="muted">{{ "Album được chia sẻ qua ZentBase — chỉ đọc"|tr }}</p>
         <h1>{{ name }}</h1>
         {% if photos.is_empty() %}
-        <p class="muted">Album chưa có ảnh công khai.</p>
+        <p class="muted">{{ "Album chưa có ảnh công khai."|tr }}</p>
         {% else %}
         <div class="photo-grid">
             {% for p in photos %}
@@ -17,7 +17,7 @@
             </a>
             {% endfor %}
         </div>
-        <p class="muted">Nhấn vào ảnh để mở ảnh gốc. Trang này chỉ đọc — người nhận không sửa được album.</p>
+        <p class="muted">{{ "Nhấn vào ảnh để mở ảnh gốc. Trang này chỉ đọc — người nhận không sửa được album."|tr }}</p>
         {% endif %}
     </section>
 </main>

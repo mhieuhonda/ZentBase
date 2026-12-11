@@ -1,3 +1,3 @@
-<td class="cell {% if editable %}editable{% endif %}"{% if editable %} tabindex="0" title="Nhấn để sửa"
+<td class="cell {% if editable %}editable{% endif %}"{% if editable %} tabindex="0" title="{{ "Nhấn để sửa"|tr }}"
     hx-get="/app/views/{{ view_id }}/records/{{ record_id }}/cell/{{ field_key }}"
     hx-trigger="click" hx-target="this" hx-swap="outerHTML"{% endif %}>{% match text %}{% when Some with (t) %}{{ t }}{% when None %}<span class="muted">—</span>{% endmatch %}</td>

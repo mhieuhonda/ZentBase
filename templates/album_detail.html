@@ -5,13 +5,13 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ name }}</h1>
-    <p class="muted"><a href="/app/photos">← Ảnh</a> · {{ photos.len() }} ảnh trong album</p>
+    <p class="muted"><a href="/app/photos">{{ "← Ảnh"|tr }}</a> · {{ photos.len() }} ảnh trong album</p>
 </div>
 
 <section class="card pad">
-    <h2>Ảnh trong album</h2>
+    <h2>{{ "Ảnh trong album"|tr }}</h2>
     {% if photos.is_empty() %}
-    <p class="muted">Album còn trống — gom ảnh từ thư viện ở dưới.</p>
+    <p class="muted">{{ "Album còn trống — gom ảnh từ thư viện ở dưới."|tr }}</p>
     {% else %}
     <div class="photo-grid">
         {% for p in photos %}
@@ -21,8 +21,8 @@
             </a>
             <form method="post" action="/app/photos/albums/{{ id }}/photo" class="inline-form photo-remove">
                 <input type="hidden" name="file_id" value="{{ p.id }}">
-                <input type="hidden" name="remove" value="1">
-                <button type="submit" class="linklike danger" title="Bỏ khỏi album">×</button>
+                <input type="hidden" name="remove" value="{{ "1"|tr }}">
+                <button type="submit" class="linklike danger" title="{{ "Bỏ khỏi album"|tr }}">×</button>
             {% include "csrf_field.html" %}</form>
         </div>
         {% endfor %}
@@ -32,8 +32,8 @@
 
 {% if !candidates.is_empty() %}
 <section class="card pad">
-    <h2>Gom thêm từ thư viện</h2>
-    <p class="muted">Ảnh chưa nằm trong album — bấm để thêm vào.</p>
+    <h2>{{ "Gom thêm từ thư viện"|tr }}</h2>
+    <p class="muted">{{ "Ảnh chưa nằm trong album — bấm để thêm vào."|tr }}</p>
     <div class="photo-grid">
         {% for p in candidates %}
         <form method="post" action="/app/photos/albums/{{ id }}/photo" class="photo-add">

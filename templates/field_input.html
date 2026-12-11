@@ -10,14 +10,14 @@
 {% when "datetime" %}
 <input type="datetime-local" name="{{ f.key }}" value="{{ f.value_local }}" {% if f.required %}required{% endif %}>
 {% when "checkbox" %}
-<label class="check-row"><input type="checkbox" name="{{ f.key }}" value="true" {% if f.value == "true" %}checked{% endif %}> Có</label>
+<label class="check-row"><input type="checkbox" name="{{ f.key }}" value="{{ "true"|tr }}" {% if f.value == "true" %}checked{% endif %}> {{ "Có"|tr }}</label>
 {% when "select" %}
 <select name="{{ f.key }}" {% if f.required %}required{% endif %}>
     <option value="">—</option>
     {% for o in f.options %}<option value="{{ o.0 }}" {% if o.1 %}selected{% endif %}>{{ o.0 }}</option>{% endfor %}
 </select>
 {% when "multi" %}
-<input type="text" name="{{ f.key }}" value="{{ f.value }}" placeholder="lựa chọn 1, lựa chọn 2">
+<input type="text" name="{{ f.key }}" value="{{ f.value }}" placeholder="{{ "lựa chọn 1, lựa chọn 2"|tr }}">
 {% when "user" %}
 <select name="{{ f.key }}">
     <option value="">—</option>
@@ -26,7 +26,7 @@
 {% when "attachment" %}
 <div class="attach-field">
     {% if f.attachments.is_empty() %}
-    <p class="muted">Chưa gắn tệp nào.</p>
+    <p class="muted">{{ "Chưa gắn tệp nào."|tr }}</p>
     {% else %}
     <div class="file-chips">
         {% for a in f.attachments %}
@@ -36,15 +36,15 @@
     </div>
     {% endif %}
     <details class="menu">
-        <summary class="btn-ghost">Chọn tệp từ kho</summary>
+        <summary class="btn-ghost">{{ "Chọn tệp từ kho"|tr }}</summary>
         <div class="menu-body attach-picker">
             {% if f.file_options.is_empty() %}
-            <p class="muted">Kho tệp của bạn còn trống — hãy tải tệp lên ở trang Tệp trước.</p>
+            <p class="muted">{{ "Kho tệp của bạn còn trống — hãy tải tệp lên ở trang Tệp trước."|tr }}</p>
             {% else %}
             {% for o in f.file_options %}
             <label class="check-row"><input type="checkbox" name="{{ f.key }}" value="{{ o.0 }}" {% if o.2 %}checked{% endif %}> {{ o.1 }}</label>
             {% endfor %}
-            <p class="hint muted">Bỏ chọn hết để gỡ toàn bộ tệp đính kèm.</p>
+            <p class="hint muted">{{ "Bỏ chọn hết để gỡ toàn bộ tệp đính kèm."|tr }}</p>
             {% endif %}
         </div>
     </details>

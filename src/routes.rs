@@ -32,6 +32,7 @@ use crate::comments;
 use crate::csrf;
 use crate::error::AppError;
 use crate::export;
+use crate::i18n;
 use crate::imports;
 use crate::metrics;
 use crate::openapi;
@@ -77,6 +78,8 @@ pub fn router(state: AppState) -> Router {
         .route("/app/search", get(web_search::search_page))
         .route("/app/account", get(account))
         .route("/app/account/password", post(change_password))
+        // G12 — chọn ngôn ngữ giao diện của riêng người dùng.
+        .route("/app/account/language", post(set_language))
         // G8 — quản lý API token cá nhân trên trang tài khoản.
         .route("/app/account/tokens", post(api_tokens::token_create_submit))
         // G11 — thu hồi từng thiết bị từ danh sách phiên.
@@ -380,6 +383,12 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             csrf::csrf_guard,
         ))
+        // G12: chốt ngôn ngữ request (user > cookie > Accept-Language) —
+        // đặt task-local trước khi handler render template.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            lang_middleware,
+        ))
         // G11: rate limit phân tầng theo IP / người dùng, chạy trước CSRF
         // để hết trần không tốn truy vấn DB.
         .layer(axum::middleware::from_fn_with_state(
@@ -638,7 +647,82 @@ async fn api_token_guard(
     next.run(req).await
 }
 
-/// Healthcheck: phản ánh đúng trạng thái kết nối PostgreSQL.
+// ---------- G12: i18n middleware ----------
+
+/// Chốt ngôn ngữ cho request: preference người dùng > cookie `zb_lang` >
+/// Accept-Language. Gán task-local để mọi tầng phía dưới (handler, template,
+/// thông báo lỗi) đọc cùng một giá trị; đồng thời gắn lại cookie cho trình
+/// duyệt ghi nhớ khi nguồn chỉ là Accept-Language.
+async fn lang_middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let headers = req.headers().clone();
+    let cookie = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| {
+            c.split(';')
+                .find_map(|part| part.strip_prefix("zb_lang=").map(|v| v.trim().to_owned()))
+        });
+    let accept = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_owned());
+
+    // Preference từ phiên hiện tại (nếu đã đăng nhập).
+    let preferred = auth::session_user(&state.pool, &headers, &state.config)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|u| u.locale);
+
+    let lang = i18n::resolve(preferred.as_deref(), cookie.as_deref(), accept.as_deref());
+
+    let mut res = i18n::set_for_request(lang, next.run(req)).await;
+    // Ghi nhớ ngôn ngữ suy ra từ Accept-Language để các request sau khỏi đoán lại.
+    if cookie.is_none() && !matches!(lang, i18n::Lang::Vi) {
+        set_cookie(
+            &mut res,
+            &format!(
+                "zb_lang={}; Path=/; Max-Age=31536000; SameSite=Lax",
+                lang.code()
+            ),
+        );
+    }
+    res
+}
+
+// ---------- G12: chọn ngôn ngữ ----------
+
+#[derive(Deserialize)]
+struct LanguageForm {
+    lang: String,
+}
+
+/// Lưu preference ngôn ngữ của người dùng vào users.locale; đồng thời đồng bộ
+/// cookie để các trang công khai (đăng nhập, chia sẻ) cùng theo ngôn ngữ đó.
+async fn set_language(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Form(form): Form<LanguageForm>,
+) -> Result<Response, AppError> {
+    let lang = i18n::Lang::parse(&form.lang).unwrap_or_default();
+    sqlx::query("update users set locale = $1, updated_at = now() where id = $2")
+        .bind(lang.code())
+        .bind(current.user.id)
+        .execute(&state.pool)
+        .await?;
+    tracing::info!(user_id = %current.user.id, lang = lang.code(), "auth.language_set");
+
+    let mut res = Redirect::to("/app/account").into_response();
+    set_cookie(
+        &mut res,
+        &format!(
+            "zb_lang={}; Path=/; Max-Age=31536000; SameSite=Lax",
+            lang.code()
+        ),
+    );
+    Ok(res)
+}
+
 /// Gộp hai middleware nhẹ của G11: metric đếm request và header bảo mật —
 /// một lần duyệt response thay vì hai.
 async fn security_headers_with_metrics(req: Request, next: Next) -> Response {
@@ -755,7 +839,7 @@ async fn login_submit(
         return Ok(status_page(
             StatusCode::TOO_MANY_REQUESTS,
             LoginTemplate {
-                error: "Quá nhiều lần thử. Hãy đợi vài phút rồi đăng nhập lại.".into(),
+                error: i18n::tr("Quá nhiều lần thử. Hãy đợi vài phút rồi đăng nhập lại."),
             },
         ));
     }
@@ -780,7 +864,7 @@ async fn login_submit(
             ip.as_deref(),
         )
         .await?;
-        return Ok(login_error("Thông tin đăng nhập không đúng."));
+        return Ok(login_error(&i18n::tr("Thông tin đăng nhập không đúng.")));
     };
 
     if !auth::verify_password(&form.password, &user.password_hash) {
@@ -793,7 +877,7 @@ async fn login_submit(
             ip.as_deref(),
         )
         .await?;
-        return Ok(login_error("Thông tin đăng nhập không đúng."));
+        return Ok(login_error(&i18n::tr("Thông tin đăng nhập không đúng.")));
     }
 
     let agent = headers
@@ -876,7 +960,7 @@ async fn register_submit(
         return Ok(status_page(
             StatusCode::TOO_MANY_REQUESTS,
             RegisterTemplate {
-                error: "Quá nhiều lần thử. Hãy đợi vài phút rồi đăng ký lại.".into(),
+                error: i18n::tr("Quá nhiều lần thử. Hãy đợi vài phút rồi đăng ký lại."),
                 username: String::new(),
                 email: String::new(),
             },
@@ -906,10 +990,10 @@ async fn register_submit(
 
     // Thông báo thân thiện trước; unique index trong DB vẫn là rào cản cuối cùng.
     if username_taken(&state.pool, &username).await? {
-        return Ok(redisplay("Tên người dùng đã được sử dụng.".into()));
+        return Ok(redisplay(i18n::tr("Tên người dùng đã được sử dụng.")));
     }
     if email_taken(&state.pool, &email).await? {
-        return Ok(redisplay("Email đã được sử dụng.".into()));
+        return Ok(redisplay(i18n::tr("Email đã được sử dụng.")));
     }
 
     let hash = auth::hash_password(&form.password)?;
@@ -1098,16 +1182,16 @@ pub async fn account_page_with_token(
                 name: t.name,
                 prefix: t.prefix,
                 scope_label: if write {
-                    "đọc + ghi".into()
+                    i18n::tr("đọc + ghi")
                 } else {
-                    "chỉ đọc".into()
+                    i18n::tr("chỉ đọc")
                 },
                 created: fmt_time(t.created_at),
                 last_used: t.last_used_at.map(fmt_time).unwrap_or_else(|| "—".into()),
                 expires: t
                     .expires_at
                     .map(fmt_time)
-                    .unwrap_or_else(|| "không hết hạn".into()),
+                    .unwrap_or_else(|| i18n::tr("không hết hạn")),
                 expiring: t
                     .expires_at
                     .is_some_and(|e| e - chrono::Utc::now() < chrono::Duration::days(7)),
@@ -1244,6 +1328,7 @@ struct MemberRow {
     display_name: String,
     is_active: bool,
     role_key: String,
+    #[allow(dead_code)]
     role_name: String,
     last_login_at: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -1348,7 +1433,7 @@ async fn invite_submit(
         return redisplay(msg.to_owned()).await;
     }
     let Some(role_id) = role_id_by_key(&state.pool, &form.role).await? else {
-        return redisplay("Vai không hợp lệ.".into()).await;
+        return redisplay(i18n::tr("Vai không hợp lệ.")).await;
     };
     // Chỉ owner được tạo lời mời với vai owner — chặn ở cả handler, không chỉ ở UI.
     if form.role == ROLE_OWNER && actor_role != ROLE_OWNER {
@@ -1657,6 +1742,7 @@ struct InviteRow {
     email: String,
     role_id: Uuid,
     role_key: String,
+    #[allow(dead_code)]
     role_name: String,
     expires_at: chrono::DateTime<chrono::Utc>,
     used_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -1731,7 +1817,7 @@ async fn invite_page(
         token,
         csrf,
         invite_email: row.email,
-        role_name: row.role_name,
+        role_key: row.role_key,
         logged_in,
         email_mismatch,
         error: String::new(),
@@ -1753,7 +1839,7 @@ async fn invite_register_submit(
             token: token.clone(),
             csrf: String::new(),
             invite_email: row.email.clone(),
-            role_name: row.role_name.clone(),
+            role_key: row.role_key.clone(),
             logged_in: false,
             email_mismatch: false,
             error,
@@ -1802,7 +1888,7 @@ async fn invite_register_submit(
     if username_taken(&state.pool, &username).await? {
         return Ok(redisplay(
             row,
-            "Tên người dùng đã được sử dụng.".into(),
+            i18n::tr("Tên người dùng đã được sử dụng."),
             username,
         ));
     }
@@ -2085,11 +2171,12 @@ fn user_view(current: &CurrentUser) -> UserView {
         role_name: u
             .role_name
             .clone()
-            .unwrap_or_else(|| "Thành viên".to_owned()),
+            .unwrap_or_else(|| i18n::tr("Thành viên")),
         role_key: u.role_key.clone().unwrap_or_else(|| "member".to_owned()),
         can_manage_members: current.can(authz::MEMBER_MANAGE),
         can_read_audit: current.can(authz::AUDIT_READ),
         csrf: current.user.csrf_secret.clone(),
+        locale: current.user.locale.clone().unwrap_or_else(|| "vi".into()),
     }
 }
 
@@ -2115,7 +2202,7 @@ struct SessionListRow {
 /// Best-effort — chuỗi lạ trả về nguyên bản đã cắt ngắn.
 fn device_label(ua: &str) -> String {
     if ua.trim().is_empty() {
-        return "Không rõ".into();
+        return i18n::tr("Không rõ");
     }
     let browser = if ua.contains("Edg/") {
         "Edge"
@@ -2129,8 +2216,9 @@ fn device_label(ua: &str) -> String {
         "Safari"
     } else if let Some(rest) = ua.split_once(' ').map(|(_, r)| r) {
         // client không phải trình duyệt: lấy token đầu làm tên (curl, script…)
-        return format!("Ứng dụng · {}", truncate(rest, 30));
+        return format!("{} · {}", i18n::tr("Ứng dụng"), truncate(rest, 30));
     } else {
+        // Trình duyệt lạ không nhận diện được tên.
         "Trình duyệt"
     };
     let os = if ua.contains("Windows NT 10") || ua.contains("Windows NT 11") {
@@ -2148,7 +2236,7 @@ fn device_label(ua: &str) -> String {
     } else {
         "Nền tảng khác"
     };
-    format!("{browser} · {os}")
+    format!("{} · {}", i18n::tr(browser), i18n::tr(os))
 }
 
 async fn count_users(pool: &sqlx::PgPool) -> Result<i64, AppError> {

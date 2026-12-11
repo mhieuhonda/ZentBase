@@ -4,38 +4,38 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Nhật ký kiểm tra</h1>
-    <p class="muted">Ai làm gì, với đối tượng nào, khi nào và từ đâu — chỉ người có quyền mới xem được.</p>
+    <h1>{{ "Nhật ký kiểm tra"|tr }}</h1>
+    <p class="muted">{{ "Ai làm gì, với đối tượng nào, khi nào và từ đâu — chỉ người có quyền mới xem được."|tr }}</p>
 </div>
 
 <section class="card pad">
     <form method="get" action="/app/admin/audit" class="filter-bar">
-        <label>Người dùng
+        <label>{{ "Người dùng"|tr }}
             <select name="user">
-                <option value="all"{% if filter_user == "all" %} selected{% endif %}>Tất cả</option>
+                <option value="{{ "all"|tr }}"{% if filter_user == "all" %} selected{% endif %}>{{ "Tất cả"|tr }}</option>
                 {% for u in users %}
                 <option value="{{ u.id }}"{% if filter_user == u.id %} selected{% endif %}>{{ u.username }}</option>
                 {% endfor %}
             </select>
         </label>
-        <label>Hành động
+        <label>{{ "Hành động"|tr }}
             <select name="action">
-                <option value="all"{% if filter_action == "all" %} selected{% endif %}>Tất cả</option>
+                <option value="{{ "all"|tr }}"{% if filter_action == "all" %} selected{% endif %}>{{ "Tất cả"|tr }}</option>
                 {% for a in actions %}
                 <option value="{{ a.0 }}"{% if filter_action == a.0 %} selected{% endif %}>{{ a.1 }}</option>
                 {% endfor %}
             </select>
         </label>
-        <button type="submit" class="btn-ghost">Lọc</button>
+        <button type="submit" class="btn-ghost">{{ "Lọc"|tr }}</button>
     </form>
 
     {% if entries.is_empty() %}
-    <p class="muted">Không có bản ghi nào khớp bộ lọc.</p>
+    <p class="muted">{{ "Không có bản ghi nào khớp bộ lọc."|tr }}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Thời gian</th><th>Ai</th><th>Hành động</th><th>Đối tượng</th><th>IP</th><th>Chi tiết</th></tr>
+                <tr><th>{{ "Thời gian"|tr }}</th><th>{{ "Ai"|tr }}</th><th>{{ "Hành động"|tr }}</th><th>{{ "Đối tượng"|tr }}</th><th>{{ "IP"|tr }}</th><th>{{ "Chi tiết"|tr }}</th></tr>
             </thead>
             <tbody>
                 {% for e in entries %}
@@ -53,7 +53,7 @@
     </div>
     {% match next_cursor %}
     {% when Some with (cursor) %}
-    <a class="btn-ghost" href="/app/admin/audit?user={{ filter_user }}&amp;action={{ filter_action }}&amp;before={{ cursor }}">Bản ghi cũ hơn →</a>
+    <a class="btn-ghost" href="/app/admin/audit?user={{ filter_user }}&amp;action={{ filter_action }}&amp;before={{ cursor }}">{{ "Bản ghi cũ hơn →"|tr }}</a>
     {% when None %}
     {% endmatch %}
     {% endif %}

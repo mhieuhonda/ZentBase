@@ -10,16 +10,16 @@
         <span class="wordmark">ZentBase</span>
     </a>
     <section class="login-card">
-        <h1>Nội dung được bảo vệ bằng mật khẩu</h1>
-        <p class="muted">Nhập mật khẩu để mở link chia sẻ.</p>
+        <h1>{{ "Nội dung được bảo vệ bằng mật khẩu"|tr }}</h1>
+        <p class="muted">{{ "Nhập mật khẩu để mở link chia sẻ."|tr }}</p>
         {% if !error.is_empty() %}
         <p class="error">{{ error }}</p>
         {% endif %}
         <form method="post" action="/f/{{ token }}" class="form">
-            <label>Mật khẩu
+            <label>{{ "Mật khẩu"|tr }}
                 <input type="password" name="password" required autofocus autocomplete="current-password">
             </label>
-            <button type="submit" class="btn-primary">Mở</button>
+            <button type="submit" class="btn-primary">{{ "Mở"|tr }}</button>
         </form>
     </section>
 </div>
@@ -44,7 +44,7 @@
     {% if v.is_file %}
     <p>
         <a class="btn-ghost" href="{{ v.download_url }}{% if !v.download_only %}?disposition=inline{% endif %}"
-           {% if v.download_only %}download{% endif %}>Tải xuống</a>
+           {% if v.download_only %}download{% endif %}>{{ "Tải xuống"|tr }}</a>
     </p>
     {% if !v.download_only %}
     {% if v.kind == "image" %}
@@ -54,14 +54,14 @@
     {% else if v.kind == "text" %}
     {% match v.text_content %}
     {% when Some with (t) %}<pre class="preview-text">{{ t }}</pre>
-    {% when None %}<p class="muted">Không đọc được nội dung.</p>
+    {% when None %}<p class="muted">{{ "Không đọc được nội dung."|tr }}</p>
     {% endmatch %}
     {% endif %}
     {% else %}
-    <p class="muted">Chủ tệp chỉ cho phép tải xuống.</p>
+    <p class="muted">{{ "Chủ tệp chỉ cho phép tải xuống."|tr }}</p>
     {% endif %}
     {% else %}
-    <nav class="breadcrumbs" aria-label="Đường dẫn trong thư mục chia sẻ">
+    <nav class="breadcrumbs" aria-label="{{ "Đường dẫn trong thư mục chia sẻ"|tr }}">
         {% for b in v.breadcrumbs %}
         {% if !loop.first %}<span aria-hidden="true">/</span>{% endif %}
         <a href="/f/{{ token }}?folder={{ b.id }}">{{ b.name }}</a>
@@ -70,7 +70,7 @@
 
     {% if !v.folders.is_empty() %}
     <section class="card pad">
-        <h2>Thư mục</h2>
+        <h2>{{ "Thư mục"|tr }}</h2>
         <div class="share-folders">
             {% for f in v.folders %}
             <a class="folder-link" href="/f/{{ token }}?folder={{ f.id }}">📁 {{ f.name }}</a>
@@ -80,13 +80,13 @@
     {% endif %}
 
     <section class="card pad">
-        <h2>Tệp</h2>
+        <h2>{{ "Tệp"|tr }}</h2>
         {% if v.files.is_empty() %}
-        <p class="muted">Chưa có tệp nào trong thư mục này.</p>
+        <p class="muted">{{ "Chưa có tệp nào trong thư mục này."|tr }}</p>
         {% else %}
         <div class="table-wrap">
             <table class="table">
-                <thead><tr><th>Tên</th><th>Dung lượng</th><th></th></tr></thead>
+                <thead><tr><th>{{ "Tên"|tr }}</th><th>{{ "Dung lượng"|tr }}</th><th></th></tr></thead>
                 <tbody>
                     {% for f in v.files %}
                     <tr>
@@ -95,7 +95,7 @@
                             {{ f.name }}
                         </td>
                         <td class="muted">{{ f.size }}</td>
-                        <td><a class="linklike" href="/f/{{ token }}/download?file={{ f.id }}">Tải xuống</a></td>
+                        <td><a class="linklike" href="/f/{{ token }}/download?file={{ f.id }}">{{ "Tải xuống"|tr }}</a></td>
                     </tr>
                     {% endfor %}
                 </tbody>

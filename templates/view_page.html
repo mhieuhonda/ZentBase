@@ -13,7 +13,7 @@
         <a class="btn-ghost" href="/app/bases/{{ v.base_id }}">← {{ v.base_name }}</a>
         {% if !v.read_only %}
         {% if v.trashed %}
-        <a class="btn-ghost" href="/app/views/{{ v.view_id }}">Bản ghi đang sống</a>
+        <a class="btn-ghost" href="/app/views/{{ v.view_id }}">{{ "Bản ghi đang sống"|tr }}</a>
         {% else %}
         <a class="btn-ghost" href="/app/views/{{ v.view_id }}?trash=1">Thùng rác ({{ v.trashed_count }})</a>
         {% endif %}
@@ -31,43 +31,43 @@
 <p class="error">{{ v.error }}</p>
 {% endif %}
 {% if v.ok == "created" %}
-<p class="note">Đã ghi bản ghi mới.</p>
+<p class="note">{{ "Đã ghi bản ghi mới."|tr }}</p>
 {% endif %}
 {% match v.share_link %}
 {% when Some with (l) %}
-<p class="note">Link chia sẻ chỉ hiển thị một lần — hãy lưu lại: <code>{{ l }}</code></p>
+<p class="note">{{ "Link chia sẻ chỉ hiển thị một lần — hãy lưu lại:"|tr }} <code>{{ l }}</code></p>
 {% when None %}
 {% endmatch %}
 
 {% if !v.read_only %}
-<nav class="view-tabs" aria-label="Dạng xem của bảng">
+<nav class="view-tabs" aria-label="{{ "Dạng xem của bảng"|tr }}">
     {% for t in v.views %}
     <a class="view-tab {% if t.active %}active{% endif %}" href="/app/views/{{ t.id }}">{{ t.name }}<span class="muted tab-type">{{ t.type_label }}</span></a>
     {% endfor %}
     {% if v.can_edit %}
     <form method="post" action="/app/tables/{{ v.table_id }}/views" class="view-new">
-        <select name="view_type" aria-label="Kiểu dạng xem">
-            <option value="grid">Lưới</option>
-            <option value="kanban">Kanban</option>
-            <option value="gallery">Thư viện</option>
-            <option value="calendar">Lịch</option>
-            <option value="form">Biểu mẫu</option>
+        <select name="view_type" aria-label="{{ "Kiểu dạng xem"|tr }}">
+            <option value="{{ "grid"|tr }}">{{ "Lưới"|tr }}</option>
+            <option value="{{ "kanban"|tr }}">{{ "Kanban"|tr }}</option>
+            <option value="{{ "gallery"|tr }}">{{ "Thư viện"|tr }}</option>
+            <option value="{{ "calendar"|tr }}">{{ "Lịch"|tr }}</option>
+            <option value="{{ "form"|tr }}">{{ "Biểu mẫu"|tr }}</option>
         </select>
-        <input type="text" name="name" placeholder="Tên dạng xem" maxlength="80" required>
-        <button type="submit" class="btn-ghost">＋ Thêm</button>
+        <input type="text" name="name" placeholder="{{ "Tên dạng xem"|tr }}" maxlength="80" required>
+        <button type="submit" class="btn-ghost">{{ "＋ Thêm"|tr }}</button>
     {% include "csrf_field.html" %}</form>
     {% endif %}
 </nav>
 
 <div class="view-toolbar">
     {% if v.can_edit && (!v.is_locked || v.can_admin) %}
-    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/config">Cấu hình</a>
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/config">{{ "Cấu hình"|tr }}</a>
     {% endif %}
-    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/display">Hiển thị</a>
-    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/export.csv">Xuất CSV</a>
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/display">{{ "Hiển thị"|tr }}</a>
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/export.csv">{{ "Xuất CSV"|tr }}</a>
     {% if v.can_edit && v.view_type != "form" %}
     <a class="btn-ghost" href="/app/views/{{ v.view_id }}/records/new/panel"
-       hx-get="/app/views/{{ v.view_id }}/records/new/panel" hx-target="#panel-host" hx-swap="innerHTML">＋ Bản ghi</a>
+       hx-get="/app/views/{{ v.view_id }}/records/new/panel" hx-target="#panel-host" hx-swap="innerHTML">{{ "＋ Bản ghi"|tr }}</a>
     {% endif %}
     {% if v.can_share %}
     <form method="post" action="/app/views/{{ v.view_id }}/share" class="inline-form">
@@ -80,10 +80,10 @@
     {% include "csrf_field.html" %}</form>
     {% endif %}
     {% if v.is_locked %}
-    <span class="badge" title="Cấu hình dạng xem đã khóa, chỉ quản trị viên được sửa">Khóa cấu hình</span>
+    <span class="badge" title="{{ "Cấu hình dạng xem đã khóa, chỉ quản trị viên được sửa"|tr }}">{{ "Khóa cấu hình"|tr }}</span>
     {% endif %}
     {% if v.shared %}
-    <span class="badge badge-accent" title="Dạng xem này có link công khai chỉ đọc">Đang chia sẻ</span>
+    <span class="badge badge-accent" title="{{ "Dạng xem này có link công khai chỉ đọc"|tr }}">{{ "Đang chia sẻ"|tr }}</span>
     {% endif %}
 </div>
 

@@ -134,6 +134,8 @@ pub struct SessionUserRow {
     /// Vai toàn cục có thứ bậc cao nhất của người dùng (owner > admin > member > viewer).
     pub role_key: Option<String>,
     pub role_name: Option<String>,
+    /// Ngôn ngữ giao diện ưu tiên của người dùng (G12); null / lạ về VI.
+    pub locale: Option<String>,
 }
 
 /// Tra cứu phiên còn hiệu lực từ token cookie; đồng thời gia hạn trượt khi gần
@@ -150,6 +152,7 @@ pub async fn session_user(
     let row = sqlx::query_as::<_, SessionUserRow>(
         "select u.id, u.username, u.email, u.display_name, u.is_bootstrap_admin,
                 s.id as session_id, s.expires_at, s.csrf_secret, s.last_seen_at,
+                u.locale,
                 r.key as role_key, r.name as role_name
          from sessions s
          join users u on u.id = s.user_id
@@ -246,6 +249,7 @@ pub async fn resolve_api_token(pool: &PgPool, token: &str) -> anyhow::Result<Opt
                 '00000000-0000-0000-0000-000000000000'::uuid as session_id,
                 now() + interval '1 day' as expires_at,
                 '' as csrf_secret, now() as last_seen_at,
+                u.locale,
                 r.key as role_key, r.name as role_name
          from users u
          left join lateral (

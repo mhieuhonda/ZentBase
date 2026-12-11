@@ -99,7 +99,7 @@ pub async fn create_base_submit(
         return Ok(render_bases(
             &state,
             &current,
-            "Bạn không có quyền tạo base.".into(),
+            crate::i18n::tr("Bạn không có quyền tạo base."),
             String::new(),
             None,
         )
@@ -111,7 +111,7 @@ pub async fn create_base_submit(
         return Ok(render_bases(
             &state,
             &current,
-            "Tên base cần 1–80 ký tự.".into(),
+            crate::i18n::tr("Tên base cần 1–80 ký tự."),
             String::new(),
             None,
         )
@@ -553,6 +553,7 @@ fn user_view(current: &CurrentUser) -> UserView {
         can_manage_members: current.can(crate::authz::MEMBER_MANAGE),
         can_read_audit: current.can(crate::authz::AUDIT_READ),
         csrf: current.user.csrf_secret.clone(),
+        locale: current.user.locale.clone().unwrap_or_else(|| "vi".into()),
     }
 }
 

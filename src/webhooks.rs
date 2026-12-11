@@ -612,6 +612,7 @@ fn user_view(current: &CurrentUser) -> UserView {
         can_manage_members: current.can(crate::authz::MEMBER_MANAGE),
         can_read_audit: current.can(crate::authz::AUDIT_READ),
         csrf: current.user.csrf_secret.clone(),
+        locale: current.user.locale.clone().unwrap_or_else(|| "vi".into()),
     }
 }
 

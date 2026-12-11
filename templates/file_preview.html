@@ -6,14 +6,14 @@
 <div class="page-head">
     <h1>{{ name }}</h1>
     <p class="muted">{{ size }} · {{ content_type }} · cập nhật {{ updated }} · sha256 <code>{{ checksum }}</code>
-        {% if is_trashed %}· <span class="badge">đang ở thùng rác</span>{% endif %}
+        {% if is_trashed %}· <span class="badge">{{ "đang ở thùng rác"|tr }}</span>{% endif %}
     </p>
-    <p><a class="btn-ghost" href="/app/files?folder={{ folder }}">← Về kho tệp</a></p>
+    <p><a class="btn-ghost" href="/app/files?folder={{ folder }}">{{ "← Về kho tệp"|tr }}</a></p>
 </div>
 
 {% match share_link %}
 {% when Some with (l) %}
-<p class="note">Link chia sẻ chỉ hiện một lần — hãy lưu lại: <code>{{ l }}</code></p>
+<p class="note">{{ "Link chia sẻ chỉ hiện một lần — hãy lưu lại:"|tr }} <code>{{ l }}</code></p>
 {% when None %}
 {% endmatch %}
 {% if !error.is_empty() %}
@@ -21,39 +21,39 @@
 {% endif %}
 
 <div class="view-toolbar">
-    <a class="btn-ghost" href="/app/files/{{ id }}/download">Tải xuống</a>
-    <a class="btn-ghost" href="/app/files/{{ id }}/raw" target="_blank">Mở thô</a>
+    <a class="btn-ghost" href="/app/files/{{ id }}/download">{{ "Tải xuống"|tr }}</a>
+    <a class="btn-ghost" href="/app/files/{{ id }}/raw" target="_blank">{{ "Mở thô"|tr }}</a>
     {% if can_upload %}
     <details class="menu">
-        <summary class="btn-ghost">Thao tác</summary>
+        <summary class="btn-ghost">{{ "Thao tác"|tr }}</summary>
         <div class="menu-body">
             <form method="post" action="/app/files/{{ id }}/rename">
                 <input type="text" name="name" value="{{ name }}" maxlength="180" required>
-                <button type="submit" class="linklike">Đổi tên</button>
+                <button type="submit" class="linklike">{{ "Đổi tên"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/move">
-                <select name="folder" aria-label="Dời đến">
+                <select name="folder" aria-label="{{ "Dời đến"|tr }}">
                     {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                 </select>
-                <button type="submit" class="linklike">Di chuyển</button>
+                <button type="submit" class="linklike">{{ "Di chuyển"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/copy">
-                <select name="folder" aria-label="Sao chép đến">
+                <select name="folder" aria-label="{{ "Sao chép đến"|tr }}">
                     {% for o in folder_options %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
                 </select>
-                <button type="submit" class="linklike">Sao chép</button>
+                <button type="submit" class="linklike">{{ "Sao chép"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             {% if is_trashed %}
             <form method="post" action="/app/files/{{ id }}/restore">
-                <button type="submit" class="linklike">Khôi phục từ thùng rác</button>
+                <button type="submit" class="linklike">{{ "Khôi phục từ thùng rác"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/purge"
-                  data-confirm="Xoá vĩnh viễn tệp này?">
-                <button type="submit" class="linklike danger">Xoá hẳn</button>
+                  data-confirm="{{ "Xoá vĩnh viễn tệp này?"|tr }}">
+                <button type="submit" class="linklike danger">{{ "Xoá hẳn"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             {% else %}
             <form method="post" action="/app/files/{{ id }}/trash">
-                <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
+                <button type="submit" class="linklike danger">{{ "Bỏ vào thùng rác"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             {% endif %}
         </div>
@@ -62,9 +62,9 @@
 </div>
 
 <section class="card pad">
-    <h2>Xem trước</h2>
+    <h2>{{ "Xem trước"|tr }}</h2>
     {% if is_trashed %}
-    <p class="muted">Tệp đang ở trong thùng rác.</p>
+    <p class="muted">{{ "Tệp đang ở trong thùng rác."|tr }}</p>
     {% else if kind == "image" %}
     <div class="preview-image"><img src="/app/files/{{ id }}/raw" alt="{{ name }}"></div>
     {% else if kind == "pdf" %}
@@ -72,21 +72,21 @@
     {% else if kind == "text" %}
     {% match text_content %}
     {% when Some with (t) %}<pre class="preview-text">{{ t }}</pre>
-    {% when None %}<p class="muted">Không đọc được nội dung.</p>
+    {% when None %}<p class="muted">{{ "Không đọc được nội dung."|tr }}</p>
     {% endmatch %}
     {% else %}
-    <p class="muted">Không có bản xem trước cho loại tệp này — hãy tải xuống để mở.</p>
+    <p class="muted">{{ "Không có bản xem trước cho loại tệp này — hãy tải xuống để mở."|tr }}</p>
     {% endif %}
 </section>
 
 <section class="card pad">
-    <h2>Phiên bản</h2>
+    <h2>{{ "Phiên bản"|tr }}</h2>
     {% if versions.is_empty() %}
-    <p class="muted">Chưa có phiên bản nào.</p>
+    <p class="muted">{{ "Chưa có phiên bản nào."|tr }}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">
-            <thead><tr><th>Phiên bản</th><th>Dung lượng</th><th>Thời điểm</th><th></th></tr></thead>
+            <thead><tr><th>{{ "Phiên bản"|tr }}</th><th>{{ "Dung lượng"|tr }}</th><th>{{ "Thời điểm"|tr }}</th><th></th></tr></thead>
             <tbody>
                 {% for v in versions %}
                 <tr>
@@ -94,10 +94,10 @@
                     <td class="muted">{{ v.size }}</td>
                     <td class="muted">{{ v.updated }}</td>
                     <td class="cell-actions">
-                        <a class="linklike" href="/app/files/{{ id }}/download?version={{ v.version }}">Tải xuống</a>
+                        <a class="linklike" href="/app/files/{{ id }}/download?version={{ v.version }}">{{ "Tải xuống"|tr }}</a>
                         {% if can_upload && !v.is_current %}
                         <form method="post" action="/app/files/{{ id }}/versions/{{ v.version }}/restore" class="inline-form">
-                            <button type="submit" class="linklike">Khôi phục</button>
+                            <button type="submit" class="linklike">{{ "Khôi phục"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
@@ -110,11 +110,11 @@
 </section>
 
 <section class="card pad">
-    <h2>Chia sẻ bằng link</h2>
+    <h2>{{ "Chia sẻ bằng link"|tr }}</h2>
     {% if !shares.is_empty() %}
     <div class="table-wrap">
         <table class="table">
-            <thead><tr><th>Đối tượng</th><th>Hết hạn</th><th>Tuỳ chọn</th><th></th></tr></thead>
+            <thead><tr><th>{{ "Đối tượng"|tr }}</th><th>{{ "Hết hạn"|tr }}</th><th>{{ "Tuỳ chọn"|tr }}</th><th></th></tr></thead>
             <tbody>
                 {% for s in shares %}
                 <tr>
@@ -127,7 +127,7 @@
                     <td>
                         <form method="post" action="/app/shares/{{ s.id }}/revoke" class="inline-form">
                             <input type="hidden" name="back" value="/app/files/{{ id }}">
-                            <button type="submit" class="linklike danger">Thu hồi</button>
+                            <button type="submit" class="linklike danger">{{ "Thu hồi"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                     </td>
                 </tr>
@@ -138,24 +138,24 @@
     {% endif %}
     {% if can_share %}
     <form method="post" action="/app/files/{{ id }}/share" class="share-form">
-        <label class="filter-bar">Hết hạn sau (ngày, bỏ trống = không hết hạn)
+        <label class="filter-bar">{{ "Hết hạn sau (ngày, bỏ trống = không hết hạn)"|tr }}
             <input type="number" name="days" min="1" max="3650">
         </label>
-        <label class="filter-bar">Mật khẩu (tuỳ chọn)
+        <label class="filter-bar">{{ "Mật khẩu (tuỳ chọn)"|tr }}
             <input type="password" name="password" minlength="4" autocomplete="new-password">
         </label>
-        <label class="check-row"><input type="checkbox" name="download_only" value="1"> Chỉ cho phép tải xuống</label>
-        <button type="submit" class="btn-primary">Tạo link chia sẻ</button>
+        <label class="check-row"><input type="checkbox" name="download_only" value="{{ "1"|tr }}"> {{ "Chỉ cho phép tải xuống"|tr }}</label>
+        <button type="submit" class="btn-primary">{{ "Tạo link chia sẻ"|tr }}</button>
     {% include "csrf_field.html" %}</form>
     {% else %}
-    <p class="muted">Bạn không có quyền tạo link chia sẻ.</p>
+    <p class="muted">{{ "Bạn không có quyền tạo link chia sẻ."|tr }}</p>
     {% endif %}
 </section>
 
-<section class="card pad" aria-label="Bình luận về tệp">
+<section class="card pad" aria-label="{{ "Bình luận về tệp"|tr }}">
     <h2>Bình luận{% if comment_unread > 0 %} <span class="badge">{{ comment_unread }} mới</span>{% endif %}</h2>
     {% if comments.is_empty() %}
-    <p class="muted">Chưa có bình luận nào.</p>
+    <p class="muted">{{ "Chưa có bình luận nào."|tr }}</p>
     {% else %}
     <ul class="comment-list">
         {% for c in comments %}
@@ -164,7 +164,7 @@
                 {% if c.can_delete %}
                 <form method="post" action="/app/comments/{{ c.id }}/delete" class="inline-form">
                     <input type="hidden" name="back" value="/app/files/{{ id }}">
-                    <button type="submit" class="linklike danger">Xoá</button>
+                    <button type="submit" class="linklike danger">{{ "Xoá"|tr }}</button>
                 {% include "csrf_field.html" %}</form>
                 {% endif %}
             </div>
@@ -175,17 +175,17 @@
     {% endif %}
     <form class="form comment-form" method="post" action="/app/files/{{ id }}/comments">
         <input type="hidden" name="back" value="/app/files/{{ id }}">
-        <label>Nhập bình luận — dùng @tên_người_dùng để nhắc ai đó
+        <label>{{ "Nhập bình luận — dùng @tên_người_dùng để nhắc ai đó"|tr }}
             <textarea name="body" rows="2" maxlength="2000" required></textarea>
         </label>
-        <button type="submit" class="btn-primary">Gửi bình luận</button>
+        <button type="submit" class="btn-primary">{{ "Gửi bình luận"|tr }}</button>
     {% include "csrf_field.html" %}</form>
 </section>
 
-<section class="card pad" aria-label="Dòng thời gian tệp">
-    <h2>Dòng thời gian</h2>
+<section class="card pad" aria-label="{{ "Dòng thời gian tệp"|tr }}">
+    <h2>{{ "Dòng thời gian"|tr }}</h2>
     {% if timeline.is_empty() %}
-    <p class="muted">Chưa có thay đổi nào được ghi lại.</p>
+    <p class="muted">{{ "Chưa có thay đổi nào được ghi lại."|tr }}</p>
     {% else %}
     <ul class="timeline-list">
         {% for a in timeline %}

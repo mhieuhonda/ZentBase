@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ p.title }}</h1>
-    <p><a class="btn-ghost" href="{{ p.close_url }}">← Về dạng xem</a></p>
+    <p><a class="btn-ghost" href="{{ p.close_url }}">{{ "← Về dạng xem"|tr }}</a></p>
 </div>
 <section class="card pad">
     {% include "panel_body.html" %}

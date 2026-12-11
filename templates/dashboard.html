@@ -5,29 +5,29 @@
 {% block content %}
 <div class="page-head">
     <h1>Chào mừng, {{ user.name() }}!</h1>
-    <p class="muted">Không gian làm việc của bạn đang được xây dựng theo lộ trình.</p>
+    <p class="muted">{{ "Không gian làm việc của bạn đang được xây dựng theo lộ trình."|tr }}</p>
 </div>
 
 <div class="grid-cards">
     <a class="card pad card-link" href="/app/files">
-        <h2>Tệp</h2>
-        <p class="muted">Lưu trữ, tổ chức và chia sẻ tệp với nhóm.</p>
-        <span class="badge badge-accent">Mở kho tệp →</span>
+        <h2>{{ "Tệp"|tr }}</h2>
+        <p class="muted">{{ "Lưu trữ, tổ chức và chia sẻ tệp với nhóm."|tr }}</p>
+        <span class="badge badge-accent">{{ "Mở kho tệp →"|tr }}</span>
     </a>
     <a class="card pad card-link" href="/app/notes">
-        <h2>Ghi chú</h2>
-        <p class="muted">Markdown, tìm kiếm tức thì và chia sẻ theo link.</p>
-        <span class="badge badge-accent">Mở ghi chú →</span>
+        <h2>{{ "Ghi chú"|tr }}</h2>
+        <p class="muted">{{ "Markdown, tìm kiếm tức thì và chia sẻ theo link."|tr }}</p>
+        <span class="badge badge-accent">{{ "Mở ghi chú →"|tr }}</span>
     </a>
     <a class="card pad card-link" href="/app/calendar">
-        <h2>Lịch</h2>
-        <p class="muted">Sự kiện, lặp lại, khách mời qua link, iCal.</p>
-        <span class="badge badge-accent">Mở lịch →</span>
+        <h2>{{ "Lịch"|tr }}</h2>
+        <p class="muted">{{ "Sự kiện, lặp lại, khách mời qua link, iCal."|tr }}</p>
+        <span class="badge badge-accent">{{ "Mở lịch →"|tr }}</span>
     </a>
     <a class="card pad card-link" href="/app/photos">
-        <h2>Ảnh</h2>
-        <p class="muted">Thư viện tự động quét từ kho tệp, album chia sẻ chỉ đọc.</p>
-        <span class="badge badge-accent">Mở ảnh →</span>
+        <h2>{{ "Ảnh"|tr }}</h2>
+        <p class="muted">{{ "Thư viện tự động quét từ kho tệp, album chia sẻ chỉ đọc."|tr }}</p>
+        <span class="badge badge-accent">{{ "Mở ảnh →"|tr }}</span>
     </a>
 </div>
 {% endblock %}

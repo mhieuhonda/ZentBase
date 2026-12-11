@@ -1,5 +1,9 @@
 //! Các mẫu Askama dùng cho trang phía server và helper render dùng chung.
 
+// G12: filter dịch `|tr` cho mọi template — Askama resolve custom filter
+// qua đường dẫn `filters`; alias module i18n cho khớp (xem src/i18n.rs).
+use crate::i18n as filters;
+
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
@@ -155,7 +159,8 @@ pub struct InviteAcceptTemplate {
     /// Bí mật CSRF của phiên (rỗng khi chưa đăng nhập) — form chấp nhận dùng.
     pub csrf: String,
     pub invite_email: String,
-    pub role_name: String,
+    /// Key của vai — tên hiển thị dịch qua |rolename (G12).
+    pub role_key: String,
     pub logged_in: bool,
     /// Đã đăng nhập nhưng email không khớp email được mời → không hiện nút chấp nhận.
     pub email_mismatch: bool,
@@ -176,7 +181,8 @@ pub struct UserView {
     pub username: String,
     pub email: String,
     pub display_name: String,
-    /// Tên vai toàn cục (Chủ sở hữu / Quản trị viên / Thành viên / Người xem).
+    /// Tên vai theo VI (legacy G12 — template hiển thị qua |rolename từ role_key).
+    #[allow(dead_code)]
     pub role_name: String,
     /// Key của vai hiện tại (owner / admin / member / viewer) — dùng cho logic template.
     pub role_key: String,
@@ -184,6 +190,8 @@ pub struct UserView {
     pub can_read_audit: bool,
     /// Bí mật CSRF của phiên (G11) — mọi biểu mẫu mang qua csrf_field.html.
     pub csrf: String,
+    /// Ngôn ngữ giao diện đang chọn (G12): "vi" / "en".
+    pub locale: String,
 }
 
 impl UserView {
@@ -209,6 +217,8 @@ pub struct MemberView {
     pub display_name: String,
     pub email: String,
     pub role_key: String,
+    /// Legacy VI (G12) — template hiển thị qua |rolename từ role_key.
+    #[allow(dead_code)]
     pub role_name: String,
     pub is_owner: bool,
     pub is_active: bool,

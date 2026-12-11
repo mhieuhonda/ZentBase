@@ -7,7 +7,7 @@
 <tr data-record-id="{{ r.id }}">
     {% for c in r.cells %}
     {% if c.editable %}
-    <td class="cell editable" tabindex="0" title="Nhấn để sửa"
+    <td class="cell editable" tabindex="0" title="{{ "Nhấn để sửa"|tr }}"
         hx-get="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/cell/{{ c.key }}"
         hx-trigger="click" hx-target="this" hx-swap="outerHTML">{% match c.text %}{% when Some with (t) %}{{ t }}{% when None %}<span class="muted">—</span>{% endmatch %}</td>
     {% else %}
@@ -18,15 +18,15 @@
     <td class="cell-actions">
         <a class="linklike" href="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/panel"
            hx-get="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/panel"
-           hx-target="#panel-host" hx-swap="innerHTML">Chi tiết</a>
+           hx-target="#panel-host" hx-swap="innerHTML">{{ "Chi tiết"|tr }}</a>
         {% if v.grid_frag.can_edit %}
         {% if v.grid_frag.trashed %}
         <form method="post" action="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/restore" class="inline-form">
-            <button type="submit" class="linklike">Khôi phục</button>
+            <button type="submit" class="linklike">{{ "Khôi phục"|tr }}</button>
         <input type="hidden" name="zb_csrf" value="{{ v.grid_frag.csrf }}"></form>
         {% else %}
         <form method="post" action="/app/views/{{ v.grid_frag.view_id }}/records/{{ r.id }}/trash" class="inline-form">
-            <button type="submit" class="linklike">Xoá</button>
+            <button type="submit" class="linklike">{{ "Xoá"|tr }}</button>
         <input type="hidden" name="zb_csrf" value="{{ v.grid_frag.csrf }}"></form>
         {% endif %}
         {% endif %}

@@ -5,19 +5,19 @@
 {% block content %}
 <div class="page-head">
     <h1>Hiển thị: {{ view_name }}</h1>
-    <p class="muted">Cấu hình này chỉ áp cho riêng bạn — không ảnh hưởng người khác.</p>
-    <p><a class="btn-ghost" href="/app/views/{{ view_id }}">← Về dạng xem</a></p>
+    <p class="muted">{{ "Cấu hình này chỉ áp cho riêng bạn — không ảnh hưởng người khác."|tr }}</p>
+    <p><a class="btn-ghost" href="/app/views/{{ view_id }}">{{ "← Về dạng xem"|tr }}</a></p>
 </div>
 
 <form method="post" action="/app/views/{{ view_id }}/display" class="card pad">
-    <h2>Cột hiển thị</h2>
+    <h2>{{ "Cột hiển thị"|tr }}</h2>
     <div class="table-wrap">
         <table class="table">
-            <thead><tr><th>Ẩn cột</th><th>Trường</th><th>Độ rộng (px, 40–800)</th></tr></thead>
+            <thead><tr><th>{{ "Ẩn cột"|tr }}</th><th>{{ "Trường"|tr }}</th><th>{{ "Độ rộng (px, 40–800)"|tr }}</th></tr></thead>
             <tbody>
                 {% for f in fields %}
                 <tr>
-                    <td><input type="checkbox" name="hide_{{ f.key }}" value="1" {% if f.hidden %}checked{% endif %}></td>
+                    <td><input type="checkbox" name="hide_{{ f.key }}" value="{{ "1"|tr }}" {% if f.hidden %}checked{% endif %}></td>
                     <td>{{ f.name }}</td>
                     <td><input type="number" name="w_{{ f.key }}" value="{{ f.width }}" min="40" max="800" step="10"></td>
                 </tr>
@@ -26,15 +26,15 @@
         </table>
     </div>
 
-    <h2>Chiều cao hàng</h2>
-    <label class="filter-bar">Chiều cao hàng của lưới
+    <h2>{{ "Chiều cao hàng"|tr }}</h2>
+    <label class="filter-bar">{{ "Chiều cao hàng của lưới"|tr }}
         <select name="row_height">
-            <option value="compact" {% if row_height == "compact" %}selected{% endif %}>Gọn</option>
-            <option value="normal" {% if row_height == "normal" %}selected{% endif %}>Thường</option>
-            <option value="tall" {% if row_height == "tall" %}selected{% endif %}>Rộng</option>
+            <option value="{{ "compact"|tr }}" {% if row_height == "compact" %}selected{% endif %}>{{ "Gọn"|tr }}</option>
+            <option value="{{ "normal"|tr }}" {% if row_height == "normal" %}selected{% endif %}>{{ "Thường"|tr }}</option>
+            <option value="{{ "tall"|tr }}" {% if row_height == "tall" %}selected{% endif %}>{{ "Rộng"|tr }}</option>
         </select>
     </label>
 
-    <p><button type="submit" class="btn-primary">Lưu hiển thị</button></p>
+    <p><button type="submit" class="btn-primary">{{ "Lưu hiển thị"|tr }}</button></p>
 {% include "csrf_field.html" %}</form>
 {% endblock %}

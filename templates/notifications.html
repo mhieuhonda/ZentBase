@@ -4,13 +4,13 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Thông báo</h1>
-    <p class="muted">Các lần bạn được @nhắc trong bình luận của bản ghi và tệp.</p>
+    <h1>{{ "Thông báo"|tr }}</h1>
+    <p class="muted">{{ "Các lần bạn được @nhắc trong bình luận của bản ghi và tệp."|tr }}</p>
 </div>
 
 {% if items.is_empty() %}
 <section class="card pad">
-    <p class="muted">Chưa có thông báo nào.</p>
+    <p class="muted">{{ "Chưa có thông báo nào."|tr }}</p>
 </section>
 {% else %}
 <section class="card pad">
@@ -18,7 +18,7 @@
         {% for n in items %}
         <li class="notification{% if n.is_new %} is-new{% endif %}">
             <a href="{{ n.link }}">{{ n.body }}</a>
-            <span class="muted">· {{ n.time }}{% if n.is_new %} · <span class="badge">mới</span>{% endif %}</span>
+            <span class="muted">· {{ n.time }}{% if n.is_new %} · <span class="badge">{{ "mới"|tr }}</span>{% endif %}</span>
         </li>
         {% endfor %}
     </ul>
@@ -27,7 +27,7 @@
 
 {% if unread > 0 %}
 <form method="post" action="/app/notifications/read" class="inline-form pad-top">
-    <button type="submit" class="btn-ghost">Đánh dấu tất cả đã đọc</button>
+    <button type="submit" class="btn-ghost">{{ "Đánh dấu tất cả đã đọc"|tr }}</button>
 {% include "csrf_field.html" %}</form>
 {% endif %}
 {% endblock %}

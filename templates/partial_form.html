@@ -10,15 +10,15 @@
             {% include "field_input.html" %}
         </label>
         {% endfor %}
-        <button type="submit" class="btn-primary">Ghi lại</button>
+        <button type="submit" class="btn-primary">{{ "Ghi lại"|tr }}</button>
     </form>
     {% else %}
-    <p class="muted">Chưa chọn trường nhập — cấu hình trong phần cấu hình của dạng xem.</p>
+    <p class="muted">{{ "Chưa chọn trường nhập — cấu hình trong phần cấu hình của dạng xem."|tr }}</p>
     {% endif %}
 </section>
 {% if !v.form.latest.is_empty() %}
 <section class="card pad">
-    <h2>Bản ghi mới nhất</h2>
+    <h2>{{ "Bản ghi mới nhất"|tr }}</h2>
     <ul class="plain-list">
         {% for (label, time) in v.form.latest %}
         <li>{{ label }} <span class="muted">{{ time }}</span></li>

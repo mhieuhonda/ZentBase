@@ -61,6 +61,7 @@ fn user_view(current: &CurrentUser) -> UserView {
         can_manage_members: current.can(authz::MEMBER_MANAGE),
         can_read_audit: current.can(authz::AUDIT_READ),
         csrf: current.user.csrf_secret.clone(),
+        locale: current.user.locale.clone().unwrap_or_else(|| "vi".into()),
     }
 }
 
@@ -2033,7 +2034,7 @@ pub async fn record_panel_save(
                         record: &latest,
                         form: &form,
                     },
-                    "Bản ghi đã bị người khác sửa từ lúc bạn mở panel. Kiểm tra lại giá trị mới rồi lưu, hoặc chọn “Ghi đè thay đổi”.".into(),
+                    crate::i18n::tr("Bản ghi đã bị người khác sửa từ lúc bạn mở panel. Kiểm tra lại giá trị mới rồi lưu, hoặc chọn “Ghi đè thay đổi”."),
                     Default::default(),
                 )
                 .await?;
@@ -2168,7 +2169,7 @@ async fn new_panel_ctx(
         csrf: current.user.csrf_secret.clone(),
         view_id: view.id.to_string(),
         action_url: format!("/app/views/{}/records/new/panel", view.id),
-        title: "Thêm bản ghi".into(),
+        title: crate::i18n::tr("Thêm bản ghi"),
         fields: panel_fields_for(
             state,
             current.user.id,
@@ -2277,7 +2278,7 @@ pub async fn record_new_save(
                     String::new(),
                     (
                         "created".into(),
-                        "Đã tạo bản ghi. Đóng panel để thấy nó trong bảng.".into(),
+                        crate::i18n::tr("Đã tạo bản ghi. Đóng panel để thấy nó trong bảng."),
                     ),
                 )
                 .await?;

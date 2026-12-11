@@ -3,8 +3,8 @@
     {% when Some with (c) %}
     <a class="btn-ghost" href="/app/views/{{ f.view_id }}{% if f.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}"
        hx-get="/app/views/{{ f.view_id }}/rows{% if f.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}"
-       hx-target="#grid-body" hx-swap="beforeend">Tải thêm bản ghi</a>
+       hx-target="#grid-body" hx-swap="beforeend">{{ "Tải thêm bản ghi"|tr }}</a>
     {% when None %}
-    <span class="muted">Đã hiển thị hết.</span>
+    <span class="muted">{{ "Đã hiển thị hết."|tr }}</span>
     {% endmatch %}
 </div>

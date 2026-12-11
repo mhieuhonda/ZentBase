@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="{{ ""|langcode }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,27 +17,27 @@
         </a>
         <div class="topbar-actions">
             <form method="get" action="/app/search" class="topbar-search" role="search">
-                <input type="search" name="q" placeholder="Tìm mọi thứ…" aria-label="Tìm toàn cục">
-                <button type="submit" class="btn-ghost">Tìm</button>
+                <input type="search" name="q" placeholder="{{ "Tìm mọi thứ…"|tr }}" aria-label="{{ "Tìm toàn cục"|tr }}">
+                <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
             </form>
-            <nav class="topbar-nav" aria-label="Ứng dụng"><a href="/app/files">Tệp</a> <a href="/app/notes">Ghi chú</a> <a href="/app/calendar">Lịch</a> <a href="/app/photos">Ảnh</a> <a href="/app/webhooks">Webhook</a></nav>
-            <nav class="topbar-nav" aria-label="Thông báo">
-                <a href="/app/notifications" id="notif-bell">Thông báo</a>
+            <nav class="topbar-nav" aria-label="{{ "Ứng dụng"|tr }}"><a href="/app/files">{{ "Tệp"|tr }}</a> <a href="/app/notes">{{ "Ghi chú"|tr }}</a> <a href="/app/calendar">{{ "Lịch"|tr }}</a> <a href="/app/photos">{{ "Ảnh"|tr }}</a> <a href="/app/webhooks">{{ "Webhook"|tr }}</a></nav>
+            <nav class="topbar-nav" aria-label="{{ "Thông báo"|tr }}">
+                <a href="/app/notifications" id="notif-bell">{{ "Thông báo"|tr }}</a>
                 <span hx-get="/app/notifications/badge" hx-trigger="load" hx-swap="innerHTML"></span>
             </nav>
-            <span class="badge role-chip" title="Vai hiện tại của bạn">{{ user.role_name }}</span>
+            <span class="badge role-chip" title="{{ "Vai hiện tại của bạn"|tr }}">{{ user.role_key|rolename }}</span>
             {% if user.can_manage_members || user.can_read_audit %}
-            <nav class="topbar-nav" aria-label="Quản trị">
-                {% if user.can_manage_members %}<a href="/app/admin/members">Thành viên</a>{% endif %}
-                {% if user.can_read_audit %}<a href="/app/admin/audit">Nhật ký</a>{% endif %}
+            <nav class="topbar-nav" aria-label="{{ "Quản trị"|tr }}">
+                {% if user.can_manage_members %}<a href="/app/admin/members">{{ "Thành viên"|tr }}</a>{% endif %}
+                {% if user.can_read_audit %}<a href="/app/admin/audit">{{ "Nhật ký"|tr }}</a>{% endif %}
             </nav>
             {% endif %}
-            <a class="user-chip" href="/app/account" title="Tài khoản">
+            <a class="user-chip" href="/app/account" title="{{ "Tài khoản"|tr }}">
                 <span class="avatar" aria-hidden="true">{{ user.initial() }}</span>
                 <span class="user-name">{{ user.name() }}</span>
             </a>
             <form method="post" action="/logout" class="inline-form">
-                <button type="submit" class="linklike">Đăng xuất</button>
+                <button type="submit" class="linklike">{{ "Đăng xuất"|tr }}</button>
             {% include "csrf_field.html" %}</form>
         </div>
     </header>

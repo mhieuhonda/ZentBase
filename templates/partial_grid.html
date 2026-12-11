@@ -1,5 +1,5 @@
 {% if v.grid_frag.g.fields.is_empty() %}
-<p class="muted">Bảng chưa có trường nào để hiển thị.</p>
+<p class="muted">{{ "Bảng chưa có trường nào để hiển thị."|tr }}</p>
 {% else %}
 {% if v.grid_frag.g.rows.is_empty() %}
 <p class="muted">{% if v.trashed %}Thùng rác trống.{% else %}Chưa có bản ghi nào khớp bộ lọc.{% endif %}</p>
@@ -22,7 +22,7 @@
 <div id="load-more">
     <a class="btn-ghost" href="/app/views/{{ v.grid_frag.view_id }}{% if v.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}"
        hx-get="/app/views/{{ v.grid_frag.view_id }}/rows{% if v.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}"
-       hx-target="#grid-body" hx-swap="beforeend">Tải thêm bản ghi</a>
+       hx-target="#grid-body" hx-swap="beforeend">{{ "Tải thêm bản ghi"|tr }}</a>
 </div>
 {% when None %}
 {% endmatch %}

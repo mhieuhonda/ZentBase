@@ -1,15 +1,15 @@
 {% if v.calendar.needs_config %}
-<p class="note">Lịch cần chọn trường ngày (date / datetime) trong phần cấu hình.</p>
+<p class="note">{{ "Lịch cần chọn trường ngày (date / datetime) trong phần cấu hình."|tr }}</p>
 {% else %}
 <div class="cal-nav">
-    <a class="btn-ghost" href="/app/views/{{ v.view_id }}?month={{ v.calendar.prev_month }}">← Tháng trước</a>
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}?month={{ v.calendar.prev_month }}">{{ "← Tháng trước"|tr }}</a>
     <strong>{{ v.calendar.month_label }}</strong>
-    <a class="btn-ghost" href="/app/views/{{ v.view_id }}?month={{ v.calendar.next_month }}">Tháng sau →</a>
+    <a class="btn-ghost" href="/app/views/{{ v.view_id }}?month={{ v.calendar.next_month }}">{{ "Tháng sau →"|tr }}</a>
 </div>
 <div class="cal-wrap">
     <div class="cal-grid">
-        <div class="cal-weekday">T2</div><div class="cal-weekday">T3</div><div class="cal-weekday">T4</div>
-        <div class="cal-weekday">T5</div><div class="cal-weekday">T6</div><div class="cal-weekday">T7</div><div class="cal-weekday">CN</div>
+        <div class="cal-weekday">{{ "T2"|tr }}</div><div class="cal-weekday">{{ "T3"|tr }}</div><div class="cal-weekday">{{ "T4"|tr }}</div>
+        <div class="cal-weekday">{{ "T5"|tr }}</div><div class="cal-weekday">{{ "T6"|tr }}</div><div class="cal-weekday">{{ "T7"|tr }}</div><div class="cal-weekday">{{ "CN"|tr }}</div>
         {% for week in v.calendar.weeks %}
         {% for d in week %}
         <div class="cal-cell {% if !d.in_month %}out{% endif %}{% if d.is_today %} today{% endif %}">
@@ -30,7 +30,7 @@
 </div>
 {% if !v.calendar.undated.is_empty() %}
 <section class="card pad">
-    <h2>Chưa có ngày</h2>
+    <h2>{{ "Chưa có ngày"|tr }}</h2>
     <ul class="plain-list">
         {% for e in v.calendar.undated %}<li>{{ e.label }}</li>{% endfor %}
     </ul>

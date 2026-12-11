@@ -4,16 +4,16 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Thành viên</h1>
-    <p class="muted">Quản lý tài khoản, vai và lời mời vào hệ thống.</p>
+    <h1>{{ "Thành viên"|tr }}</h1>
+    <p class="muted">{{ "Quản lý tài khoản, vai và lời mời vào hệ thống."|tr }}</p>
 </div>
 
 {% if ok == "role_changed" %}
-<p class="note">Đã đổi vai của thành viên.</p>
+<p class="note">{{ "Đã đổi vai của thành viên."|tr }}</p>
 {% else if ok == "deactivated" %}
-<p class="note">Đã vô hiệu hoá thành viên và thu hồi mọi phiên đăng nhập của họ.</p>
+<p class="note">{{ "Đã vô hiệu hoá thành viên và thu hồi mọi phiên đăng nhập của họ."|tr }}</p>
 {% else if ok == "activated" %}
-<p class="note">Đã kích hoạt lại thành viên.</p>
+<p class="note">{{ "Đã kích hoạt lại thành viên."|tr }}</p>
 {% endif %}
 
 {% if !error.is_empty() %}
@@ -21,40 +21,40 @@
 {% endif %}
 
 <section class="card pad">
-    <h2>Mời thành viên mới</h2>
+    <h2>{{ "Mời thành viên mới"|tr }}</h2>
     <p class="hint muted">Tạo đường link mời an toàn — dùng được một lần, hết hạn sau {{ invite_ttl_hours }} giờ. Gửi link cho người được mời qua kênh riêng.</p>
     <form method="post" action="/app/admin/members" class="form">
-        <label>Email người được mời
-            <input type="email" name="email" required autocomplete="email" placeholder="nguoi-moi@congty.vn">
+        <label>{{ "Email người được mời"|tr }}
+            <input type="email" name="email" required autocomplete="email" placeholder="{{ "nguoi-moi@congty.vn"|tr }}">
         </label>
-        <label>Vai sẽ nhận
+        <label>{{ "Vai sẽ nhận"|tr }}
             <select name="role">
-                {% if user.role_key == "owner" %}<option value="owner">Chủ sở hữu</option>{% endif %}
-                <option value="admin">Quản trị viên</option>
-                <option value="member" selected>Thành viên</option>
-                <option value="viewer">Người xem</option>
+                {% if user.role_key == "owner" %}<option value="{{ "owner"|tr }}">{{ "Chủ sở hữu"|tr }}</option>{% endif %}
+                <option value="{{ "admin"|tr }}">{{ "Quản trị viên"|tr }}</option>
+                <option value="{{ "member"|tr }}" selected>{{ "Thành viên"|tr }}</option>
+                <option value="{{ "viewer"|tr }}">{{ "Người xem"|tr }}</option>
             </select>
         </label>
-        <button type="submit" class="btn-primary">Tạo đường link mời</button>
+        <button type="submit" class="btn-primary">{{ "Tạo đường link mời"|tr }}</button>
     {% include "csrf_field.html" %}</form>
 
     {% match invite_link %}
     {% when Some with (link) %}
     <div class="invite-link">
-        <span class="muted">Link mời cho <strong>{{ invite_email }}</strong>:</span>
+        <span class="muted">{{ "Link mời cho"|tr }} <strong>{{ invite_email }}</strong>:</span>
         <code>{{ link }}</code>
     </div>
-    <p class="hint muted">Hãy sao chép ngay — link không được hiển thị lại lần nữa.</p>
+    <p class="hint muted">{{ "Hãy sao chép ngay — link không được hiển thị lại lần nữa."|tr }}</p>
     {% when None %}
     {% endmatch %}
 </section>
 
 <section class="card pad">
-    <h2>Danh sách thành viên</h2>
+    <h2>{{ "Danh sách thành viên"|tr }}</h2>
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Thành viên</th><th>Vai</th><th>Trạng thái</th><th>Đăng nhập gần nhất</th><th>Hành động</th></tr>
+                <tr><th>{{ "Thành viên"|tr }}</th><th>{{ "Vai"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Đăng nhập gần nhất"|tr }}</th><th>{{ "Hành động"|tr }}</th></tr>
             </thead>
             <tbody>
                 {% for m in members %}
@@ -65,25 +65,25 @@
                     </td>
                     <td>
                         {% if m.is_owner %}
-                        <span class="badge badge-accent">{{ m.role_name }}</span>
+                        <span class="badge badge-accent">{{ m.role_key|rolename }}</span>
                         {% else %}
                         <form method="post" action="/app/admin/members/role" class="row-form">
                             <input type="hidden" name="user_id" value="{{ m.id }}">
                             <select name="role">
-                                {% if user.role_key == "owner" %}<option value="owner"{% if m.role_key == "owner" %} selected{% endif %}>Chủ sở hữu</option>{% endif %}
-                                <option value="admin"{% if m.role_key == "admin" %} selected{% endif %}>Quản trị viên</option>
-                                <option value="member"{% if m.role_key == "member" %} selected{% endif %}>Thành viên</option>
-                                <option value="viewer"{% if m.role_key == "viewer" %} selected{% endif %}>Người xem</option>
+                                {% if user.role_key == "owner" %}<option value="{{ "owner"|tr }}"{% if m.role_key == "owner" %} selected{% endif %}>{{ "Chủ sở hữu"|tr }}</option>{% endif %}
+                                <option value="{{ "admin"|tr }}"{% if m.role_key == "admin" %} selected{% endif %}>{{ "Quản trị viên"|tr }}</option>
+                                <option value="{{ "member"|tr }}"{% if m.role_key == "member" %} selected{% endif %}>{{ "Thành viên"|tr }}</option>
+                                <option value="{{ "viewer"|tr }}"{% if m.role_key == "viewer" %} selected{% endif %}>{{ "Người xem"|tr }}</option>
                             </select>
-                            <button type="submit" class="btn-ghost">Lưu</button>
+                            <button type="submit" class="btn-ghost">{{ "Lưu"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
                     <td>
                         {% if m.is_active %}
-                        <span class="badge badge-accent">Hoạt động</span>
+                        <span class="badge badge-accent">{{ "Hoạt động"|tr }}</span>
                         {% else %}
-                        <span class="badge">Đã vô hiệu</span>
+                        <span class="badge">{{ "Đã vô hiệu"|tr }}</span>
                         {% endif %}
                     </td>
                     <td>{{ m.last_login }}</td>
@@ -93,12 +93,12 @@
                         {% else if m.is_active %}
                         <form method="post" action="/app/admin/members/deactivate" class="inline-form">
                             <input type="hidden" name="user_id" value="{{ m.id }}">
-                            <button type="submit" class="btn-danger">Vô hiệu hoá</button>
+                            <button type="submit" class="btn-danger">{{ "Vô hiệu hoá"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         {% else %}
                         <form method="post" action="/app/admin/members/activate" class="inline-form">
                             <input type="hidden" name="user_id" value="{{ m.id }}">
-                            <button type="submit" class="btn-ghost">Kích hoạt lại</button>
+                            <button type="submit" class="btn-ghost">{{ "Kích hoạt lại"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>

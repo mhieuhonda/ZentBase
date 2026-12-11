@@ -6,7 +6,7 @@
         {% when "textarea" %}
         <textarea name="value" rows="2">{{ f.value }}</textarea>
         {% when "checkbox" %}
-        <label class="check-row"><input type="checkbox" name="value" value="true" {% if f.value == "true" %}checked{% endif %}> Có</label>
+        <label class="check-row"><input type="checkbox" name="value" value="{{ "true"|tr }}" {% if f.value == "true" %}checked{% endif %}> {{ "Có"|tr }}</label>
         {% when "select" %}
         <select name="value">
             <option value="">—</option>
@@ -18,9 +18,9 @@
             {% for u in f.user_options %}<option value="{{ u.0 }}" {% if u.2 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
         </select>
         {% when "multi" %}
-        <input type="text" name="value" value="{{ f.value }}" placeholder="lựa chọn 1, lựa chọn 2">
+        <input type="text" name="value" value="{{ f.value }}" placeholder="{{ "lựa chọn 1, lựa chọn 2"|tr }}">
         {% when "datetime" %}
-        <input type="text" name="value" value="{{ f.value }}" placeholder="2026-12-10T09:00:00Z">
+        <input type="text" name="value" value="{{ f.value }}" placeholder="{{ "2026-12-10T09:00:00Z"|tr }}">
         {% when "number" %}
         <input type="number" step="1" name="value" value="{{ f.value }}">
         {% when "decimal" %}
@@ -30,10 +30,10 @@
         {% when _ %}
         <input type="text" name="value" value="{{ f.value }}">
         {% endmatch %}
-        <button type="submit" class="linklike">Lưu</button>
+        <button type="submit" class="linklike">{{ "Lưu"|tr }}</button>
         <a class="linklike" href="/app/views/{{ view_id }}"
            hx-get="/app/views/{{ view_id }}/records/{{ record_id }}/cell/{{ f.key }}?display=1"
-           hx-target="closest td" hx-swap="outerHTML">Huỷ</a>
+           hx-target="closest td" hx-swap="outerHTML">{{ "Huỷ"|tr }}</a>
     <input type="hidden" name="zb_csrf" value="{{ csrf }}"></form>
     {% if !error.is_empty() %}
     <p class="error">{{ error }}</p>

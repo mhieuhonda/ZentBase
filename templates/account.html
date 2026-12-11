@@ -4,77 +4,91 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Tài khoản</h1>
-    <p class="muted">Thông tin đăng nhập và các phiên đang hoạt động.</p>
+    <h1>{{ "Tài khoản"|tr }}</h1>
+    <p class="muted">{{ "Thông tin đăng nhập và các phiên đang hoạt động."|tr }}</p>
 </div>
 
 {% if ok == "password_changed" %}
-<p class="note">Đã đổi mật khẩu. Mọi phiên khác đã bị đăng xuất.</p>
+<p class="note">{{ "Đã đổi mật khẩu. Mọi phiên khác đã bị đăng xuất."|tr }}</p>
 {% else if ok == "session_revoked" %}
-<p class="note">Đã thu hồi phiên của thiết bị đó.</p>
+<p class="note">{{ "Đã thu hồi phiên của thiết bị đó."|tr }}</p>
 {% endif %}
 {% if err == "wrong_current" %}
-<p class="error">Mật khẩu hiện tại không đúng.</p>
+<p class="error">{{ "Mật khẩu hiện tại không đúng."|tr }}</p>
 {% else if err == "weak" %}
-<p class="error">Mật khẩu mới chưa đạt chính sách: ít nhất 10 ký tự và tránh mật khẩu phổ biến.</p>
+<p class="error">{{ "Mật khẩu mới chưa đạt chính sách: ít nhất 10 ký tự và tránh mật khẩu phổ biến."|tr }}</p>
 {% else if err == "mismatch" %}
-<p class="error">Mật khẩu mới và ô xác nhận không khớp.</p>
+<p class="error">{{ "Mật khẩu mới và ô xác nhận không khớp."|tr }}</p>
 {% else if err == "limited" %}
-<p class="error">Quá nhiều lần thử. Hãy đợi vài phút rồi thử lại.</p>
+<p class="error">{{ "Quá nhiều lần thử. Hãy đợi vài phút rồi thử lại."|tr }}</p>
 {% endif %}
 
 <section class="card pad">
-    <h2>Thông tin</h2>
+    <h2>{{ "Thông tin"|tr }}</h2>
     <dl class="kv">
-        <div><dt>Tên người dùng</dt><dd>{{ user.username }}</dd></div>
-        <div><dt>Email</dt><dd>{{ user.email }}</dd></div>
-        <div><dt>Vai trò</dt><dd>{{ user.role_name }}</dd></div>
+        <div><dt>{{ "Tên người dùng"|tr }}</dt><dd>{{ user.username }}</dd></div>
+        <div><dt>{{ "Email"|tr }}</dt><dd>{{ user.email }}</dd></div>
+        <div><dt>{{ "Vai trò"|tr }}</dt><dd>{{ user.role_key|rolename }}</dd></div>
     </dl>
 </section>
 
 <section class="card pad">
-    <h2>Đổi mật khẩu</h2>
-    <form method="post" action="/app/account/password" class="form">
-        <label>Mật khẩu hiện tại
-            <input type="password" name="current_password" required autocomplete="current-password">
+    <h2>{{ "Ngôn ngữ"|tr }}</h2>
+    <p class="muted">{{ "Ngôn ngữ hiển thị áp cho riêng bạn — trang công khai (đăng nhập, chia sẻ) cùng theo lựa chọn này."|tr }}</p>
+    <form method="post" action="/app/account/language" class="form">
+        <label>{{ "Ngôn ngữ"|tr }}
+            <select name="lang">
+                <option value="vi"{% if user.locale == "vi" %} selected{% endif %}>Tiếng Việt</option>
+                <option value="en"{% if user.locale == "en" %} selected{% endif %}>English</option>
+            </select>
         </label>
-        <label>Mật khẩu mới
-            <input type="password" name="new_password" required minlength="10" autocomplete="new-password">
-        </label>
-        <label>Xác nhận mật khẩu mới
-            <input type="password" name="confirm_password" required minlength="10" autocomplete="new-password">
-        </label>
-        <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Sau khi đổi, mọi thiết bị khác sẽ bị đăng xuất.</p>
-        <button type="submit" class="btn-primary">Đổi mật khẩu</button>
+        <button type="submit" class="btn-primary">{{ "Lưu"|tr }}</button>
     {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad">
-    <h2>API token</h2>
+    <h2>{{ "Đổi mật khẩu"|tr }}</h2>
+    <form method="post" action="/app/account/password" class="form">
+        <label>{{ "Mật khẩu hiện tại"|tr }}
+            <input type="password" name="current_password" required autocomplete="current-password">
+        </label>
+        <label>{{ "Mật khẩu mới"|tr }}
+            <input type="password" name="new_password" required minlength="10" autocomplete="new-password">
+        </label>
+        <label>{{ "Xác nhận mật khẩu mới"|tr }}
+            <input type="password" name="confirm_password" required minlength="10" autocomplete="new-password">
+        </label>
+        <p class="hint muted">{{ "Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Sau khi đổi, mọi thiết bị khác sẽ bị đăng xuất."|tr }}</p>
+        <button type="submit" class="btn-primary">{{ "Đổi mật khẩu"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+</section>
+
+<section class="card pad">
+    <h2>{{ "API token"|tr }}</h2>
     {% if !new_token.is_empty() %}
-    <p class="note">Token mới — Copy ngay, chỉ hiển thị một lần:</p>
+    <p class="note">{{ "Token mới — Copy ngay, chỉ hiển thị một lần:"|tr }}</p>
     <p><code class="token-reveal">{{ new_token }}</code></p>
     {% endif %}
     {% if tokens.is_empty() %}
-    <p class="muted">Chưa có token nào. Token giúp hệ thống khác gọi API thay bạn.</p>
+    <p class="muted">{{ "Chưa có token nào. Token giúp hệ thống khác gọi API thay bạn."|tr }}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Tên</th><th>Token</th><th>Phạm vi</th><th>Tạo lúc</th><th>Lần cuối dùng</th><th>Hết hạn</th><th></th></tr>
+                <tr><th>{{ "Tên"|tr }}</th><th>{{ "Token"|tr }}</th><th>{{ "Phạm vi"|tr }}</th><th>{{ "Tạo lúc"|tr }}</th><th>{{ "Lần cuối dùng"|tr }}</th><th>{{ "Hết hạn"|tr }}</th><th></th></tr>
             </thead>
             <tbody>
                 {% for t in tokens %}
                 <tr>
                     <td>{{ t.name }}</td>
                     <td><code>{{ t.prefix }}…</code></td>
-                    <td>{{ t.scope_label }}</td>
+                    <td>{{ t.scope_label|tr }}</td>
                     <td>{{ t.created }}</td>
                     <td>{{ t.last_used }}</td>
-                    <td>{% if t.expiring %}<span class="badge">{{ t.expires }}</span>{% else %}{{ t.expires }}{% endif %}</td>
+                    <td>{% if t.expiring %}<span class="badge">{% if t.expiring %}<span class="badge">{{ t.expires|tr }}</span>{% else %}{{ t.expires|tr }}{% endif %}</span>{% else %}{% if t.expiring %}<span class="badge">{{ t.expires|tr }}</span>{% else %}{{ t.expires|tr }}{% endif %}{% endif %}</td>
                     <td>
                         <form method="post" action="/app/account/tokens/{{ t.id }}/revoke" class="inline-form">
-                            <button type="submit" class="linklike danger">Thu hồi</button>
+                            <button type="submit" class="linklike danger">{{ "Thu hồi"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                     </td>
                 </tr>
@@ -84,32 +98,32 @@
     </div>
     {% endif %}
     <form method="post" action="/app/account/tokens" class="form">
-        <label>Tên token
-            <input type="text" name="name" maxlength="60" required placeholder="Tích hợp kho">
+        <label>{{ "Tên token"|tr }}
+            <input type="text" name="name" maxlength="60" required placeholder="{{ "Tích hợp kho"|tr }}">
         </label>
-        <label class="check-row"><input type="checkbox" name="write" checked> Cho phép ghi (bỏ chọn = chỉ đọc)</label>
-        <label>Số ngày hết hạn (bỏ trống = không hết hạn)
-            <input type="number" name="expires_in_days" min="1" max="3650" placeholder="90">
+        <label class="check-row"><input type="checkbox" name="write" checked> {{ "Cho phép ghi (bỏ chọn = chỉ đọc)"|tr }}</label>
+        <label>{{ "Số ngày hết hạn (bỏ trống = không hết hạn)"|tr }}
+            <input type="number" name="expires_in_days" min="1" max="3650" placeholder="{{ "90"|tr }}">
         </label>
-        <button type="submit" class="btn-primary">Tạo token</button>
+        <button type="submit" class="btn-primary">{{ "Tạo token"|tr }}</button>
     {% include "csrf_field.html" %}</form>
-    <p class="hint muted">Dùng ở header: <code>Authorization: Bearer zt_…</code>. Thu hồi token không đăng xuất phiên trình duyệt.</p>
+    <p class="hint muted">{{ "Dùng ở header:"|tr }} <code>{{ "Authorization: Bearer zt_…"|tr }}</code>{{ ". Thu hồi token không đăng xuất phiên trình duyệt."|tr }}</p>
 </section>
 
 <section class="card pad">
-    <h2>Phiên đang hoạt động</h2>
+    <h2>{{ "Phiên đang hoạt động"|tr }}</h2>
     {% if sessions.is_empty() %}
-    <p class="muted">Không có phiên nào.</p>
+    <p class="muted">{{ "Không có phiên nào."|tr }}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Thiết bị</th><th>IP</th><th>Hoạt động cuối</th><th>Đăng nhập lúc</th><th>Hết hạn</th><th></th></tr>
+                <tr><th>{{ "Thiết bị"|tr }}</th><th>{{ "IP"|tr }}</th><th>{{ "Hoạt động cuối"|tr }}</th><th>{{ "Đăng nhập lúc"|tr }}</th><th>{{ "Hết hạn"|tr }}</th><th></th></tr>
             </thead>
             <tbody>
                 {% for s in sessions %}
                 <tr>
-                    <td><span title="{{ s.agent }}">{{ s.device }}</span>{% if s.current %} <span class="badge badge-accent">Thiết bị này</span>{% endif %}</td>
+                    <td><span title="{{ s.agent }}">{{ s.device }}</span>{% if s.current %} <span class="badge badge-accent">{{ "Thiết bị này"|tr }}</span>{% endif %}</td>
                     <td>{{ s.ip }}</td>
                     <td>{{ s.last_seen }}</td>
                     <td>{{ s.created }}</td>
@@ -117,7 +131,7 @@
                     <td>
                         {% if !s.current %}
                         <form method="post" action="/app/account/sessions/{{ s.sid }}/revoke" class="inline-form">
-                            <button type="submit" class="linklike danger" data-confirm="Đăng xuất thiết bị này?">Thu hồi</button>
+                            <button type="submit" class="linklike danger" data-confirm="{{ "Đăng xuất thiết bị này?"|tr }}">{{ "Thu hồi"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>
@@ -128,8 +142,8 @@
     </div>
     {% endif %}
     <form method="post" action="/logout-all" class="inline-form">
-        <button type="submit" class="btn-danger">Đăng xuất mọi thiết bị</button>
+        <button type="submit" class="btn-danger">{{ "Đăng xuất mọi thiết bị"|tr }}</button>
     {% include "csrf_field.html" %}</form>
-    <p class="hint muted">Thời gian hiển thị theo múi giờ UTC.</p>
+    <p class="hint muted">{{ "Thời gian hiển thị theo múi giờ UTC."|tr }}</p>
 </section>
 {% endblock %}

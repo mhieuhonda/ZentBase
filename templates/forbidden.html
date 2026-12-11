@@ -5,9 +5,9 @@
 {% block content %}
 <main class="login">
     <section class="card login-card">
-        <h1>Không có quyền truy cập</h1>
-        <p class="muted">Tài khoản của bạn không được phép thực hiện thao tác này. Nếu bạn cho rằng đây là nhầm lẫn, hãy liên hệ người quản trị.</p>
-        <a class="btn-ghost" href="/app">← Về ứng dụng</a>
+        <h1>{{ "Không có quyền truy cập"|tr }}</h1>
+        <p class="muted">{{ "Tài khoản của bạn không được phép thực hiện thao tác này. Nếu bạn cho rằng đây là nhầm lẫn, hãy liên hệ người quản trị."|tr }}</p>
+        <a class="btn-ghost" href="/app">{{ "← Về ứng dụng"|tr }}</a>
     </section>
 </main>
 {% endblock %}

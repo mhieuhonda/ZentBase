@@ -10,8 +10,8 @@
     </div>
 
     <section class="card login-card">
-        <h1>Lời mời vào ZentBase</h1>
-        <p class="muted"><strong>{{ invite_email }}</strong> được mời tham gia với vai <strong>{{ role_name }}</strong>.</p>
+        <h1>{{ "Lời mời vào ZentBase"|tr }}</h1>
+        <p class="muted"><strong>{{ invite_email }}</strong> {{ "được mời tham gia với vai"|tr }} <strong>{{ role_key|rolename }}</strong>.</p>
 
         {% if !error.is_empty() %}
         <p class="error">{{ error }}</p>
@@ -19,28 +19,28 @@
 
         {% if logged_in %}
             {% if email_mismatch %}
-            <p class="note">Bạn đang đăng nhập bằng một email khác. Hãy đăng xuất rồi đăng nhập bằng đúng email được mời, hoặc mở lại đường link sau khi đã đăng nhập đúng.</p>
+            <p class="note">{{ "Bạn đang đăng nhập bằng một email khác. Hãy đăng xuất rồi đăng nhập bằng đúng email được mời, hoặc mở lại đường link sau khi đã đăng nhập đúng."|tr }}</p>
             {% else %}
             <form method="post" action="/invite/{{ token }}/accept" class="form">
                 <input type="hidden" name="zb_csrf" value="{{ csrf }}">
-                <button type="submit" class="btn-primary">Chấp nhận lời mời</button>
+                <button type="submit" class="btn-primary">{{ "Chấp nhận lời mời"|tr }}</button>
             </form>
             {% endif %}
         {% else %}
         <form method="post" action="/invite/{{ token }}" class="form">
-            <label>Tên người dùng
+            <label>{{ "Tên người dùng"|tr }}
                 <input type="text" name="username" value="{{ username }}" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false">
             </label>
-            <label>Mật khẩu
+            <label>{{ "Mật khẩu"|tr }}
                 <input type="password" name="password" required minlength="10" autocomplete="new-password">
             </label>
             <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Email dùng để đăng nhập là {{ invite_email }}.</p>
-            <button type="submit" class="btn-primary">Tạo tài khoản và tham gia</button>
+            <button type="submit" class="btn-primary">{{ "Tạo tài khoản và tham gia"|tr }}</button>
         </form>
-        <p class="alt">Đã có tài khoản với email này? <a href="/login">Đăng nhập</a> rồi mở lại đường link.</p>
+        <p class="alt">{{ "Đã có tài khoản với email này?"|tr }} <a href="/login">{{ "Đăng nhập"|tr }}</a> {{ "rồi mở lại đường link."|tr }}</p>
         {% endif %}
     </section>
 
-    <footer class="login-foot muted">Tệp và dữ liệu, một nơi duy nhất.</footer>
+    <footer class="login-foot muted">{{ "Tệp và dữ liệu, một nơi duy nhất."|tr }}</footer>
 </main>
 {% endblock %}

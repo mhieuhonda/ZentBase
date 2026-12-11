@@ -6,7 +6,7 @@
 <div class="page-head">
     <h1>{{ base_name }}</h1>
     <p class="muted">{{ base_description }}</p>
-    <p><a class="btn-ghost" href="/app/bases">← Tất cả base</a></p>
+    <p><a class="btn-ghost" href="/app/bases">{{ "← Tất cả base"|tr }}</a></p>
 </div>
 
 {% if !error.is_empty() %}
@@ -14,32 +14,32 @@
 {% endif %}
 
 <section class="card pad">
-    <h2>Tạo bảng mới</h2>
-    <p class="hint muted">Bảng mới có một trường chính <em>tên</em> (dòng đơn) và các trường hệ thống (thời điểm tạo / sửa, người tạo / sửa). Thêm trường khác sau khi tạo.</p>
+    <h2>{{ "Tạo bảng mới"|tr }}</h2>
+    <p class="hint muted">{{ "Bảng mới có một trường chính"|tr }} <em>{{ "tên"|tr }}</em> {{ "(dòng đơn) và các trường hệ thống (thời điểm tạo / sửa, người tạo / sửa). Thêm trường khác sau khi tạo."|tr }}</p>
     <form method="post" action="/app/bases/{{ base_id }}/tables" class="form">
-        <label>Tên bảng
-            <input type="text" name="name" required maxlength="80" placeholder="Sản phẩm, Đơn hàng…">
+        <label>{{ "Tên bảng"|tr }}
+            <input type="text" name="name" required maxlength="80" placeholder="{{ "Sản phẩm, Đơn hàng…"|tr }}">
         </label>
-        <button type="submit" class="btn-primary">Tạo bảng</button>
+        <button type="submit" class="btn-primary">{{ "Tạo bảng"|tr }}</button>
     {% include "csrf_field.html" %}</form>
 </section>
 
 <section class="card pad">
-    <h2>Bảng trong base</h2>
+    <h2>{{ "Bảng trong base"|tr }}</h2>
     {% if tables.is_empty() %}
-    <p class="muted">Chưa có bảng nào trong base này.</p>
+    <p class="muted">{{ "Chưa có bảng nào trong base này."|tr }}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Tên bảng</th><th>Số bản ghi</th><th></th></tr>
+                <tr><th>{{ "Tên bảng"|tr }}</th><th>{{ "Số bản ghi"|tr }}</th><th></th></tr>
             </thead>
             <tbody>
                 {% for t in tables %}
                 <tr>
                     <td><strong>{{ t.name }}</strong></td>
                     <td class="muted">{{ t.table_count }}</td>
-                    <td><a class="btn-ghost" href="/app/tables/{{ t.id }}">Mở bảng</a></td>
+                    <td><a class="btn-ghost" href="/app/tables/{{ t.id }}">{{ "Mở bảng"|tr }}</a></td>
                 </tr>
                 {% endfor %}
             </tbody>

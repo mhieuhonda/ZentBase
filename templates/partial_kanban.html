@@ -1,5 +1,5 @@
 {% if v.kanban.needs_config %}
-<p class="note">Kanban cần chọn trường nhóm (single select hoặc người dùng) trong phần cấu hình.</p>
+<p class="note">{{ "Kanban cần chọn trường nhóm (single select hoặc người dùng) trong phần cấu hình."|tr }}</p>
 {% else %}
 <div class="kanban">
     {% for col in v.kanban.columns %}
@@ -17,12 +17,12 @@
             <p class="muted">{{ card.subtitle }}</p>
             {% if !v.read_only && v.can_edit %}
             <form method="post" action="/app/views/{{ v.view_id }}/records/{{ card.record_id }}/move" class="row-form">
-                <select name="value" aria-label="Chuyển sang nhóm">
+                <select name="value" aria-label="{{ "Chuyển sang nhóm"|tr }}">
                     {% for o in card.move_options %}
                     <option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>
                     {% endfor %}
                 </select>
-                <button type="submit" class="linklike">Chuyển</button>
+                <button type="submit" class="linklike">{{ "Chuyển"|tr }}</button>
             <input type="hidden" name="zb_csrf" value="{{ v.csrf }}"></form>
             {% endif %}
         </div>
