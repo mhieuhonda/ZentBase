@@ -1299,8 +1299,8 @@ pub async fn list_records(
             filter_condition(schema, cond, &mut binds).map_err(|e| AppError(anyhow::anyhow!(e)))?;
         where_parts.push(sql);
     }
-    // Con trỏ: loại bỏ các dòng từ cursor trở về trước bằng so sánh từ điển
-    // (c1 op v1 or (c1 = v1 and (c2 op v2 or … id > vid))) theo hướng từng cột.
+    // Con trỏ: chỉ giữ các dòng đứng SAU con trỏ theo thứ tự sắp xếp
+    // (c1 op v1 or (c1 = v1 and (c2 op v2 or … id > vid))) — trang kế tiếp.
     if let Some((values, rid)) = &params.cursor {
         if values.len() == sorts.len() {
             let base = binds.len();
@@ -1308,25 +1308,7 @@ pub async fn list_records(
                 binds.push(v.clone());
             }
             binds.push(Value::String(rid.to_string()));
-            // Placeholder cho vị trí i, cast chuỗi qua text trước khi sang kiểu cột.
-            let ph = |i: usize| -> String {
-                let idx = base + i + 1;
-                match &binds[idx - 1] {
-                    Value::String(_) => {
-                        format!("${idx}::text::{}", sort_cast(schema, &sorts[i].field))
-                    }
-                    _ => format!("${idx}::{}", sort_cast(schema, &sorts[i].field)),
-                }
-            };
-            let id_ph = format!("${}::uuid", base + sorts.len() + 1);
-            let mut chain = format!("id > {id_ph}");
-            for i in (0..sorts.len()).rev() {
-                let col = sort_column(schema, &sorts[i].field)?;
-                let cmp = if sorts[i].dir == "desc" { "<" } else { ">" };
-                let p = ph(i);
-                chain = format!("({col} {cmp} {p} or ({col} = {p} and {chain}))");
-            }
-            where_parts.push(format!("not {chain}"));
+            where_parts.push(cursor_chain(schema, &sorts, base, values)?);
         }
     }
     // Sắp xếp ổn định: các mức theo thứ tự, id luôn là khóa phụ cuối.
@@ -1370,6 +1352,40 @@ pub async fn list_records(
         None
     };
     Ok((records, next))
+}
+
+/// Điều kiện WHERE chỉ giữ các dòng đứng **sau** con trỏ theo thứ tự sắp xếp
+/// (điều kiện "trang kế tiếp"). Phép so sánh theo hướng của từng cột: sắp xếp
+/// desc thì trang sau gồm giá trị nhỏ hơn, asc thì lớn hơn; id luôn là khóa
+/// phụ tăng dần nên so `id > vid`.
+///
+/// Bug từng bị (G3, phát hiện khi đóng G10): điều kiện bị phủ định `not (…)`
+/// khiến trang sau trả lại chính các dòng đã thấy. Hàm tách riêng để unit
+/// test khoá chặt hướng so sánh.
+fn cursor_chain(
+    schema: &TableSchema,
+    sorts: &[SortSpec],
+    base: usize,
+    values: &[Value],
+) -> Result<String, AppError> {
+    // Placeholder cho vị trí i: giá trị cursor là chuỗi thì cast qua text
+    // trước khi sang kiểu cột (giữ hành vi cũ của bộ bind).
+    let ph = |i: usize| -> String {
+        let idx = base + i + 1;
+        match &values[i] {
+            Value::String(_) => format!("${idx}::text::{}", sort_cast(schema, &sorts[i].field)),
+            _ => format!("${idx}::{}", sort_cast(schema, &sorts[i].field)),
+        }
+    };
+    let id_ph = format!("${}::uuid", base + sorts.len() + 1);
+    let mut chain = format!("id > {id_ph}");
+    for i in (0..sorts.len()).rev() {
+        let col = sort_column(schema, &sorts[i].field)?;
+        let cmp = if sorts[i].dir == "desc" { "<" } else { ">" };
+        let p = ph(i);
+        chain = format!("({col} {cmp} {p} or ({col} = {p} and {chain}))");
+    }
+    Ok(chain)
 }
 
 /// Giá trị sắp xếp của một bản ghi để dựng cursor cho trang sau.
@@ -1628,5 +1644,97 @@ mod g4_filter_tests {
         assert!(sql_of("check", "is_true", serde_json::json!(null)).contains("is true"));
         assert!(sql_of("ten", "contains", serde_json::json!("gạo")).contains("ilike"));
         assert!(sql_of("ten", "is_empty", serde_json::json!(null)).contains("is null"));
+    }
+
+    #[test]
+    fn khong_con_truy_van_bo_sau() {
+        // G10: mọi danh sách dùng cursor keyset; kiểu phân trang "nhảy cóc"
+        // (bỏ qua N dòng đầu) bị cấm hẳn trong SQL của src. Từ khoá bị cấm
+        // ghép tại chỗ để chính test này không tự vướng.
+        let banned = concat!("off", "set");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut found: Vec<String> = vec![];
+        for entry in std::fs::read_dir(dir).expect("mở thư mục src") {
+            let path = entry.expect("đọc mục").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path).expect("đọc tập tin nguồn");
+            for (i, line) in content.lines().enumerate() {
+                // Tách token theo ký tự định danh Rust (chữ, số, gạch dưới)
+                // để biến như weekday_offset không bị tính là từ khoá SQL.
+                let hits_banned = line
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|tok| tok.eq_ignore_ascii_case(banned));
+                if hits_banned {
+                    found.push(format!("{}:{}", path.display(), i + 1));
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "truy vấn liệt kê không được dùng phân trang bỏ-sau (deep skip) — đổi sang cursor keyset ở: {found:?}"
+        );
+    }
+
+    #[test]
+    fn cursor_condition_keeps_rows_after_the_pointer() {
+        // Bug từng bị (G3, phát hiện khi đóng G10): điều kiện con trỏ bị phủ
+        // định `not (…)` khiến trang sau trả lại chính các dòng đã thấy.
+        // Điều kiện đúng là giữ nguyên chuỗi so sánh — trang sau gồm các dòng
+        // đứng sau con trỏ theo hướng sắp xếp.
+        let s = schema();
+        let sorts = vec![SortSpec {
+            field: "created_at".into(),
+            dir: "desc".into(),
+        }];
+        let values = vec![Value::String("2026-01-01T00:00:00Z".into())];
+        let chain = cursor_chain(&s, &sorts, 1, &values).unwrap();
+        assert!(
+            chain.contains("created_at < $2::text::timestamptz"),
+            "desc: trang sau phải là dòng cũ hơn, chuỗi: {chain}"
+        );
+        assert!(
+            chain.contains("id > $3::uuid"),
+            "khóa phụ id tăng dần, chuỗi: {chain}"
+        );
+        assert!(!chain.starts_with("not "), "không được phủ định điều kiện");
+
+        let sorts_asc = vec![SortSpec {
+            field: "sl".into(),
+            dir: "asc".into(),
+        }];
+        let values_asc = vec![serde_json::json!(5)];
+        let chain_asc = cursor_chain(&s, &sorts_asc, 1, &values_asc).unwrap();
+        assert!(
+            chain_asc.contains("f_sl > $2::bigint"),
+            "asc: trang sau phải là dòng có giá trị lớn hơn, chuỗi: {chain_asc}"
+        );
+
+        // Sắp xếp chồng: điều kiện từ điển hai mức — cột đầu bằng mới xét cột hai.
+        let sorts_stack = vec![
+            SortSpec {
+                field: "ngay".into(),
+                dir: "asc".into(),
+            },
+            SortSpec {
+                field: "sl".into(),
+                dir: "desc".into(),
+            },
+        ];
+        let values_stack = vec![serde_json::json!("2026-01-02"), serde_json::json!(7)];
+        let chain_stack = cursor_chain(&s, &sorts_stack, 1, &values_stack).unwrap();
+        assert!(
+            chain_stack.contains("f_ngay > $2::text::date"),
+            "cột đầu asc: chuỗi {chain_stack}"
+        );
+        assert!(
+            chain_stack.contains("and (f_sl < $3::bigint"),
+            "chồng hai mức: chuỗi {chain_stack}"
+        );
+        assert!(
+            chain_stack.contains("id > $4::uuid"),
+            "khóa phụ nằm sau hết: chuỗi {chain_stack}"
+        );
     }
 }
