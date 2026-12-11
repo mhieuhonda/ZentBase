@@ -858,3 +858,125 @@ pub struct SharePublicCtx {
     pub download_only: bool,
     pub has_password: bool,
 }
+
+// ---------- G9: Notes, Calendar, Photos ----------
+
+/// Trang ghi chú: danh sách, tìm kiếm, tag, thùng rác, link chia sẻ mới tạo.
+#[derive(Template)]
+#[template(path = "notes_page.html")]
+pub struct NotesPageTemplate {
+    pub user: UserView,
+    pub notes: Vec<NoteView>,
+    pub trashed: Vec<NoteView>,
+    pub query: String,
+    pub tag: String,
+    pub error: String,
+    pub ok: String,
+    pub share_link: Option<String>,
+}
+
+pub struct NoteView {
+    pub id: String,
+    pub title: String,
+    pub snippet: String,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub updated: String,
+}
+
+/// Trang công khai /n/{token}: ghi chú đã render markdown, chỉ đọc.
+#[derive(Template)]
+#[template(path = "note_public.html")]
+pub struct NoteSharePublicTemplate {
+    pub title: String,
+    /// HTML đã render an toàn từ render_markdown — dùng |safe trong template.
+    pub rendered: String,
+    pub tags: Vec<String>,
+    pub updated: String,
+}
+
+/// Trang lịch: lưới 6 tuần + form tạo sự kiện + import / export iCal.
+#[derive(Template)]
+#[template(path = "calendar_page.html")]
+pub struct CalendarPageTemplate {
+    pub user: UserView,
+    pub year: i32,
+    pub month_name: &'static str,
+    /// 6 hàng × 7 ô; mỗi hàng là một tuần của lưới.
+    pub weeks: Vec<Vec<CalDayView>>,
+    pub prev: String,
+    pub next: String,
+    pub this_month: String,
+    pub error: String,
+    pub ok: String,
+}
+
+/// Một ô ngày của lưới lịch.
+pub struct CalDayView {
+    pub day: u32,
+    pub in_month: bool,
+    pub is_today: bool,
+    pub events: Vec<CalEventView>,
+}
+
+/// Sự kiện hiển thị trong ô ngày.
+pub struct CalEventView {
+    pub title: String,
+    /// "09:00–09:30" hoặc "cả ngày".
+    pub time: String,
+    pub location: String,
+}
+
+/// Trang công khai /e/{token}: sự kiện cho khách mời (chỉ đọc).
+#[derive(Template)]
+#[template(path = "event_public.html")]
+pub struct EventSharePublicTemplate {
+    pub title: String,
+    pub body: String,
+    pub location: String,
+    pub when: String,
+    pub rrule_label: &'static str,
+}
+
+/// Trang Photos: thư viện "Tất cả ảnh" + album + chia sẻ.
+#[derive(Template)]
+#[template(path = "photos_page.html")]
+pub struct PhotosPageTemplate {
+    pub user: UserView,
+    pub photos: Vec<PhotoItem>,
+    pub albums: Vec<AlbumView>,
+    pub error: String,
+    pub ok: String,
+    pub share_link: Option<String>,
+}
+
+pub struct PhotoItem {
+    pub id: String,
+    pub name: String,
+}
+
+pub struct AlbumView {
+    pub id: String,
+    pub name: String,
+    pub count: i64,
+    pub updated: String,
+}
+
+/// Trang chi tiết album: ảnh trong album + ảnh còn lại của thư viện để gom vào.
+#[derive(Template)]
+#[template(path = "album_detail.html")]
+pub struct AlbumDetailTemplate {
+    pub user: UserView,
+    pub id: String,
+    pub name: String,
+    pub photos: Vec<PhotoItem>,
+    pub candidates: Vec<PhotoItem>,
+}
+
+/// Trang công khai /a/{token}: album ảnh chỉ đọc.
+#[derive(Template)]
+#[template(path = "album_public.html")]
+pub struct AlbumPublicTemplate {
+    pub name: String,
+    pub photos: Vec<PhotoItem>,
+}

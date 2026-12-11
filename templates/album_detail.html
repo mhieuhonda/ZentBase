@@ -1,0 +1,49 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ name }} · Ảnh · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ name }}</h1>
+    <p class="muted"><a href="/app/photos">← Ảnh</a> · {{ photos.len() }} ảnh trong album</p>
+</div>
+
+<section class="card pad">
+    <h2>Ảnh trong album</h2>
+    {% if photos.is_empty() %}
+    <p class="muted">Album còn trống — gom ảnh từ thư viện ở dưới.</p>
+    {% else %}
+    <div class="photo-grid">
+        {% for p in photos %}
+        <div class="photo-tile-wrap">
+            <a class="photo-tile" href="/app/files/{{ p.id }}" title="{{ p.name }}">
+                <img src="/app/files/{{ p.id }}/thumbnail" alt="{{ p.name }}" loading="lazy">
+            </a>
+            <form method="post" action="/app/photos/albums/{{ id }}/photo" class="inline-form photo-remove">
+                <input type="hidden" name="file_id" value="{{ p.id }}">
+                <input type="hidden" name="remove" value="1">
+                <button type="submit" class="linklike danger" title="Bỏ khỏi album">×</button>
+            </form>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+
+{% if !candidates.is_empty() %}
+<section class="card pad">
+    <h2>Gom thêm từ thư viện</h2>
+    <p class="muted">Ảnh chưa nằm trong album — bấm để thêm vào.</p>
+    <div class="photo-grid">
+        {% for p in candidates %}
+        <form method="post" action="/app/photos/albums/{{ id }}/photo" class="photo-add">
+            <input type="hidden" name="file_id" value="{{ p.id }}">
+            <button type="submit" class="photo-tile" title="Thêm {{ p.name }} vào album">
+                <img src="/app/files/{{ p.id }}/thumbnail" alt="{{ p.name }}" loading="lazy">
+            </button>
+        </form>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+{% endblock %}

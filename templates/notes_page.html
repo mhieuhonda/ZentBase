@@ -1,0 +1,140 @@
+{% extends "shell.html" %}
+
+{% block title %}Ghi chú · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Ghi chú</h1>
+    <p class="muted">Markdown, tìm kiếm tức thì, tag và chia sẻ theo link.</p>
+</div>
+
+{% match share_link %}
+{% when Some with (l) %}
+<p class="note">Link chia sẻ chỉ hiện một lần — hãy lưu lại: <code>{{ l }}</code></p>
+{% when None %}
+{% endmatch %}
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if ok == "created" %}
+<p class="note">Đã tạo ghi chú mới.</p>
+{% elif ok == "saved" %}
+<p class="note">Đã lưu ghi chú.</p>
+{% elif ok == "trashed" %}
+<p class="note">Đã bỏ ghi chú vào thùng rác.</p>
+{% elif ok == "restored" %}
+<p class="note">Đã khôi phục ghi chú.</p>
+{% elif ok == "unshared" %}
+<p class="note">Đã thu hồi link chia sẻ.</p>
+{% endif %}
+
+<div class="view-toolbar">
+    <form method="get" action="/app/notes" class="view-new">
+        <input type="text" name="q" placeholder="Tìm trong tiêu đề và nội dung" value="{{ query }}">
+        {% if !tag.is_empty() %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+        <button type="submit" class="btn-ghost">Tìm</button>
+    </form>
+    {% if !tag.is_empty() %}
+    <span class="badge">Lọc theo tag: #{{ tag }} · <a href="/app/notes?{% if !query.is_empty() %}q={{ query }}{% endif %}">bỏ lọc</a></span>
+    {% endif %}
+</div>
+
+<section class="card pad">
+    <h2>Ghi chú mới</h2>
+    <form method="post" action="/app/notes" class="form">
+        <label>Tiêu đề
+            <input type="text" name="title" required maxlength="300" placeholder="Họp tuần, ý tưởng sản phẩm…">
+        </label>
+        <label>Nội dung (markdown)
+            <textarea name="body" rows="6" required placeholder="# Đầu đề&#10;- danh sách&#10;**đậm**, *nghiêng*, `code`"></textarea>
+        </label>
+        <label>Tag (phân cách bằng dấu phẩy)
+            <input type="text" name="tags" maxlength="300" placeholder="viec, du-an">
+        </label>
+        <label class="check-row">
+            <input type="checkbox" name="pinned" value="1"> Ghim lên đầu
+        </label>
+        <button type="submit" class="btn-primary">Tạo ghi chú</button>
+    </form>
+</section>
+
+<section class="card pad">
+    <h2>Ghi chú của bạn</h2>
+    {% if notes.is_empty() %}
+    <p class="muted">{% if !query.is_empty() || !tag.is_empty() %}Không có ghi chú khớp bộ lọc.{% else %}Chưa có ghi chú nào — tạo ở trên.{% endif %}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Tiêu đề</th><th>Tag</th><th>Cập nhật</th><th></th></tr></thead>
+            <tbody>
+                {% for n in notes %}
+                <tr>
+                    <td>
+                        {% if n.pinned %}📌 {% endif %}
+                        <details class="menu note-body">
+                            <summary><strong>{{ n.title }}</strong></summary>
+                            <div class="menu-body note-full">
+                                <p class="muted">{{ n.snippet }}…</p>
+                            </div>
+                        </details>
+                    </td>
+                    <td>
+                        {% for t in n.tags %}<a class="badge" href="/app/notes?tag={{ t }}">#{{ t }}</a> {% endfor %}
+                        {% if n.tags.is_empty() %}<span class="muted">—</span>{% endif %}
+                    </td>
+                    <td class="muted">{{ n.updated }}</td>
+                    <td class="cell-actions">
+                        <details class="menu">
+                            <summary aria-label="Thao tác ghi chú">⋯</summary>
+                            <div class="menu-body">
+                                <form method="post" action="/app/notes/{{ n.id }}/update">
+                                    <input type="text" name="title" value="{{ n.title }}" maxlength="300" required>
+                                    <textarea name="body" rows="5" required>{% raw %}{{% endraw %}</textarea>
+                                    <input type="hidden" name="body_placeholder" value="1">
+                                    <button type="submit" class="linklike">Lưu</button>
+                                </form>
+                                <form method="post" action="/app/notes/{{ n.id }}/share">
+                                    <input type="number" name="days" min="1" max="365" value="30" aria-label="Số ngày có hiệu lực">
+                                    <button type="submit" class="linklike">Tạo link chia sẻ</button>
+                                </form>
+                                <form method="post" action="/app/notes/{{ n.id }}/unshare">
+                                    <button type="submit" class="linklike">Thu hồi link chia sẻ</button>
+                                </form>
+                                <form method="post" action="/app/notes/{{ n.id }}/trash">
+                                    <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
+                                </form>
+                            </div>
+                        </details>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+
+{% if !trashed.is_empty() %}
+<section class="card pad">
+    <h2>Thùng rác</h2>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Tiêu đề</th><th>Xoá lúc</th><th></th></tr></thead>
+            <tbody>
+                {% for n in trashed %}
+                <tr>
+                    <td><strong>{{ n.title }}</strong></td>
+                    <td class="muted">{{ n.updated }}</td>
+                    <td class="cell-actions">
+                        <form method="post" action="/app/notes/{{ n.id }}/restore" class="inline-form">
+                            <button type="submit" class="linklike">Khôi phục</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,101 @@
+{% extends "shell.html" %}
+
+{% block title %}Lịch · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Lịch</h1>
+    <p class="muted">{{ month_name }} {{ year }} · sự kiện, lặp lại, khách mời, iCal.</p>
+    <nav class="cal-nav" aria-label="Điều hướng tháng">
+        <a class="btn-ghost" href="{{ prev }}">← Tháng trước</a>
+        <a class="btn-ghost" href="?m={{ this_month }}">Tháng này</a>
+        <a class="btn-ghost" href="{{ next }}">Tháng sau →</a>
+    </nav>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if ok == "created" %}
+<p class="note">Đã tạo sự kiện.</p>
+{% elif ok == "trashed" %}
+<p class="note">Đã bỏ sự kiện vào thùng rác.</p>
+{% elif ok == "unshared" %}
+<p class="note">Đã thu hồi link mời.</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>Lịch {{ month_name }} {{ year }}</h2>
+    <div class="cal-grid-wrap">
+        <div class="cal-head">
+            <span>Hai</span><span>Ba</span><span>Tư</span><span>Năm</span><span>Sáu</span><span class="cal-weekend">Bảy</span><span class="cal-weekend">CN</span>
+        </div>
+        <div class="cal-body">
+            {% for week in weeks %}
+            <div class="cal-row">
+                {% for d in week %}
+                <div class="cal-cell{% if !d.in_month %} cal-out{% endif %}{% if d.is_today %} cal-today{% endif %}">
+                    <span class="cal-day">{{ d.day }}</span>
+                    {% for e in d.events %}
+                    <span class="cal-event" title="{{ e.time }} · {{ e.title }}{% if !e.location.is_empty() %} · {{ e.location }}{% endif %}">
+                        {{ e.time }} {{ e.title }}
+                    </span>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<section class="card pad">
+    <h2>Sự kiện mới</h2>
+    <form method="post" action="/app/calendar" class="form">
+        <label>Tiêu đề
+            <input type="text" name="title" required maxlength="300" placeholder="Họp nhóm, deploy, nghỉ lễ…">
+        </label>
+        <div class="cal-form-row">
+            <label>Ngày
+                <input type="date" name="date" required>
+            </label>
+            <label>Bắt đầu
+                <input type="time" name="start" value="09:00">
+            </label>
+            <label>Kết thúc
+                <input type="time" name="end" value="10:00">
+            </label>
+        </div>
+        <label class="check-row">
+            <input type="checkbox" name="all_day" value="1"> Cả ngày (bỏ giờ)
+        </label>
+        <label>Lặp lại
+            <select name="rrule">
+                <option value="NONE">Không lặp</option>
+                <option value="DAILY">Mỗi ngày</option>
+                <option value="WEEKLY">Mỗi tuần</option>
+                <option value="MONTHLY">Mỗi tháng</option>
+            </select>
+        </label>
+        <label>Địa điểm
+            <input type="text" name="location" maxlength="300" placeholder="Phòng họp A / link họp">
+        </label>
+        <label>Ghi chú
+            <textarea name="body" rows="3" maxlength="20000" placeholder="Chuẩn bị gì, ai tham dự…"></textarea>
+        </label>
+        <button type="submit" class="btn-primary">Tạo sự kiện</button>
+    </form>
+</section>
+
+<section class="card pad">
+    <h2>Nhập / xuất iCal</h2>
+    <p class="muted">Xuất toàn bộ sự kiện ra <code>.ics</code> để dùng với Google Calendar, Apple Calendar; nhập lại từ file iCal bất kỳ.</p>
+    <div class="view-toolbar">
+        <a class="btn-ghost" href="/app/calendar/export.ics">⬇ Xuất .ics</a>
+        <form method="post" action="/app/calendar/import" enctype="multipart/form-data" class="upload-form">
+            <input type="file" name="file" accept=".ics,text/calendar" required>
+            <button type="submit" class="btn-ghost">Nhập iCal</button>
+        </form>
+    </div>
+</section>
+{% endblock %}

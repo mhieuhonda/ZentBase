@@ -1409,3 +1409,209 @@ tr.being-edited > td.cell {
     padding: 0.75rem;
     margin: 0.5rem 0;
 }
+
+/* ---- G9: Notes, Calendar, Photos ---- */
+
+.note-body-rendered {
+    line-height: 1.7;
+}
+
+.note-body-rendered h1,
+.note-body-rendered h2,
+.note-body-body h3 {
+    margin: 1em 0 .4em;
+}
+
+.note-body-rendered ul {
+    padding-left: 1.4em;
+}
+
+.note-body-rendered code {
+    background: var(--accent-soft);
+    border-radius: 4px;
+    padding: 0 .3em;
+}
+
+.public-shell {
+    max-width: 46rem;
+}
+
+/* Lịch tháng: lưới 7 cột co giãn, cuộn ngang khi màn hẹp. */
+.cal-grid-wrap {
+    overflow-x: auto;
+}
+
+.cal-head,
+.cal-row {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(7.5rem, 1fr));
+    gap: 1px;
+}
+
+.cal-head {
+    font-weight: 600;
+    padding: .4rem .6rem;
+    border-bottom: 2px solid var(--line);
+    margin-bottom: .5rem;
+}
+
+.cal-head span {
+    padding: .2rem .4rem;
+}
+
+.cal-weekend {
+    color: var(--muted);
+}
+
+.cal-cell {
+    min-height: 5.2rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: .3rem .45rem;
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    overflow: hidden;
+}
+
+.cal-out {
+    opacity: .38;
+}
+
+.cal-today {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cal-day {
+    font-weight: 600;
+}
+
+.cal-event {
+    font-size: .78rem;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    border-radius: 6px;
+    padding: .1rem .35rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+.cal-nav {
+    display: flex;
+    gap: .5rem;
+    flex-wrap: wrap;
+    margin-top: .4rem;
+}
+
+.cal-form-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: .75rem;
+}
+
+@media (max-width: 640px) {
+    .cal-head,
+    .cal-row {
+        grid-template-columns: repeat(7, minmax(6.2rem, 1fr));
+    }
+
+    .cal-cell {
+        min-height: 4rem;
+    }
+}
+
+/* Lưới ảnh: Kính lúp co giãn theo chiều rộng màn hình. */
+.photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: .75rem;
+}
+
+.photo-tile {
+    display: block;
+    border-radius: var(--radius);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background: var(--accent-soft);
+    aspect-ratio: 1;
+}
+
+.photo-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.photo-tile:hover img {
+    transform: scale(1.03);
+    transition: transform .18s ease;
+}
+
+.photo-tile-wrap {
+    position: relative;
+}
+
+.photo-tile-wrap .photo-remove {
+    position: absolute;
+    top: .3rem;
+    right: .3rem;
+}
+
+.photo-remove .linklike {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    line-height: 1;
+    padding: .15rem .45rem;
+}
+
+.photo-add {
+    display: contents;
+}
+
+@media (max-width: 640px) {
+    .photo-grid {
+        grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+        gap: .5rem;
+    }
+}
+
+/* Mobile: thanh ứng dụng nhiều mục co lại thành hàng cuộn ngang, không tràn trang. */
+@media (max-width: 640px) {
+    .topbar {
+        flex-wrap: wrap;
+        row-gap: .35rem;
+    }
+
+    .topbar-actions {
+        width: 100%;
+        order: 3;
+        flex-wrap: wrap;
+    }
+
+    .topbar-nav {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        max-width: 100%;
+    }
+
+    .topbar-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .user-chip {
+        min-width: 0;
+    }
+
+    .user-chip .user-name {
+        max-width: 10rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}

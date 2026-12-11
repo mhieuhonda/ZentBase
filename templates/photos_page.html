@@ -1,0 +1,94 @@
+{% extends "shell.html" %}
+
+{% block title %}Ảnh · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>Ảnh</h1>
+    <p class="muted">Thư viện tự động quét ảnh từ kho tệp — album, chia sẻ chỉ đọc.</p>
+</div>
+
+{% match share_link %}
+{% when Some with (l) %}
+<p class="note">Link chia sẻ chỉ hiện một lần — hãy lưu lại: <code>{{ l }}</code></p>
+{% when None %}
+{% endmatch %}
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if ok == "album" %}
+<p class="note">Đã tạo album.</p>
+{% elif ok == "renamed" %}
+<p class="note">Đã đổi tên album.</p>
+{% elif ok == "album-trashed" %}
+<p class="note">Đã bỏ album vào thùng rác — ảnh vẫn nằm trong kho tệp.</p>
+{% elif ok == "unshared" %}
+<p class="note">Đã thu hồi link chia sẻ album.</p>
+{% endif %}
+
+<div class="view-toolbar">
+    <form method="post" action="/app/photos/albums" class="view-new">
+        <input type="text" name="name" placeholder="Album mới" maxlength="180" required>
+        <button type="submit" class="btn-ghost">＋ Album</button>
+    </form>
+</div>
+
+<section class="card pad">
+    <h2>Tất cả ảnh</h2>
+    {% if photos.is_empty() %}
+    <p class="muted">Thư viện trống — upload ảnh ở kho tệp, worker sẽ quét trong vòng một phút.</p>
+    {% else %}
+    <p class="muted">{{ photos.len() }} ảnh gần nhất trong thư viện.</p>
+    <div class="photo-grid">
+        {% for p in photos %}
+        <a class="photo-tile" href="/app/files/{{ p.id }}" title="{{ p.name }}">
+            <img src="/app/files/{{ p.id }}/thumbnail" alt="{{ p.name }}" loading="lazy">
+        </a>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>Album</h2>
+    {% if albums.is_empty() %}
+    <p class="muted">Chưa có album nào — tạo album đầu tiên ở trên.</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Tên</th><th>Số ảnh</th><th>Cập nhật</th><th></th></tr></thead>
+            <tbody>
+                {% for a in albums %}
+                <tr>
+                    <td><a href="/app/photos/albums/{{ a.id }}"><strong>{{ a.name }}</strong></a></td>
+                    <td>{{ a.count }}</td>
+                    <td class="muted">{{ a.updated }}</td>
+                    <td class="cell-actions">
+                        <details class="menu">
+                            <summary aria-label="Thao tác album">⋯</summary>
+                            <div class="menu-body">
+                                <form method="post" action="/app/photos/albums/{{ a.id }}/rename">
+                                    <input type="text" name="name" value="{{ a.name }}" maxlength="180" required>
+                                    <button type="submit" class="linklike">Đổi tên</button>
+                                </form>
+                                <form method="post" action="/app/photos/albums/{{ a.id }}/share">
+                                    <input type="number" name="days" min="1" max="365" value="30" aria-label="Số ngày">
+                                    <button type="submit" class="linklike">Chia sẻ chỉ đọc</button>
+                                </form>
+                                <form method="post" action="/app/photos/albums/{{ a.id }}/unshare">
+                                    <button type="submit" class="linklike">Thu hồi link</button>
+                                </form>
+                                <form method="post" action="/app/photos/albums/{{ a.id }}/trash">
+                                    <button type="submit" class="linklike danger">Bỏ vào thùng rác</button>
+                                </form>
+                            </div>
+                        </details>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

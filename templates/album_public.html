@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}{{ name }} · Album chia sẻ · ZentBase{% endblock %}
+
+{% block content %}
+<main class="container public-shell">
+    <section class="card pad">
+        <p class="muted">Album được chia sẻ qua ZentBase — chỉ đọc</p>
+        <h1>{{ name }}</h1>
+        {% if photos.is_empty() %}
+        <p class="muted">Album chưa có ảnh công khai.</p>
+        {% else %}
+        <div class="photo-grid">
+            {% for p in photos %}
+            <a class="photo-tile" href="/f/photo/{{ p.id }}/raw" title="{{ p.name }}" target="_blank" rel="noopener">
+                <img src="/f/photo/{{ p.id }}/thumb" alt="{{ p.name }}" loading="lazy">
+            </a>
+            {% endfor %}
+        </div>
+        <p class="muted">Nhấn vào ảnh để mở ảnh gốc. Trang này chỉ đọc — người nhận không sửa được album.</p>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} · Sự kiện chia sẻ · ZentBase{% endblock %}
+
+{% block content %}
+<main class="container public-shell">
+    <article class="card pad note-public">
+        <p class="muted">Lời mời sự kiện qua ZentBase</p>
+        <h1>{{ title }}</h1>
+        <p><strong>{{ when }}</strong></p>
+        <p>{{ rrule_label }}</p>
+        {% if !location.is_empty() %}
+        <p>Địa điểm: {{ location }}</p>
+        {% endif %}
+        {% if !body.is_empty() %}
+        <p>{{ body }}</p>
+        {% endif %}
+    </article>
+</main>
+{% endblock %}

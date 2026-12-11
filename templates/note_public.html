@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} · Ghi chú chia sẻ · ZentBase{% endblock %}
+
+{% block content %}
+<main class="container public-shell">
+    <article class="card pad note-public">
+        <p class="muted">Ghi chú được chia sẻ qua ZentBase{% if !tags.is_empty() %} · {% for t in tags %}#{{ t }} {% endfor %}{% endif %}</p>
+        <h1>{{ title }}</h1>
+        <div class="note-body-rendered">{{ rendered|safe }}</div>
+        <p class="muted">Cập nhật lần cuối {{ updated }}.</p>
+    </article>
+</main>
+{% endblock %}
