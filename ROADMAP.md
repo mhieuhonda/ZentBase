@@ -192,9 +192,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Gắn tệp từ kho vào bản ghi và mở preview không upload lại.
-- [ ] Bình luận + mention đẩy đúng thông báo cho người được nhắc.
-- [ ] Dòng thời gian ghi đủ các thay đổi của bản ghi trong session làm việc.
+- [x] Gắn tệp từ kho vào bản ghi và mở preview không upload lại.
+- [x] Bình luận + mention đẩy đúng thông báo cho người được nhắc.
+- [x] Dòng thời gian ghi đủ các thay đổi của bản ghi trong session làm việc.
 
 ### G7 — Cộng tác thời gian thực
 
