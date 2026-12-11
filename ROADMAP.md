@@ -209,9 +209,9 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Hai trình duyệt mở cùng grid, sửa ở một phía hiển thị ở phía kia trong khoảng một giây.
-- [ ] Presence hiển thị đúng số người và tự rời khi đóng tab.
-- [ ] Kết nối đứt rồi nối lại không làm lệch dữ liệu.
+- [x] Hai trình duyệt mở cùng grid, sửa ở một phía hiển thị ở phía kia trong khoảng một giây.
+- [x] Presence hiển thị đúng số người và tự rời khi đóng tab.
+- [x] Kết nối đứt rồi nối lại không làm lệch dữ liệu.
 
 ### G8 — API & tự động hoá
 
