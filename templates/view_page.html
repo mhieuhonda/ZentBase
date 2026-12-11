@@ -3,6 +3,10 @@
 {% block title %}{{ v.view_name }} · {{ v.table_name }} · ZentBase{% endblock %}
 
 {% block content %}
+<div class="view-realtime"
+     data-realtime-view="{{ v.view_id }}"
+     data-trash="{% if v.trashed %}1{% endif %}"
+     data-grouped="{% if v.grouped %}1{% endif %}">
 <div class="page-head">
     <h1>{{ v.table_name }} <span class="badge">{{ v.view_type_label }}</span></h1>
     <p class="muted">
@@ -15,6 +19,12 @@
         {% endif %}
         {% endif %}
     </p>
+</div>
+
+{# G7 — ai đang xem cùng view, cập nhật qua SSE; ẩn khi JS tắt. #}
+<div class="presence" id="presence-bar" hidden aria-live="polite">
+    <span class="presence-dot" aria-hidden="true"></span>
+    <span id="presence-text"></span>
 </div>
 
 {% if !v.error.is_empty() %}
@@ -91,4 +101,6 @@
 {% if v.view_type == "form" %}{% include "partial_form.html" %}{% endif %}
 
 <div id="panel-host"></div>
+</div>
+<script src="/static/js/realtime.js" defer></script>
 {% endblock %}

@@ -6,6 +6,10 @@
 {% endif %}
 <form class="form" method="post" action="{{ p.action_url }}"
       {% if p.can_edit %}hx-post="{{ p.action_url }}" hx-target="#panel-host" hx-swap="innerHTML"{% endif %}>
+    {# G7 — baseline để phát hiện bản ghi đã bị người khác sửa từ lúc mở panel. #}
+    {% if !p.is_new %}
+    <input type="hidden" name="expected_modified" value="{{ p.modified_at }}">
+    {% endif %}
     {% for f in p.fields %}
     <label>{{ f.name }}{% if f.required %} *{% endif %}
         {% include "field_input.html" %}
@@ -16,6 +20,10 @@
     {% endfor %}
     {% if p.can_edit %}
     <button type="submit" class="btn-primary">{% if p.is_new %}Tạo bản ghi{% else %}Lưu thay đổi{% endif %}</button>
+    {% if p.can_force %}
+    {# Xung đột G7: bản ghi đã đổi từ lúc mở panel — ghi đè (last-write-wins). #}
+    <button type="submit" name="force" value="1" class="btn-danger">Ghi đè thay đổi</button>
+    {% endif %}
     {% endif %}
 </form>
 

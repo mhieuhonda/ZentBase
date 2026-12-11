@@ -1355,3 +1355,35 @@ a.cal-event:hover {
 .pad-top {
     margin-top: 0.75rem;
 }
+
+/* G7 — cộng tác thời gian thực */
+
+.presence {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.5rem 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
+.presence-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex: none;
+    animation: presence-pulse 2.5s ease-in-out infinite;
+}
+
+@keyframes presence-pulse {
+    50% {
+        opacity: 0.35;
+    }
+}
+
+/* Khóa mềm: dòng có người khác đang sửa */
+tr.being-edited > td.cell {
+    outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: -2px;
+}
