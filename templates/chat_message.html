@@ -1,0 +1,34 @@
+{# G14 — một dòng tin nhắn. Context: msg (ChatMessageView), hoặc đứng trong
+   vòng lặp của chat_room.html / chat_messages.html (biến vòng lặp `msg`).
+   Phòng riêng tư: body là placeholder, ciphertext nằm ở data-enc/data-iv
+   cho chat.js giải mã phía client. #}
+<li class="chat-msg{% if msg.mine %} mine{% endif %}" data-message-id="{{ msg.id }}"{% if !msg.enc.is_empty() %} data-enc="{{ msg.enc }}" data-iv="{{ msg.iv }}"{% endif %}>
+    <div class="chat-msg-meta">
+        <span class="chat-msg-author">{{ msg.author_display }}</span>
+        <time class="chat-msg-time">{{ msg.time }}</time>
+        {% if msg.edited %}<span class="badge">{{ "đã sửa"|tr }}</span>{% endif %}
+        {% if msg.mentioned %}<span class="badge">@{{ "bạn"|tr }}</span>{% endif %}
+    </div>
+    {% if msg.deleted %}
+    <p class="chat-msg-body muted">{{ "Tin nhắn đã xoá."|tr }}</p>
+    {% else %}
+    {% if !msg.enc.is_empty() %}
+    <p class="chat-msg-body muted enc-pending">{{ "Tin nhắn đã mã hoá — mở khoá trên thiết bị này để đọc."|tr }}</p>
+    {% else %}
+    <p class="chat-msg-body">{{ msg.body }}</p>
+    {% endif %}
+    {% if !msg.files.is_empty() %}
+    <ul class="chat-msg-files">
+        {% for f in msg.files %}
+        <li><a href="/app/files/{{ f.id }}">{{ "Tệp"|tr }}: {{ f.name }}</a></li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
+    {% if msg.can_edit || msg.can_delete %}
+    <div class="chat-msg-actions">
+        {% if msg.can_edit %}<button type="button" class="btn-ghost chat-edit-btn" @click="startEdit">{{ "Sửa"|tr }}</button>{% endif %}
+        {% if msg.can_delete %}<button type="button" class="btn-ghost chat-del-btn" @click="delMsg">{{ "Xoá"|tr }}</button>{% endif %}
+    </div>
+    {% endif %}
+</li>

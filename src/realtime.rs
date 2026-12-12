@@ -5,6 +5,11 @@
 //! trình duyệt nhận SSE rồi tự đổi dòng grid hoặc tải lại trang. Không có trạng
 //! thái trong DB: một peer sống đúng theo kết nối SSE của nó, đóng tab là rời.
 //!
+//! G14 dùng lại đúng hub này cho chat — không kênh riêng song song: mỗi phòng
+//! chat là một room (`join_chat`), presence chung cho cả hai loại, tín hiệu
+//! "đang gõ" là trạng thái `typing` của peer (tương tự khóa mềm), và tin nhắn
+//! mới / sửa / xoá đẩy qua `publish_chat`.
+//!
 //! Khóa mềm bản ghi chỉ là tín hiệu hiển thị ("X đang sửa") — không chặn ai ghi;
 //! xung đột dữ liệu thật xử lý bằng last-write-wins ở tầng `data`, kèm cảnh báo
 //! khi đóng/mở panel (so `modified_at` lúc mở với lúc lưu).
@@ -27,7 +32,7 @@ const PEER_CHANNEL: usize = 128;
 /// Một sự kiện đẩy xuống kết nối SSE.
 #[derive(Clone)]
 pub struct HubEvent {
-    /// Tên sự kiện SSE: hello / presence / record / structure / ping.
+    /// Tên sự kiện SSE: hello / presence / record / structure / message / ping.
     pub name: &'static str,
     /// Payload dạng JSON.
     pub data: String,
@@ -40,12 +45,25 @@ struct Peer {
     display_name: String,
     /// Bản ghi panel / ô đang sửa (khóa mềm); None = chỉ đang xem.
     editing: Option<Uuid>,
+    /// G14 — peer đang gõ tin nhắn trong phòng chat; view bảng luôn false.
+    typing: bool,
     tx: PeerTx,
+}
+
+/// Phạm vi của một room: view dữ liệu của bảng (G7) hay phòng chat (G14).
+/// Quyết định fan-out: publish theo table_id chỉ đụng room view, publish
+/// chat chỉ đụng room chat tương ứng.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// Room theo view của bảng — table_id để fan-out theo bảng.
+    View(Uuid),
+    /// Room chat (G14) — key chính là room_id.
+    Chat,
 }
 
 /// Mọi peer của một view, kèm bảng để đẩy sự kiện theo table.
 struct Room {
-    table_id: Uuid,
+    scope: Scope,
     peers: HashMap<u64, Peer>,
 }
 
@@ -63,6 +81,7 @@ fn peer_json(p: &Peer) -> Value {
         "name": if p.display_name.is_empty() { &p.username } else { &p.display_name },
         "username": p.username,
         "editing": p.editing,
+        "typing": p.typing,
     })
 }
 
@@ -90,6 +109,36 @@ impl Hub {
         username: &str,
         display_name: &str,
     ) -> (u64, mpsc::Receiver<HubEvent>) {
+        self.join_room(
+            view_id,
+            Scope::View(table_id),
+            user_id,
+            username,
+            display_name,
+        )
+    }
+
+    /// G14 — một trình duyệt mở phòng chat: đăng ký peer và nhận presence
+    /// như view dữ liệu (ai đang trong phòng, ai đang gõ).
+    pub fn join_chat(
+        &self,
+        room_id: Uuid,
+        user_id: Uuid,
+        username: &str,
+        display_name: &str,
+    ) -> (u64, mpsc::Receiver<HubEvent>) {
+        self.join_room(room_id, Scope::Chat, user_id, username, display_name)
+    }
+
+    /// Chung cho view (G7) và phòng chat (G14): key là view_id / room_id.
+    fn join_room(
+        &self,
+        key: Uuid,
+        scope: Scope,
+        user_id: Uuid,
+        username: &str,
+        display_name: &str,
+    ) -> (u64, mpsc::Receiver<HubEvent>) {
         let (tx, rx) = mpsc::channel(PEER_CHANNEL);
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let peer = Peer {
@@ -97,15 +146,16 @@ impl Hub {
             username: username.to_owned(),
             display_name: display_name.to_owned(),
             editing: None,
+            typing: false,
             tx: tx.clone(),
         };
         let hello = {
             let mut rooms = self.lock();
-            let room = rooms.entry(view_id).or_insert_with(|| Room {
-                table_id,
+            let room = rooms.entry(key).or_insert_with(|| Room {
+                scope,
                 peers: HashMap::new(),
             });
-            room.table_id = table_id;
+            room.scope = scope;
             room.peers.insert(conn, peer);
             // Hello cho người mới: id kết nối, chính mình, và presence hiện tại.
             let hello = HubEvent {
@@ -151,6 +201,29 @@ impl Hub {
         Some(event)
     }
 
+    /// G14 — đánh dấu peer đang gõ / ngừng gõ trong phòng chat rồi báo
+    /// presence. Cùng quy tắc với khóa mềm: chỉ peer của người gửi được đổi.
+    pub fn set_typing(
+        &self,
+        room_id: Uuid,
+        conn: u64,
+        user_id: Uuid,
+        typing: bool,
+    ) -> Option<HubEvent> {
+        let mut rooms = self.lock();
+        let room = rooms.get_mut(&room_id)?;
+        let peer = room.peers.get_mut(&conn)?;
+        if peer.user_id != user_id || peer.typing == typing {
+            return None;
+        }
+        peer.typing = typing;
+        let event = presence_event(room);
+        for p in room.peers.values() {
+            let _ = p.tx.try_send(event.clone());
+        }
+        Some(event)
+    }
+
     /// Đẩy một thay đổi bản ghi tới mọi view của bảng: client tự đổi dòng
     /// tương ứng (`kind` = created / updated / trashed / restored / purged)
     /// hoặc tải lại cả view (kind = reload — dành cho thay đổi hàng loạt).
@@ -186,12 +259,58 @@ impl Hub {
         });
     }
 
+    /// G14 — đẩy một tin nhắn chat tới mọi peer đang mở phòng (kind =
+    /// created / edited / deleted). Payload chính là định dạng push dành
+    /// sẵn cho ứng dụng di động (G17): `event` + room + message + actor + at,
+    /// client web lẫn client mobile nghe cùng một hình thái sự kiện.
+    pub fn publish_chat(
+        &self,
+        room_id: Uuid,
+        kind: &str,
+        message_id: Uuid,
+        actor_id: Uuid,
+        actor: &str,
+    ) {
+        let event = HubEvent {
+            name: "message",
+            data: json!({
+                "event": "chat.message",
+                "room_id": room_id,
+                "kind": kind,
+                "message_id": message_id,
+                "actor_id": actor_id,
+                "actor": actor,
+                "at": chrono::Utc::now().to_rfc3339(),
+            })
+            .to_string(),
+        };
+        let mut dead: Vec<u64> = vec![];
+        {
+            let rooms = self.lock();
+            let Some(room) = rooms.get(&room_id) else {
+                return;
+            };
+            if room.scope != Scope::Chat {
+                return;
+            }
+            for (conn, peer) in room.peers.iter() {
+                if peer.tx.try_send(event.clone()).is_err() {
+                    dead.push(*conn);
+                }
+            }
+        }
+        if !dead.is_empty() {
+            self.drop_peers(room_id, &dead);
+        }
+    }
+
     fn publish(&self, table_id: Uuid, name: &'static str, payload: impl Fn(Uuid) -> Value) {
         let mut dead: Vec<(Uuid, u64)> = vec![];
         {
             let rooms = self.lock();
             for (view_id, room) in rooms.iter() {
-                if room.table_id != table_id {
+                // Chỉ room view của đúng bảng; room chat không nhận sự kiện bảng.
+                if room.scope != Scope::View(table_id) {
                     continue;
                 }
                 let event = HubEvent {
@@ -216,6 +335,25 @@ impl Hub {
                             let _ = p.tx.try_send(event.clone());
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Gỡ các peer đã rời khỏi một room rồi báo presence cho người còn lại.
+    fn drop_peers(&self, key: Uuid, dead: &[u64]) {
+        let mut rooms = self.lock();
+        if let Some(room) = rooms.get_mut(&key) {
+            let mut changed = false;
+            for conn in dead {
+                if room.peers.remove(conn).is_some() {
+                    changed = true;
+                }
+            }
+            if changed {
+                let event = presence_event(room);
+                for p in room.peers.values() {
+                    let _ = p.tx.try_send(event.clone());
                 }
             }
         }
@@ -364,5 +502,81 @@ mod tests {
         let left = hub.lock().get(&view).map(|r| r.peers.len()).unwrap_or(0);
         assert_eq!(left, 1);
         assert!(hub.set_editing(view, conn2, uid, None).is_none());
+    }
+
+    #[test]
+    fn chat_join_và_publish_message() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let room = Uuid::new_v4();
+        let (_, mut rx) = hub.join_chat(room, uid, &uname, &dname);
+        assert!(drain(&mut rx).iter().any(|e| e.name == "hello"));
+
+        let msg = Uuid::new_v4();
+        hub.publish_chat(room, "created", msg, uid, &uname);
+        let events = drain(&mut rx);
+        let ev = events
+            .iter()
+            .find(|e| e.name == "message")
+            .expect("có message");
+        assert!(ev.data.contains(&msg.to_string()));
+    }
+
+    #[test]
+    fn publish_chat_không_chảy_sang_view_và_ngược_lại() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let table = Uuid::new_v4();
+        let view = Uuid::new_v4();
+        let chat = Uuid::new_v4();
+        // Cùng người mở cả view và phòng chat — hai room tách biệt.
+        let (_, mut rxv) = hub.join(view, table, uid, &uname, &dname);
+        let (_, mut rxc) = hub.join_chat(chat, uid, &uname, &dname);
+        drain(&mut rxv);
+        drain(&mut rxc);
+
+        // Bảng đổi: phòng chat không nhận; room chat trùng key với view_id
+        // giả định cũng không nhận vì scope khác.
+        let rec = Uuid::new_v4();
+        hub.publish_record(table, "updated", Some(rec), uid, &uname);
+        assert!(!drain(&mut rxc).iter().any(|e| e.name == "record"));
+        assert!(drain(&mut rxv).iter().any(|e| e.name == "record"));
+
+        // Chat đổi: view không nhận.
+        let msg = Uuid::new_v4();
+        hub.publish_chat(chat, "created", msg, uid, &uname);
+        assert!(!drain(&mut rxv).iter().any(|e| e.name == "message"));
+        assert!(drain(&mut rxc).iter().any(|e| e.name == "message"));
+    }
+
+    #[test]
+    fn set_typing_báo_presence_cho_phòng_chat() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let room = Uuid::new_v4();
+        let (conn, mut rx) = hub.join_chat(room, uid, &uname, &dname);
+        drain(&mut rx);
+
+        assert!(hub.set_typing(room, conn, uid, true).is_some());
+        let events = drain(&mut rx);
+        let presence = events
+            .iter()
+            .find(|e| e.name == "presence")
+            .expect("có presence");
+        assert!(presence.data.contains("\"typing\":true"));
+
+        // Gõ tiếp khi vẫn đang gõ: không đổi trạng thái, không phát thêm.
+        assert!(hub.set_typing(room, conn, uid, true).is_none());
+        // Ngừng gõ: presence trở lại false.
+        assert!(hub.set_typing(room, conn, uid, false).is_some());
+        let events = drain(&mut rx);
+        let presence = events
+            .iter()
+            .find(|e| e.name == "presence")
+            .expect("có presence");
+        assert!(presence.data.contains("\"typing\":false"));
+
+        // Kết nối lạ bị bỏ qua, không panic.
+        assert!(hub.set_typing(room, conn + 999, uid, true).is_none());
     }
 }

@@ -1,0 +1,34 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ "Tìm tin nhắn"|tr }} · {{ "Chat"|tr }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Tìm tin nhắn"|tr }}</h1>
+    <p class="muted">{{ "Tìm kiếm toàn văn trong các phòng bạn được xem; phòng riêng tư không đánh chỉ mục ở server."|tr }}</p>
+</div>
+
+<div class="view-toolbar">
+    <form method="get" action="/app/chat/search" class="view-new search-form">
+        <input type="search" name="q" placeholder="{{ "Từ khoá trong tin nhắn…"|tr }}" value="{{ query }}" aria-label="{{ "Từ khoá tìm"|tr }}">
+        <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
+    </form>
+</div>
+
+<section class="card pad">
+    <h2>{{ "Kết quả"|tr }} <span class="badge">{{ hits.len() }}</span></h2>
+    {% if hits.is_empty() %}
+    <p class="muted">{% if query.chars().count() < 2 %}{{ "Nhập ít nhất 2 ký tự để tìm."|tr }}{% else %}{{ "Không có tin nhắn nào khớp."|tr }}{% endif %}</p>
+    {% endif %}
+    <ul class="search-hits">
+        {% for h in hits %}
+        <li>
+            <a class="hit-title" href="/app/chat/rooms/{{ h.room_id }}">{{ h.room }}</a>
+            <span class="hit-context">{{ h.snippet }}</span>
+            <span class="badge">{{ h.time }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    <p><a class="btn-ghost" href="/app/chat">← {{ "Quay lại chat"|tr }}</a></p>
+</section>
+{% endblock %}

@@ -1049,3 +1049,145 @@ pub struct KeysTemplate {
     pub ok: String,
     pub err: String,
 }
+
+// ---------- G14: chat nội bộ ----------
+
+/// Trang chat chưa mở phòng: sidebar phòng + điểm bắt đầu.
+#[derive(Template)]
+#[template(path = "chat_page.html")]
+pub struct ChatPageTemplate {
+    pub user: UserView,
+    pub rooms: Vec<ChatRoomItem>,
+    pub users: Vec<UserOption>,
+    pub bases: Vec<BaseOption>,
+    pub err: String,
+}
+
+/// Trang chat đang mở phòng: sidebar + nội dung phòng.
+#[derive(Template)]
+#[template(path = "chat_room.html")]
+pub struct ChatRoomPageTemplate {
+    pub user: UserView,
+    pub rooms: Vec<ChatRoomItem>,
+    pub users: Vec<UserOption>,
+    pub bases: Vec<BaseOption>,
+    pub room: ChatRoomView,
+    pub err: String,
+    pub ok: String,
+}
+
+/// Một base trong form tạo kênh chat.
+pub struct BaseOption {
+    pub id: String,
+    pub name: String,
+}
+
+/// Một phòng trong sidebar.
+pub struct ChatRoomItem {
+    pub id: String,
+    pub kind: String,
+    pub display: String,
+    pub e2ee: bool,
+    pub unread: i64,
+    pub preview: String,
+    pub last_time: String,
+    pub active: bool,
+}
+
+/// Nội dung phòng đang mở: tin nhắn, soạn tin, thành viên.
+pub struct ChatRoomView {
+    pub room_id: String,
+    pub kind: String,
+    pub title: String,
+    pub e2ee: bool,
+    /// id không gian khoá G13 (rỗng khi phòng không riêng tư).
+    pub space_id: String,
+    /// Kênh gắn base — link về trang base; rỗng với phòng còn lại.
+    pub base_id: String,
+    pub can_manage: bool,
+    pub members: Vec<ChatMemberView>,
+    pub msgs: Vec<ChatMessageView>,
+    /// Con trỏ khối cũ hơn (created_at rfc3339, id) cho nút tải thêm.
+    pub next: Option<(String, String)>,
+    pub file_options: Vec<FileOption>,
+    pub can_send: bool,
+}
+
+/// Một thành viên phòng với mốc đã xem.
+pub struct ChatMemberView {
+    pub user_id: String,
+    pub username: String,
+    pub display: String,
+    pub role: String,
+    pub read_label: String,
+}
+
+/// Một dòng tin nhắn. Phòng riêng tư: body là placeholder, ciphertext nằm
+/// trong enc/iv để client giải mã.
+pub struct ChatMessageView {
+    pub id: String,
+    pub author: String,
+    pub author_display: String,
+    pub mine: bool,
+    pub time: String,
+    pub body: String,
+    pub enc: String,
+    pub iv: String,
+    pub files: Vec<FileAttachView>,
+    pub edited: bool,
+    pub deleted: bool,
+    pub can_edit: bool,
+    pub can_delete: bool,
+    pub mentioned: bool,
+}
+
+/// Tệp đính kèm một tin nhắn.
+pub struct FileAttachView {
+    pub id: String,
+    pub name: String,
+}
+
+/// Tệp kho để chọn đính kèm.
+pub struct FileOption {
+    pub id: String,
+    pub name: String,
+}
+
+/// Một dòng tin nhắn — trả cho HTMX / SSE fetch.
+#[derive(Template)]
+#[template(path = "chat_message.html")]
+pub struct ChatMessageTemplate {
+    pub msg: ChatMessageView,
+}
+
+/// Khối tin nhắn cũ hơn (tải thêm) + nút tải tiếp qua hx-swap-oob.
+#[derive(Template)]
+#[template(path = "chat_messages.html")]
+pub struct ChatMessagesTemplate {
+    pub room_id: String,
+    pub msgs: Vec<ChatMessageView>,
+    pub next: Option<(String, String)>,
+}
+
+/// Kết quả tìm kiếm tin nhắn.
+#[derive(Template)]
+#[template(path = "chat_search.html")]
+pub struct ChatSearchTemplate {
+    pub user: UserView,
+    pub query: String,
+    pub hits: Vec<ChatHitView>,
+}
+
+pub struct ChatHitView {
+    pub room_id: String,
+    pub room: String,
+    pub snippet: String,
+    pub time: String,
+}
+
+/// Badge số tin chưa đọc cho thanh ứng dụng.
+#[derive(Template)]
+#[template(path = "chat_badge.html")]
+pub struct ChatBadgeTemplate {
+    pub unread: i64,
+}

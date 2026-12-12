@@ -1,0 +1,150 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ room.title }} · {{ "Chat"|tr }} · ZentBase{% endblock %}
+
+{% block scripts %}
+{# chat.js là thành phần Alpine: đăng ký TRƯỚC alpine.min.js (xem app.js).
+   JS tắt: đọc lịch sử và gửi form vẫn chạy — chỉ mất realtime và mã hoá. #}
+<script src="/static/js/chat.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Chat"|tr }} <span class="badge">{{ room.title }}</span></h1>
+</div>
+
+{% if !err.is_empty() %}
+<p class="error">{{ err }}</p>
+{% endif %}
+{% if ok == "private" %}
+<p class="note">{{ "Đã bật riêng tư: khoá phòng được bọc cho từng thiết bị thành viên ngay lần mở kế tiếp."|tr }}</p>
+{% endif %}
+
+<div class="chat-layout">
+    {% include "chat_rooms.html" %}
+
+    <section class="chat-room card"
+             x-data="zbChat('{{ room.room_id }}', {% if room.e2ee %}true{% else %}false{% endif %}, '{{ room.space_id }}')">
+        <header class="chat-room-head">
+            <h2>
+                {%- if room.e2ee -%}<span title="{{ "Phòng riêng tư — mã hoá đầu-cuối"|tr }}" aria-hidden="true">🔒</span> {%- endif -%}
+                {{ room.title }}
+                {% if room.kind == "channel" %}<span class="badge">{{ "Kênh"|tr }}</span>
+                {% elif room.kind == "group" %}<span class="badge">{{ "Nhóm"|tr }}</span>
+                {% else %}<span class="badge">{{ "1-1"|tr }}</span>{% endif %}
+            </h2>
+            {% if !room.base_id.is_empty() %}
+            <p class="muted"><a class="btn-ghost" href="/app/bases/{{ room.base_id }}">← {{ "Base"|tr }}</a></p>
+            {% endif %}
+            <div class="chat-room-actions">
+                {% if room.can_manage && room.kind != "direct" %}
+                <details class="chat-manage">
+                    <summary>{{ "Quản trị"|tr }}</summary>
+                    <form method="post" action="/app/chat/rooms/{{ room.room_id }}/rename" class="form">
+                        <label>{{ "Tên phòng"|tr }} <input type="text" name="name" required maxlength="80" value="{{ room.title }}"></label>
+                        <button type="submit" class="btn-ghost">{{ "Đổi tên"|tr }}</button>
+                        {% include "csrf_field.html" %}
+                    </form>
+                    {% if room.kind == "group" && !room.e2ee %}
+                    <form method="post" action="/app/chat/rooms/{{ room.room_id }}/private" x-data="zbConfirm" @submit="guard" data-confirm="{{ "Bật riêng tư mã hoá nội dung phòng; thành viên cần mở khoá trên thiết bị của mình. Tiếp tục?"|tr }}">
+                        <button type="submit" class="btn-ghost">{{ "Bật riêng tư"|tr }}</button>
+                        {% include "csrf_field.html" %}
+                    </form>
+                    {% endif %}
+                    <form method="post" action="/app/chat/rooms/{{ room.room_id }}/delete" x-data="zbConfirm" @submit="guard" data-confirm="{{ "Xoá phòng xoá luôn toàn bộ tin nhắn. Tiếp tục?"|tr }}">
+                        <button type="submit" class="btn-ghost danger">{{ "Xoá phòng"|tr }}</button>
+                        {% include "csrf_field.html" %}
+                    </form>
+                </details>
+                {% endif %}
+                {% if room.kind != "direct" %}
+                <form method="post" action="/app/chat/rooms/{{ room.room_id }}/leave" class="inline-form">
+                    <button type="submit" class="btn-ghost">{{ "Rời phòng"|tr }}</button>
+                    {% include "csrf_field.html" %}
+                </form>
+                {% endif %}
+            </div>
+        </header>
+
+        <div class="chat-history" id="chat-history">
+            {% match room.next %}
+            {% when Some with (c) %}
+            <div id="chat-load-more">
+                <a class="btn-ghost" href="/app/chat/rooms/{{ room.room_id }}/messages?before={{ c.0 }}&amp;before_id={{ c.1 }}"
+                   hx-get="/app/chat/rooms/{{ room.room_id }}/messages?before={{ c.0 }}&amp;before_id={{ c.1 }}"
+                   hx-target="#chat-msgs" hx-swap="afterbegin">{{ "Tải tin nhắn cũ hơn"|tr }}</a>
+            </div>
+            {% when None %}
+            {% endmatch %}
+            <ul id="chat-msgs" class="chat-msgs" aria-live="polite">
+                {% if room.msgs.is_empty() %}
+                <li class="muted chat-empty-note">{{ "Chưa có tin nhắn nào — gửi tin đầu tiên."|tr }}</li>
+                {% endif %}
+                {% for msg in room.msgs %}
+                {% include "chat_message.html" %}
+                {% endfor %}
+            </ul>
+            {# G14 — presence ai đang gõ, cập nhật qua SSE; ẩn khi JS tắt. #}
+            <div class="typing-bar" id="typing-bar" x-show="typingLabel !== ''" aria-live="polite" x-cloak>
+                <span class="typing-dots" aria-hidden="true"></span>
+                <span id="typing-text" x-text="typingLabel"></span>
+            </div>
+        </div>
+
+        {% if room.can_send %}
+        <form id="chat-compose" class="chat-compose" method="post"
+              action="/app/chat/rooms/{{ room.room_id }}/messages"
+              {% if !room.e2ee %}hx-post="/app/chat/rooms/{{ room.room_id }}/messages"
+              hx-target="#chat-msgs" hx-swap="beforeend"{% endif %}>
+            {% if room.e2ee %}
+            <p class="muted chat-enc-note">{{ "Phòng riêng tư: nội dung được mã hoá trên trình duyệt trước khi lên server — cần JavaScript để soạn tin."|tr }}</p>
+            {% endif %}
+            <textarea name="body" id="chat-input" rows="3" maxlength="4000"
+                      placeholder="{{ "Nhập tin nhắn… @username để nhắc ai đó"|tr}}"
+                      {% if room.e2ee %}required{% endif %}></textarea>
+            {% if !room.file_options.is_empty() %}
+            <details class="chat-attach">
+                <summary>{{ "Đính tệp từ kho"|tr }}</summary>
+                <div class="chat-attach-list">
+                    {% for f in room.file_options %}
+                    <label class="check-row"><input type="checkbox" name="file_ids" value="{{ f.id }}"> {{ f.name }}</label>
+                    {% endfor %}
+                </div>
+            </details>
+            {% endif %}
+            <button type="submit" class="btn-primary">{{ "Gửi"|tr }}</button>
+            {% include "csrf_field.html" %}
+        </form>
+        {% endif %}
+
+        <aside class="chat-members">
+            <h3>{{ "Thành viên"|tr }} <span class="badge">{{ room.members.len() }}</span></h3>
+            <ul>
+                {% for m in room.members %}
+                <li>
+                    <span class="chat-member-name" title="{{ m.username }}">{{ m.display }}</span>
+                    {% if m.role == "manager" %}<span class="badge">{{ "Quản trị"|tr }}</span>{% endif %}
+                    <span class="muted chat-member-read">{{ "đã xem"|tr }} {{ m.read_label }}</span>
+                    {% if room.can_manage && m.role != "manager" %}
+                    <form method="post" action="/app/chat/rooms/{{ room.room_id }}/members/remove" class="inline-form">
+                        <input type="hidden" name="user_id" value="{{ m.user_id }}">
+                        <button type="submit" class="linklike" title="{{ "Gỡ khỏi phòng"|tr }}">×</button>
+                        {% include "csrf_field.html" %}
+                    </form>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% if room.can_manage && room.kind != "direct" %}
+            <form method="post" action="/app/chat/rooms/{{ room.room_id }}/members" class="form chat-add-member">
+                <label>{{ "Thêm thành viên (username)"|tr }}
+                    <input type="text" name="username" required maxlength="64" placeholder="username">
+                </label>
+                <button type="submit" class="btn-ghost">{{ "Thêm"|tr }}</button>
+                {% include "csrf_field.html" %}
+            </form>
+            {% endif %}
+        </aside>
+    </section>
+</div>
+{% endblock %}

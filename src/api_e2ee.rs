@@ -117,7 +117,8 @@ pub async fn device_register(
         if !body.backup_acknowledged || body.backup_blob.trim().is_empty() {
             return Ok(bad("bật E2EE cần tải bản sao lưu khoá và xác nhận đã lưu"));
         }
-        let d = e2ee::register_first_device(&state.pool, current.user.id, label, &body.public_jwk).await?;
+        let d = e2ee::register_first_device(&state.pool, current.user.id, label, &body.public_jwk)
+            .await?;
         e2ee::put_backup(&state.pool, current.user.id, &body.backup_blob, true).await?;
         d
     };
@@ -188,10 +189,7 @@ pub async fn device_revoke(
         None,
     )
     .await?;
-    let detail: Vec<_> = spaces
-        .iter()
-        .map(|s| json!({ "space_id": s }))
-        .collect();
+    let detail: Vec<_> = spaces.iter().map(|s| json!({ "space_id": s })).collect();
     Ok(ok_json(json!({ "rotated_spaces": detail })))
 }
 
@@ -209,7 +207,9 @@ pub async fn device_verify(
         .iter()
         .any(|d| d.revoked_at.is_none() && e2ee::is_verified(d))
     {
-        return Ok(bad("chỉ thiết bị đã được xác nhận mới xác nhận được thiết bị khác"));
+        return Ok(bad(
+            "chỉ thiết bị đã được xác nhận mới xác nhận được thiết bị khác",
+        ));
     }
     let target = devices.iter().find(|d| d.id == id);
     let Some(t) = target else {
@@ -241,7 +241,8 @@ pub async fn device_verify(
 
 #[derive(Deserialize)]
 pub struct SpaceBody {
-    /// 'folder' (thư mục tệp riêng) hoặc 'base' (base dữ liệu riêng).
+    /// 'folder' (thư mục tệp riêng), 'base' (base dữ liệu riêng) hoặc
+    /// 'chat' (phòng chat nhóm riêng tư, G14).
     pub kind: String,
     pub space_id: Uuid,
 }
@@ -254,20 +255,31 @@ pub async fn space_enable(
     current: CurrentUser,
     Json(body): Json<SpaceBody>,
 ) -> Result<Response, AppError> {
-    if body.kind != "folder" && body.kind != "base" {
-        return Ok(bad("kind cần là 'folder' hoặc 'base'"));
+    if body.kind != "folder" && body.kind != "base" && body.kind != "chat" {
+        return Ok(bad("kind cần là 'folder', 'base' hoặc 'chat'"));
     }
     let devices = e2ee::devices_of(&state.pool, current.user.id).await?;
     if !devices.iter().any(|d| d.revoked_at.is_none()) {
         return Ok(bad("bật E2EE cho không gian cần thiết bị đã đăng ký"));
     }
-    // Không gian phải thuộc về người dùng.
+    // Không gian phải thuộc về người dùng — phòng chat chỉ cần caller là
+    // manager (G14: enable_private đã kiểm tra, API tự kiểm lại).
     let owns = if body.kind == "folder" {
         sqlx::query_scalar::<_, Uuid>("select owner_id from folders where id = $1")
             .bind(body.space_id)
             .fetch_optional(&state.pool)
             .await?
             .is_some_and(|o| o == current.user.id)
+    } else if body.kind == "chat" {
+        let room: Option<crate::chat::RoomRow> = sqlx::query_as(
+            "select id, kind, name, base_id, e2ee_space, created_by, last_message_at
+             from chat_rooms where id = $1",
+        )
+        .bind(body.space_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        room.is_some_and(|r| r.e2ee_space.is_none())
+            && crate::chat::is_manager(&state.pool, body.space_id, current.user.id).await?
     } else {
         sqlx::query_scalar::<_, Uuid>("select owner_id from bases where id = $1")
             .bind(body.space_id)
@@ -282,6 +294,13 @@ pub async fn space_enable(
     if body.kind == "base" {
         sqlx::query("update db_tables set e2ee_base = true where base_id = $1")
             .bind(body.space_id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if body.kind == "chat" {
+        sqlx::query("update chat_rooms set e2ee_space = $2 where id = $1")
+            .bind(body.space_id)
+            .bind(space.id)
             .execute(&state.pool)
             .await?;
     }
@@ -319,7 +338,9 @@ fn default_generation() -> i32 {
 }
 
 /// POST /api/v1/e2ee/wrapped-deks — client đẩy bản DEK bọc cho một thiết bị
-/// (khi bật không gian, thêm thiết bị, hoặc bọc lại sau thu hồi).
+/// (khi bật không gian, thêm thiết bị, hoặc bọc lại sau thu hồi). Với không
+/// gian chat (G14), manager phòng bọc DEK cho thiết bị của **thành viên
+/// khác** — thiết bị không còn phải của chính người đẩy.
 pub async fn wrapped_dek_put(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -328,30 +349,62 @@ pub async fn wrapped_dek_put(
     if body.ciphertext.trim().is_empty() || body.ciphertext.len() > 4096 {
         return Ok(bad("ciphertext DEK rỗng hoặc quá dài"));
     }
-    // Thiết bị và không gian phải thuộc người dùng; DEK chỉ bọc cho thiết bị
-    // còn sống.
-    let owned = sqlx::query_scalar::<_, bool>(
+    // Thiết bị và không gian phải hợp lệ; DEK chỉ bọc cho thiết bị còn sống.
+    // Không gian thường: cả hai thuộc người dùng. Không gian chat: người đẩy
+    // là manager của phòng gắn với space, thiết bị thuộc một thành viên phòng.
+    let chat_ok: bool = sqlx::query_scalar(
         "select exists (
-            select 1 from e2ee_devices d, e2ee_spaces s
-            where d.id = $1 and d.user_id = $2 and d.revoked_at is null
-              and s.id = $3 and s.owner_id = $2
+            select 1 from e2ee_spaces s
+            join chat_rooms r on r.e2ee_space = s.id
+            join chat_room_members mgr on mgr.room_id = r.id and mgr.role = 'manager'
+                 and mgr.user_id = $1
+            join chat_room_members mem on mem.room_id = r.id
+            join e2ee_devices d on d.id = $2 and d.user_id = mem.user_id
+                 and d.revoked_at is null
+            where s.id = $3 and s.kind = 'chat'
         )",
     )
-    .bind(body.device_id)
     .bind(current.user.id)
+    .bind(body.device_id)
     .bind(body.space_id)
     .fetch_one(&state.pool)
     .await?;
+    let owned: bool = if chat_ok {
+        true
+    } else {
+        sqlx::query_scalar(
+            "select exists (
+                select 1 from e2ee_devices d, e2ee_spaces s
+                where d.id = $1 and d.user_id = $2 and d.revoked_at is null
+                  and s.id = $3 and s.owner_id = $2
+            )",
+        )
+        .bind(body.device_id)
+        .bind(current.user.id)
+        .bind(body.space_id)
+        .fetch_one(&state.pool)
+        .await?
+    };
     if !owned {
         return Ok(bad("thiết bị hoặc không gian không hợp lệ"));
     }
-    e2ee::put_wrapped_dek(&state.pool, body.space_id, body.device_id, &body.ciphertext, body.generation)
-        .await?;
-    Ok(ok_json(json!({ "stored": true, "generation": body.generation })))
+    e2ee::put_wrapped_dek(
+        &state.pool,
+        body.space_id,
+        body.device_id,
+        &body.ciphertext,
+        body.generation,
+    )
+    .await?;
+    Ok(ok_json(
+        json!({ "stored": true, "generation": body.generation }),
+    ))
 }
 
 /// GET /api/v1/e2ee/wrapped-deks?space_id=… — mọi bản DEK bọc của một
 /// không gian cho các thiết bị còn sống; thiết bị tự tìm bản của mình.
+/// Không gian chat (G14): thành viên phòng cũng đọc được — mỗi client chỉ
+/// giải được bản bọc cho thiết bị của chính nó, bản của người khác vô nghĩa.
 pub async fn wrapped_deks_list(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -360,15 +413,30 @@ pub async fn wrapped_deks_list(
     let Some(space_id) = q.space_id else {
         return Ok(bad("thiếu space_id"));
     };
-    let owned: Option<Uuid> = sqlx::query_scalar(
-        "select id from e2ee_spaces where id = $1 and owner_id = $2",
-    )
-    .bind(space_id)
-    .bind(current.user.id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let owned: Option<Uuid> =
+        sqlx::query_scalar("select id from e2ee_spaces where id = $1 and owner_id = $2")
+            .bind(space_id)
+            .bind(current.user.id)
+            .fetch_optional(&state.pool)
+            .await?;
     if owned.is_none() {
-        return Ok(not_found());
+        // Không phải chủ space: vẫn cho đọc nếu là thành viên phòng chat
+        // gắn với không gian này (G14 — cần DEK để giải mã tin nhắn).
+        let member: bool = sqlx::query_scalar(
+            "select exists (
+                select 1 from e2ee_spaces s
+                join chat_rooms r on r.e2ee_space = s.id
+                join chat_room_members m on m.room_id = r.id
+                where s.id = $1 and s.kind = 'chat' and m.user_id = $2
+            )",
+        )
+        .bind(space_id)
+        .bind(current.user.id)
+        .fetch_one(&state.pool)
+        .await?;
+        if !member {
+            return Ok(not_found());
+        }
     }
     let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(
         "select w.device_id, w.ciphertext, w.generation
@@ -423,7 +491,9 @@ pub async fn backup_put(
         None,
     )
     .await?;
-    Ok(ok_json(json!({ "stored": true, "acknowledged": body.acknowledge })))
+    Ok(ok_json(
+        json!({ "stored": true, "acknowledged": body.acknowledge }),
+    ))
 }
 
 /// GET /api/v1/e2ee/backup — tải lại bản sao lưu khoá (nếu chưa kịp lưu).
@@ -509,7 +579,11 @@ pub async fn upload_e2ee_file(
                 // (và không thể) hiểu nội dung.
                 let tmp_key = format!("blobs-tmp/{}", Uuid::new_v4());
                 let mut chunks: Vec<bytes::Bytes> = vec![];
-                while let Some(chunk) = field.chunk().await.map_err(|e| AppError(anyhow::anyhow!("{e}")))? {
+                while let Some(chunk) = field
+                    .chunk()
+                    .await
+                    .map_err(|e| AppError(anyhow::anyhow!("{e}")))?
+                {
                     chunks.push(chunk);
                 }
                 let buf: bytes::Bytes = chunks.concat().into();
@@ -641,18 +715,15 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/e2ee", get(e2ee_state))
         .route("/api/v1/e2ee/devices", post(device_register))
-        .route(
-            "/api/v1/e2ee/devices/{id}/revoke",
-            post(device_revoke),
-        )
+        .route("/api/v1/e2ee/devices/{id}/revoke", post(device_revoke))
         .route("/api/v1/e2ee/devices/{id}/verify", post(device_verify))
         .route("/api/v1/e2ee/spaces", post(space_enable))
-        .route("/api/v1/e2ee/wrapped-deks", post(wrapped_dek_put).get(wrapped_deks_list))
+        .route(
+            "/api/v1/e2ee/wrapped-deks",
+            post(wrapped_dek_put).get(wrapped_deks_list),
+        )
         .route("/api/v1/e2ee/backup", post(backup_put).get(backup_get))
         .route("/api/v1/e2ee/files", post(upload_e2ee_file))
-        .route(
-            "/api/v1/e2ee/files/{id}",
-            get(get_e2ee_file),
-        )
+        .route("/api/v1/e2ee/files/{id}", get(get_e2ee_file))
         .route("/api/v1/e2ee/files/{id}/download", get(download_e2ee_file))
 }

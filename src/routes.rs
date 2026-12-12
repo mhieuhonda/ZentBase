@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::api;
 use crate::api_apps;
+use crate::api_chat;
 use crate::api_e2ee;
 use crate::api_files;
 use crate::api_tokens;
@@ -48,6 +49,7 @@ use crate::templates::{
     RegisterTemplate, SessionView, TokenView, UserOption, UserView,
 };
 use crate::web_apps;
+use crate::web_chat;
 use crate::web_data;
 use crate::web_e2ee;
 use crate::web_files;
@@ -234,6 +236,39 @@ pub fn router(state: AppState) -> Router {
         .route("/app/notifications", get(notifications_page))
         .route("/app/notifications/read", post(notifications_read_submit))
         .route("/app/notifications/badge", get(notifications_badge))
+        // G14 — chat nội bộ: phòng 1-1 / nhóm / kênh base, realtime qua hub G7.
+        .route("/app/chat", get(web_chat::chat_page).post(web_chat::create_room_submit))
+        .route("/app/chat/search", get(web_chat::search_page))
+        .route("/app/chat/badge", get(web_chat::chat_badge))
+        .route("/app/chat/rooms/{room_id}", get(web_chat::room_page))
+        .route("/app/chat/rooms/{room_id}/events", get(web_chat::room_events))
+        .route(
+            "/app/chat/rooms/{room_id}/messages",
+            get(web_chat::messages_fragment).post(web_chat::send_submit),
+        )
+        .route(
+            "/app/chat/rooms/{room_id}/messages/{message_id}",
+            get(web_chat::message_fragment),
+        )
+        .route(
+            "/app/chat/rooms/{room_id}/messages/{message_id}/edit",
+            post(web_chat::edit_submit),
+        )
+        .route(
+            "/app/chat/rooms/{room_id}/messages/{message_id}/delete",
+            post(web_chat::delete_submit),
+        )
+        .route("/app/chat/rooms/{room_id}/read", post(web_chat::read_submit))
+        .route("/app/chat/rooms/{room_id}/typing", post(web_chat::typing_submit))
+        .route("/app/chat/rooms/{room_id}/members", post(web_chat::member_add_submit))
+        .route(
+            "/app/chat/rooms/{room_id}/members/remove",
+            post(web_chat::member_remove_submit),
+        )
+        .route("/app/chat/rooms/{room_id}/leave", post(web_chat::leave_submit))
+        .route("/app/chat/rooms/{room_id}/rename", post(web_chat::rename_submit))
+        .route("/app/chat/rooms/{room_id}/delete", post(web_chat::room_delete_submit))
+        .route("/app/chat/rooms/{room_id}/private", post(web_chat::private_submit))
         // G3 (cũ) — form ghi bản ghi vẫn dùng được cho bookmark / tích hợp sẵn.
         .route(
             "/app/tables/{table_id}/records",
@@ -536,6 +571,8 @@ fn api_routes(state: AppState) -> Router<AppState> {
         .merge(api_files::router())
         // G13 — API E2EE: thiết bị, khoá, không gian riêng tư.
         .merge(api_e2ee::router())
+        // G14 — API chat: thiết bị công khai thành viên phòng (bọc DEK).
+        .merge(api_chat::router())
         // G8 — API token cá nhân.
         .route(
             "/api/v1/tokens",

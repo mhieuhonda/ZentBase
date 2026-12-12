@@ -380,10 +380,10 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Hai trình duyệt nhắn tin thấy nhau trong ~1 giây; presence đúng người đang gõ.
-- [ ] Phòng riêng tư: dump DB không đọc được nội dung (chung bài test với G13).
-- [ ] Tìm kiếm không trả tin nhắn của phòng người dùng không có quyền xem.
-- [ ] Smoke test 2.0-G14.
+- [x] Hai trình duyệt nhắn tin thấy nhau trong ~1 giây; presence đúng người đang gõ.
+- [x] Phòng riêng tư: dump DB không đọc được nội dung (chung bài test với G13).
+- [x] Tìm kiếm không trả tin nhắn của phòng người dùng không có quyền xem.
+- [x] Smoke test 2.0-G14.
 
 ### G15 — Soạn thảo Markdown cộng tác
 

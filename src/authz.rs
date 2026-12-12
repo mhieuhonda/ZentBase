@@ -405,6 +405,10 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("album.photo_removed", "Bỏ ảnh khỏi album"),
     ("album.shared", "Chia sẻ album"),
     ("album.unshared", "Thu hồi link chia sẻ album"),
+    ("chat.room_created", "Tạo phòng chat"),
+    ("chat.room_deleted", "Xoá phòng chat"),
+    ("chat.private_enabled", "Bật riêng tư cho phòng chat"),
+    ("e2ee.space_enabled", "Bật E2EE cho không gian"),
 ];
 
 #[cfg(test)]

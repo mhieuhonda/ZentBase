@@ -1,0 +1,14 @@
+{# G14 — khối tin nhắn cũ hơn trả cho hx-get "tải thêm": các dòng nối lên
+   đầu #chat-msgs (afterbegin) + nút tải tiếp thay thế qua hx-swap-oob. #}
+{% for msg in msgs %}
+{% include "chat_message.html" %}
+{% endfor %}
+{% match next %}
+{% when Some with (c) %}
+<a id="chat-load-more" class="btn-ghost" hx-swap-oob="outerHTML"
+   href="/app/chat/rooms/{{ room_id }}/messages?before={{ c.0 }}&amp;before_id={{ c.1 }}"
+   hx-get="/app/chat/rooms/{{ room_id }}/messages?before={{ c.0 }}&amp;before_id={{ c.1 }}"
+   hx-target="#chat-msgs" hx-swap="afterbegin">{{ "Tải tin nhắn cũ hơn"|tr }}</a>
+{% when None %}
+<span id="chat-load-more" class="muted" hx-swap-oob="outerHTML">{{ "Đã hiển thị hết."|tr }}</span>
+{% endmatch %}

@@ -122,3 +122,16 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 4. Bảng luôn nằm trong `.table-wrap`; biểu mẫu luôn một cột nhãn phía trên (không nhãn ngang).
 5. Chuyển động chỉ ở mức hover/active 0.15s và bị tắt khi `prefers-reduced-motion`.
 6. Mọi màn hình mới phải thử ở 390px (điện thoại), 768px (tablet) và 1280px (desktop).
+
+## Thành phần G14 — chat nội bộ
+
+| Lớp | Thành phần | Vai trò |
+| --- | --- | --- |
+| Bố cục | `.chat-layout` | Lưới hai cột: sidebar phòng + nội dung phòng; một cột dưới 760px. |
+| Sidebar | `.chat-rooms`, `.chat-rooms-list`, `.chat-room-link` | Danh sách phòng kèm badge chưa đọc (`.notif-count` dùng chung), preview tin cuối. |
+| Phòng | `.chat-room`, `.chat-room-head`, `.chat-history` | Khung phòng dính chiều cao viewport, lịch sử cuộn độc lập. |
+| Tin nhắn | `.chat-msg` (`.mine`), `.chat-msg-meta`, `.chat-msg-body` | Dòng tin; tin của mình nền `--accent-soft`, plaintext giữ ngắt dòng (`pre-wrap`). |
+| Soạn | `.chat-compose`, `.chat-attach` | Form soạn + tệp đính kèm từ kho; HTMX nối dòng trả về. |
+| Realtime | `.typing-bar`, `.enc-pending` | "Ai đang gõ…" ẩn khi JS tắt (`x-cloak`); dòng mã hoá hiện placeholder tới khi client giải mã. |
+
+Quy tắc thêm cho G14: dòng tin mã hoá giữ placeholder `.enc-pending` chứ không để trống — người không mở được khoá vẫn biết tin tồn tại.

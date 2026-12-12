@@ -125,10 +125,10 @@ pub struct WrappedDekRow {
 
 /// E2EE đã được bật chưa (có thiết bị sống + đã xác nhận sao lưu khoá).
 pub async fn user_state(pool: &PgPool, user: Uuid) -> Result<Option<(bool, bool)>, AppError> {
-    let row: Option<(Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>)> =
-        sqlx::query_as(
-            "select enabled_at, backup_ack_at from e2ee_user_state where user_id = $1",
-        )
+    let row: Option<(
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    )> = sqlx::query_as("select enabled_at, backup_ack_at from e2ee_user_state where user_id = $1")
         .bind(user)
         .fetch_optional(pool)
         .await?;
@@ -145,8 +145,8 @@ pub async fn register_first_device(
     label: &str,
     public_jwk: &str,
 ) -> Result<DeviceRow, AppError> {
-    let jwk: Value =
-        serde_json::from_str(public_jwk).map_err(|_| AppError(anyhow::anyhow!("JWK khoá không hợp lệ")))?;
+    let jwk: Value = serde_json::from_str(public_jwk)
+        .map_err(|_| AppError(anyhow::anyhow!("JWK khoá không hợp lệ")))?;
     let fingerprint = ServerCrypto.fingerprint(public_jwk);
     let row: DeviceRow = sqlx::query_as(
         "insert into e2ee_devices (user_id, label, public_jwk, fingerprint, verified_at)
@@ -159,10 +159,12 @@ pub async fn register_first_device(
     .bind(&fingerprint)
     .fetch_one(pool)
     .await?;
-    sqlx::query("insert into e2ee_user_state (user_id) values ($1) on conflict (user_id) do nothing")
-        .bind(user)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "insert into e2ee_user_state (user_id) values ($1) on conflict (user_id) do nothing",
+    )
+    .bind(user)
+    .execute(pool)
+    .await?;
     Ok(row)
 }
 
@@ -174,8 +176,8 @@ pub async fn request_device(
     label: &str,
     public_jwk: &str,
 ) -> Result<DeviceRow, AppError> {
-    let jwk: Value =
-        serde_json::from_str(public_jwk).map_err(|_| AppError(anyhow::anyhow!("JWK khoá không hợp lệ")))?;
+    let jwk: Value = serde_json::from_str(public_jwk)
+        .map_err(|_| AppError(anyhow::anyhow!("JWK khoá không hợp lệ")))?;
     let fingerprint = ServerCrypto.fingerprint(public_jwk);
     let row: DeviceRow = sqlx::query_as(
         "insert into e2ee_devices (user_id, label, public_jwk, fingerprint)
@@ -377,10 +379,11 @@ pub async fn ack_backup(pool: &PgPool, user: Uuid) -> Result<(), AppError> {
 }
 
 pub async fn backup_of(pool: &PgPool, user: Uuid) -> Result<String, AppError> {
-    let blob: Option<String> = sqlx::query_scalar("select backup_blob from e2ee_user_state where user_id = $1")
-        .bind(user)
-        .fetch_optional(pool)
-        .await?;
+    let blob: Option<String> =
+        sqlx::query_scalar("select backup_blob from e2ee_user_state where user_id = $1")
+            .bind(user)
+            .fetch_optional(pool)
+            .await?;
     Ok(blob.unwrap_or_default())
 }
 

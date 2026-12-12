@@ -135,7 +135,10 @@ pub async fn backup_download(
     use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
     let mut res = Response::new(axum::body::Body::from(blob));
     let h = res.headers_mut();
-    h.insert(CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+    h.insert(
+        CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
     h.insert(
         CONTENT_DISPOSITION,
         axum::http::HeaderValue::from_static("attachment; filename=\"zentbase-e2ee-backup.json\""),

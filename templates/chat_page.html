@@ -1,0 +1,22 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ "Chat"|tr }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Chat"|tr }}</h1>
+    <p class="muted">{{ "1-1, nhóm và kênh gắn base — không cần rời hệ thống."|tr }}</p>
+</div>
+
+{% if !err.is_empty() %}
+<p class="error">{{ err }}</p>
+{% endif %}
+
+<div class="chat-layout">
+    {% include "chat_rooms.html" %}
+    <section class="card pad chat-empty">
+        <h2>{{ "Chọn một phòng để bắt đầu"|tr }}</h2>
+        <p class="muted">{{ "Mở phòng bên trái, hoặc tạo phòng mới — tin nhắn realtime qua kênh SSE, tìm kiếm dùng FTS, và phòng riêng tư được mã hoá đầu-cuối."|tr }}</p>
+    </section>
+</div>
+{% endblock %}

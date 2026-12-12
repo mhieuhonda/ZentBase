@@ -1,0 +1,84 @@
+{# G14 — sidebar phòng chat: tìm kiếm, danh sách phòng, tạo phòng mới.
+   Dùng chung bởi chat_page.html và chat_room.html — context cần có:
+   rooms (Vec<ChatRoomItem>), users, bases, user. #}
+<nav class="chat-rooms card pad" aria-label="{{ "Danh sách phòng chat"|tr }}">
+    <h2>{{ "Phòng chat"|tr }}</h2>
+    <form method="get" action="/app/chat/search" class="view-new chat-search-form">
+        <input type="search" name="q" placeholder="{{ "Tìm trong tin nhắn…"|tr }}" aria-label="{{ "Từ khoá tìm"|tr }}">
+        <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
+    </form>
+    <ul class="chat-rooms-list">
+        {% if rooms.is_empty() %}
+        <li class="muted">{{ "Chưa có phòng nào — bắt đầu một cuộc trò chuyện ở dưới."|tr }}</li>
+        {% endif %}
+        {% for r in rooms %}
+        <li>
+            <a class="chat-room-link{% if r.active %} active{% endif %}" href="/app/chat/rooms/{{ r.id }}">
+                <span class="chat-room-name">
+                    {%- if r.kind == "channel" -%}
+                    <span class="chat-room-kind" aria-hidden="true">#</span>
+                    {%- elif r.e2ee -%}
+                    <span class="chat-room-kind" aria-hidden="true">🔒</span>
+                    {%- endif -%}
+                    {{ r.display }}
+                </span>
+                <span class="chat-room-time muted">{{ r.last_time }}</span>
+                {% if r.unread > 0 %}<span class="badge notif-count">{{ r.unread }}</span>{% endif %}
+                <span class="chat-room-preview muted">
+                    {%- if !r.preview.is_empty() -%}
+                    {{ r.preview }}
+                    {%- endif -%}
+                </span>
+            </a>
+        </li>
+        {% endfor %}
+    </ul>
+
+    <details class="chat-new">
+        <summary>{{ "Phòng mới"|tr }}</summary>
+        <form method="post" action="/app/chat" class="form chat-new-form">
+            <input type="hidden" name="kind" value="direct">
+            <label>{{ "Trò chuyện 1-1"|tr }}
+                <select name="username" required>
+                    <option value=""></option>
+                    {% for u in users %}
+                    <option value="{{ u.username }}">{{ u.username }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <button type="submit" class="btn-primary">{{ "Mở phòng 1-1"|tr }}</button>
+            {% include "csrf_field.html" %}
+        </form>
+        <form method="post" action="/app/chat" class="form chat-new-form">
+            <input type="hidden" name="kind" value="group">
+            <label>{{ "Tên phòng nhóm"|tr }}
+                <input type="text" name="name" required maxlength="80" placeholder="{{ "Ban kỹ thuật, dự án Z…"|tr }}">
+            </label>
+            <fieldset>
+                <legend>{{ "Thành viên"|tr }}</legend>
+                {% for u in users %}
+                <label class="check-row"><input type="checkbox" name="members" value="{{ u.username }}"> {{ u.username }}</label>
+                {% endfor %}
+            </fieldset>
+            <button type="submit" class="btn-primary">{{ "Tạo phòng nhóm"|tr }}</button>
+            {% include "csrf_field.html" %}
+        </form>
+        {% if !bases.is_empty() %}
+        <form method="post" action="/app/chat" class="form chat-new-form">
+            <input type="hidden" name="kind" value="channel">
+            <label>{{ "Kênh gắn base"|tr }}
+                <select name="base_id" required>
+                    {% for b in bases %}
+                    <option value="{{ b.id }}">{{ b.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>{{ "Tên kênh"|tr }}
+                <input type="text" name="name" required maxlength="80" placeholder="{{ "thong-bao"|tr }}">
+            </label>
+            <button type="submit" class="btn-primary">{{ "Tạo kênh"|tr }}</button>
+            {% include "csrf_field.html" %}
+        </form>
+        {% endif %}
+    </details>
+</nav>
