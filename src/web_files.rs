@@ -359,7 +359,27 @@ where
 #[derive(Deserialize)]
 pub struct FolderForm {
     pub name: String,
+    /// Cha của thư mục. Form HTML luôn gửi trường này, kể cả ở gốc
+    /// (value="" khi root) — nhận chuỗi rồi parse thủ công, không để
+    /// serde_urlencoded văng 422 vì "không phải UUID".
+    #[serde(default, deserialize_with = "empty_uuid_as_none")]
     pub parent: Option<Uuid>,
+}
+
+/// "" (thư mục gốc) → None; chuỗi sai định dạng cũng → None thay vì 422:
+/// người dùng chỉ thấy thông báo tên thư mục, không phải lỗi raw.
+fn empty_uuid_as_none<'de, D>(de: D) -> Result<Option<Uuid>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(de)?;
+    Ok(raw.and_then(|s| {
+        if s.is_empty() {
+            None
+        } else {
+            Uuid::parse_str(&s).ok()
+        }
+    }))
 }
 
 pub async fn create_folder_submit(
@@ -372,10 +392,14 @@ pub async fn create_folder_submit(
     }
     let parent = form.parent;
     match files::create_folder(&state.pool, current.user.id, parent, &form.name).await {
-        Ok(_) => Ok(
-            Redirect::to(&format!("/app/files?folder={}", parent.unwrap_or_default()))
-                .into_response(),
-        ),
+        Ok(_) => Ok(Redirect::to(&match parent {
+            // Ở gốc: về /app/files không tham số — nếu gắn ?folder=<uuid-nil>
+            // trang sẽ lọc theo nil-uuid, khác NULL trong DB, và thư mục
+            // vừa tạo "biến mất" khỏi danh sách.
+            Some(p) => format!("/app/files?folder={p}"),
+            None => "/app/files".to_owned(),
+        })
+        .into_response()),
         Err(e) => {
             let q = FilesPageQuery {
                 folder: parent,
@@ -417,6 +441,24 @@ fn form_uuid(form: &HashMap<String, String>, key: &str) -> Option<Uuid> {
 
 fn form_back(form: &HashMap<String, String>) -> String {
     form.get("back").cloned().unwrap_or_default()
+}
+
+/// URL về đúng nơi người dùng đứng trước thao tác. Form HTML luôn gửi
+/// back (rỗng khi ở gốc) — nếu ghép thẳng ?folder= sẽ tạo query rỗng,
+/// trang hiện tại parse UUID trắng => 400. Ở gốc quay về /app/files.
+fn back_target(form: &HashMap<String, String>, trash: bool) -> String {
+    let back = form_back(form);
+    if back.is_empty() {
+        if trash {
+            "/app/files?trash=1".to_owned()
+        } else {
+            "/app/files".to_owned()
+        }
+    } else if trash {
+        format!("/app/files?trash=1&folder={back}")
+    } else {
+        format!("/app/files?folder={back}")
+    }
 }
 
 async fn audit_op(state: &AppState, actor: Uuid, action: &str, detail: serde_json::Value) {
@@ -518,7 +560,7 @@ pub async fn copy_file_submit(
                 serde_json::json!({ "file_id": id }),
             )
             .await;
-            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+            Ok(Redirect::to(&back_target(&form, false)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
     }
@@ -549,7 +591,7 @@ pub async fn trash_file_submit(
                 serde_json::json!({ "file_id": id }),
             )
             .await;
-            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+            Ok(Redirect::to(&back_target(&form, false)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
     }
@@ -580,10 +622,7 @@ pub async fn restore_file_submit(
                 serde_json::json!({ "file_id": id }),
             )
             .await;
-            Ok(
-                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
-                    .into_response(),
-            )
+            Ok(Redirect::to(&back_target(&form, true)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, None, true, e).await),
     }
@@ -615,10 +654,7 @@ pub async fn purge_file_submit(
                 serde_json::json!({ "file_id": id }),
             )
             .await;
-            Ok(
-                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
-                    .into_response(),
-            )
+            Ok(Redirect::to(&back_target(&form, true)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, None, true, e).await),
     }
@@ -694,7 +730,7 @@ pub async fn rename_folder_submit(
                 serde_json::json!({ "folder_id": id }),
             )
             .await;
-            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+            Ok(Redirect::to(&back_target(&form, false)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
     }
@@ -727,7 +763,7 @@ pub async fn move_folder_submit(
                 serde_json::json!({ "folder_id": id, "parent_id": parent }),
             )
             .await;
-            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+            Ok(Redirect::to(&back_target(&form, false)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
     }
@@ -760,7 +796,7 @@ pub async fn copy_folder_submit(
                 serde_json::json!({ "folder_id": id }),
             )
             .await;
-            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+            Ok(Redirect::to(&back_target(&form, false)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
     }
@@ -791,7 +827,7 @@ pub async fn trash_folder_submit(
                 serde_json::json!({ "folder_id": id }),
             )
             .await;
-            Ok(Redirect::to(&format!("/app/files?folder={}", form_back(&form))).into_response())
+            Ok(Redirect::to(&back_target(&form, false)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, form_uuid(&form, "back"), false, e).await),
     }
@@ -822,10 +858,7 @@ pub async fn restore_folder_submit(
                 serde_json::json!({ "folder_id": id }),
             )
             .await;
-            Ok(
-                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
-                    .into_response(),
-            )
+            Ok(Redirect::to(&back_target(&form, true)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, None, true, e).await),
     }
@@ -857,10 +890,7 @@ pub async fn purge_folder_submit(
                 serde_json::json!({ "folder_id": id }),
             )
             .await;
-            Ok(
-                Redirect::to(&format!("/app/files?trash=1&folder={}", form_back(&form)))
-                    .into_response(),
-            )
+            Ok(Redirect::to(&back_target(&form, true)).into_response())
         }
         Err(e) => Ok(files_error(&state, &current, None, true, e).await),
     }
