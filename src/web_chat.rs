@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 
 use askama::Template;
-use axum::extract::{Path, Query, State};
+use axum::body::Bytes;
+use axum::extract::{Path, Query, RawForm, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::Form;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -43,64 +43,24 @@ pub struct MessagesQuery {
     pub before_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub struct SendForm {
-    #[serde(default)]
-    pub body: String,
-    /// Phòng riêng tư: client gửi ciphertext + nonce thay vì plaintext.
-    pub body_enc: Option<String>,
-    pub iv: Option<String>,
-    #[serde(default)]
-    pub file_ids: Vec<Uuid>,
-    /// Phòng riêng tư: client tự trích @mention theo username (server không
-    /// đọc được nội dung để bóc) — resolve sang id ở handler.
-    #[serde(default)]
-    pub mention_names: Vec<String>,
+/// Đọc form chat nhiều giá trị mỗi tên (file_ids / mention_names / members
+/// lặp qua checkbox). Cùng lý do web_views dùng `parse_multi_form`:
+/// serde_urlencoded không dựng được Vec từ form urlencoded của trình duyệt.
+fn read_multi_form(raw: &Bytes) -> std::collections::HashMap<String, Vec<String>> {
+    form_urlencoded::parse(raw.as_ref())
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .fold(std::collections::HashMap::new(), |mut acc, (k, v)| {
+            acc.entry(k).or_default().push(v);
+            acc
+        })
 }
 
-#[derive(Deserialize)]
-pub struct EditForm {
-    #[serde(default)]
-    pub body: String,
-    pub body_enc: Option<String>,
-    pub iv: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct TypingForm {
-    pub conn: Option<u64>,
-    #[serde(default)]
-    pub typing: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct CreateRoomForm {
-    /// direct / group / channel.
-    pub kind: String,
-    /// direct: username đối phương.
-    pub username: Option<String>,
-    /// group / channel: tên phòng.
-    pub name: Option<String>,
-    /// group: danh sách username thành viên.
-    #[serde(default)]
-    pub members: Vec<String>,
-    /// channel: base gắn kênh.
-    pub base_id: Option<Uuid>,
-}
-
-#[derive(Deserialize)]
-pub struct MemberForm {
-    pub username: String,
-}
-
-#[derive(Deserialize)]
-pub struct MemberRemoveForm {
-    pub user_id: Uuid,
-}
-
-#[derive(Deserialize)]
-pub struct RenameForm {
-    pub name: String,
+/// Lấy giá trị đầu tiên của một tên.
+fn first<'a>(
+    form: &'a std::collections::HashMap<String, Vec<String>>,
+    key: &str,
+) -> Option<&'a str> {
+    form.get(key).and_then(|v| v.first()).map(String::as_str)
 }
 
 #[derive(Deserialize)]
@@ -587,11 +547,23 @@ pub async fn send_submit(
     current: CurrentUser,
     Path(room_id): Path<Uuid>,
     headers: axum::http::HeaderMap,
-    Form(form): Form<SendForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
+    let form = read_multi_form(&raw);
+    let body = first(&form, "body").unwrap_or("").to_owned();
+    let body_enc = first(&form, "body_enc").map(str::to_owned);
+    let iv = first(&form, "iv").map(str::to_owned);
+    let file_ids: Vec<Uuid> = form
+        .get("file_ids")
+        .map(|v| v.iter().filter_map(|s| Uuid::parse_str(s).ok()).collect())
+        .unwrap_or_default();
+    let mention_names: Vec<String> = form
+        .get("mention_names")
+        .map(|v| v.iter().map(|s| s.trim().to_lowercase()).collect())
+        .unwrap_or_default();
     let Some((room, _member, _manager)) = room_access(&state, &current, room_id).await? else {
         return Ok((
             axum::http::StatusCode::NOT_FOUND,
@@ -602,29 +574,22 @@ pub async fn send_submit(
     let back = format!("/app/chat/rooms/{room_id}");
     // Phòng riêng tư: @mention do client trích theo username — resolve sang
     // id (chỉ để tạo thông báo; nội dung vẫn là ciphertext).
-    let explicit_mentions: Vec<Uuid> =
-        if room.e2ee_space.is_some() && !form.mention_names.is_empty() {
-            let lower: Vec<String> = form
-                .mention_names
-                .iter()
-                .map(|m| m.trim().to_lowercase())
-                .collect();
-            sqlx::query_scalar("select id from users where is_active and lower(username) = any($1)")
-                .bind(&lower)
-                .fetch_all(&state.pool)
-                .await?
-        } else {
-            vec![]
-        };
-    let content =
-        chat::MessageContent::new(&form.body, form.body_enc.as_deref(), form.iv.as_deref());
+    let explicit_mentions: Vec<Uuid> = if room.e2ee_space.is_some() && !mention_names.is_empty() {
+        sqlx::query_scalar("select id from users where is_active and lower(username) = any($1)")
+            .bind(&mention_names)
+            .fetch_all(&state.pool)
+            .await?
+    } else {
+        vec![]
+    };
+    let content = chat::MessageContent::new(&body, body_enc.as_deref(), iv.as_deref());
     match chat::send_message(
         &state,
         &room,
         current.user.id,
         &current.user.username,
         &content,
-        form.file_ids.clone(),
+        file_ids.clone(),
         explicit_mentions,
         current.can(authz::FILE_MANAGE),
     )
@@ -675,11 +640,15 @@ pub async fn edit_submit(
     current: CurrentUser,
     Path((room_id, message_id)): Path<(Uuid, Uuid)>,
     headers: axum::http::HeaderMap,
-    Form(form): Form<EditForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
+    let form = read_multi_form(&raw);
+    let body = first(&form, "body").unwrap_or("").to_owned();
+    let body_enc = first(&form, "body_enc").map(str::to_owned);
+    let iv = first(&form, "iv").map(str::to_owned);
     let Some((room, _member, manager)) = room_access(&state, &current, room_id).await? else {
         return Ok((
             axum::http::StatusCode::NOT_FOUND,
@@ -691,8 +660,7 @@ pub async fn edit_submit(
     let Some(m) = chat::get_message(&state.pool, message_id).await? else {
         return Ok(Redirect::to(&back).into_response());
     };
-    let content =
-        chat::MessageContent::new(&form.body, form.body_enc.as_deref(), form.iv.as_deref());
+    let content = chat::MessageContent::new(&body, body_enc.as_deref(), iv.as_deref());
     match chat::edit_message(
         &state,
         &room,
@@ -806,17 +774,13 @@ pub async fn typing_submit(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(room_id): Path<Uuid>,
-    Form(form): Form<TypingForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
-    if let Some(conn) = form.conn {
-        state.hub.set_typing(
-            room_id,
-            conn,
-            current.user.id,
-            form.typing
-                .as_deref()
-                .is_some_and(|v| v == "1" || v == "true"),
-        );
+    let form = read_multi_form(&raw);
+    let conn = first(&form, "conn").and_then(|c| c.parse::<u64>().ok());
+    let typing = first(&form, "typing").is_some_and(|v| v == "1" || v == "true");
+    if let Some(conn) = conn {
+        state.hub.set_typing(room_id, conn, current.user.id, typing);
     }
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
@@ -864,33 +828,39 @@ pub async fn room_events(
 // ---------- quản trị phòng ----------
 
 /// Tạo phòng: 1-1 theo username, nhóm theo tên + thành viên, kênh theo base.
+/// Form đọc qua RawForm: nhóm gửi nhiều checkbox trùng tên `members` mà
+/// serde_urlencoded không gom được thành Vec (giống attachment của view).
 pub async fn create_room_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    Form(form): Form<CreateRoomForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
+    let form = read_multi_form(&raw);
+    let kind = first(&form, "kind").unwrap_or("").to_owned();
+    let username = first(&form, "username").unwrap_or("").trim().to_owned();
+    let name = first(&form, "name").unwrap_or("").trim().to_owned();
+    let members: Vec<String> = form
+        .get("members")
+        .map(|v| v.iter().map(|m| m.trim().to_lowercase()).collect())
+        .unwrap_or_default();
+    let base_id = first(&form, "base_id").and_then(|s| Uuid::parse_str(s).ok());
     let back = "/app/chat";
-    let result = match form.kind.as_str() {
+    let result = match kind.as_str() {
         "direct" => {
-            let Some(username) = form
-                .username
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
+            if username.is_empty() {
                 return Ok(Redirect::to(&format!(
                     "{back}?err={}",
                     url_encode("chọn người để bắt đầu 1-1")
                 ))
                 .into_response());
-            };
+            }
             let other: Option<Uuid> = sqlx::query_scalar(
                 "select id from users where lower(username) = lower($1) and is_active",
             )
-            .bind(username)
+            .bind(&username)
             .fetch_optional(&state.pool)
             .await?;
             match other {
@@ -902,37 +872,20 @@ pub async fn create_room_submit(
             let member_ids: Vec<Uuid> = sqlx::query_scalar(
                 "select id from users where is_active and lower(username) = any($1)",
             )
-            .bind(
-                form.members
-                    .iter()
-                    .map(|m| m.to_lowercase())
-                    .collect::<Vec<_>>(),
-            )
+            .bind(&members)
             .fetch_all(&state.pool)
             .await?;
-            chat::create_group(
-                &state.pool,
-                current.user.id,
-                form.name.as_deref().unwrap_or(""),
-                &member_ids,
-            )
-            .await
+            chat::create_group(&state.pool, current.user.id, &name, &member_ids).await
         }
         "channel" => {
-            let Some(base_id) = form.base_id else {
+            let Some(base_id) = base_id else {
                 return Ok(Redirect::to(&format!(
                     "{back}?err={}",
                     url_encode("kênh cần chọn base")
                 ))
                 .into_response());
             };
-            chat::create_channel(
-                &state.pool,
-                current.user.id,
-                form.name.as_deref().unwrap_or(""),
-                base_id,
-            )
-            .await
+            chat::create_channel(&state.pool, current.user.id, &name, base_id).await
         }
         _ => Err(AppError(anyhow::anyhow!("loại phòng không hợp lệ"))),
     };
@@ -961,7 +914,7 @@ pub async fn member_add_submit(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(room_id): Path<Uuid>,
-    Form(form): Form<MemberForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     let Some((room, _member, _manager)) = room_access(&state, &current, room_id).await? else {
         return Ok((
@@ -970,10 +923,12 @@ pub async fn member_add_submit(
         )
             .into_response());
     };
+    let form = read_multi_form(&raw);
+    let username = first(&form, "username").unwrap_or("").trim().to_owned();
     let back = format!("/app/chat/rooms/{room_id}");
     let member: Option<Uuid> =
         sqlx::query_scalar("select id from users where lower(username) = lower($1) and is_active")
-            .bind(form.username.trim())
+            .bind(&username)
             .fetch_optional(&state.pool)
             .await?;
     match member {
@@ -998,7 +953,7 @@ pub async fn member_remove_submit(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(room_id): Path<Uuid>,
-    Form(form): Form<MemberRemoveForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     let Some((room, _member, _manager)) = room_access(&state, &current, room_id).await? else {
         return Ok((
@@ -1007,8 +962,13 @@ pub async fn member_remove_submit(
         )
             .into_response());
     };
+    let form = read_multi_form(&raw);
+    let user_id = first(&form, "user_id").and_then(|s| Uuid::parse_str(s).ok());
+    let Some(user_id) = user_id else {
+        return Ok(Redirect::to(&format!("/app/chat/rooms/{room_id}")).into_response());
+    };
     let back = format!("/app/chat/rooms/{room_id}");
-    match chat::remove_member(&state.pool, &room, current.user.id, form.user_id).await {
+    match chat::remove_member(&state.pool, &room, current.user.id, user_id).await {
         Ok(()) => Ok(Redirect::to(&back).into_response()),
         Err(e) => Ok(
             Redirect::to(&format!("{back}?err={}", url_encode(&format!("{:#}", e.0))))
@@ -1045,7 +1005,7 @@ pub async fn rename_submit(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(room_id): Path<Uuid>,
-    Form(form): Form<RenameForm>,
+    RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     let Some((room, _member, _manager)) = room_access(&state, &current, room_id).await? else {
         return Ok((
@@ -1054,8 +1014,10 @@ pub async fn rename_submit(
         )
             .into_response());
     };
+    let form = read_multi_form(&raw);
+    let name = first(&form, "name").unwrap_or("").to_owned();
     let back = format!("/app/chat/rooms/{room_id}");
-    match chat::rename_room(&state.pool, &room, current.user.id, &form.name).await {
+    match chat::rename_room(&state.pool, &room, current.user.id, &name).await {
         Ok(()) => Ok(Redirect::to(&back).into_response()),
         Err(e) => Ok(
             Redirect::to(&format!("{back}?err={}", url_encode(&format!("{:#}", e.0))))

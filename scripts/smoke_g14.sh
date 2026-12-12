@@ -60,7 +60,9 @@ echo "== 3. Mention, kênh gắn base, đã xem / chưa đọc =="
 curl -s -X POST "$B/app/chat/rooms/$ROOM/messages" -d "body=oi @$UB xem giup&zb_csrf=$CA" -b /tmp/z14_$UA.jar -o /dev/null
 N=$(psql "$DB" -tAc "select count(*) from notifications n join users u on u.id=n.user_id where u.username='$UB' and n.kind='chat_mention' and n.body like '%@$UA nhắc%'")
 [ "$N" -ge 1 ] && ok "@mention tạo thông báo cho người được nhắc" || bad "mention không tạo thông báo"
-BASE=$(psql "$DB" -tAc "insert into bases (name, owner_id) values ('Base G14 $RANDOM', (select id from users where username='$UA')) returning id")
+# psql >= 18 in thêm command tag "INSERT 0 1" khi lệnh có RETURNING —
+# lấy dòng đầu để base_id chỉ còn uuid.
+BASE=$(psql "$DB" -tAc "insert into bases (name, owner_id) values ('Base G14 $RANDOM', (select id from users where username='$UA')) returning id" | head -1)
 curl -s -X POST "$B/app/chat" -d "kind=channel&name=thong-bao&base_id=$BASE&zb_csrf=$CA" -b /tmp/z14_$UA.jar -D /tmp/z14ch.h -o /dev/null
 CH=$(grep -i '^location' /tmp/z14ch.h | grep -oP 'rooms/\K[0-9a-f-]+')
 [ -n "$CH" ] && ok "tạo kênh gắn base" || bad "không tạo được kênh"

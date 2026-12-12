@@ -69,3 +69,10 @@ alter table chat_messages
     ) stored;
 
 create index if not exists chat_messages_fts_idx on chat_messages using gin (body_tsv);
+
+-- Mở rộng véc tơ kind của e2ee_spaces (G13) cho 'chat': phòng nhóm riêng tư
+-- là một không gian khoá theo đúng mô hình folder / base.
+alter table e2ee_spaces
+    drop constraint if exists e2ee_spaces_kind_check;
+alter table e2ee_spaces
+    add constraint e2ee_spaces_kind_check check (kind in ('folder', 'base', 'chat'));
