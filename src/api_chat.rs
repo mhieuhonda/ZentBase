@@ -1,8 +1,8 @@
 //! REST API `/api/v1/chat` của G14 — phần JSON phục vụ bắt tay E2EE cho
 //! phòng chat riêng tư: danh sách thiết bị công khai của thành viên để
 //! client manager bọc DEK. Luồng soạn tin / lịch sử đi qua trang web và
-//! fragment HTMX; API-first vẫn giữ nguyên qua JSON cho client di động sau
-//! này (G17) tái dùng.
+//! fragment HTMX; API-first vẫn giữ nguyên qua JSON cho PWA và thông báo
+//! đẩy sau này (G16) tái dùng.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

@@ -261,8 +261,8 @@ impl Hub {
 
     /// G14 — đẩy một tin nhắn chat tới mọi peer đang mở phòng (kind =
     /// created / edited / deleted). Payload chính là định dạng push dành
-    /// sẵn cho ứng dụng di động (G17): `event` + room + message + actor + at,
-    /// client web lẫn client mobile nghe cùng một hình thái sự kiện.
+    /// sẵn cho Web Push của PWA (G16): `event` + room + message + actor + at,
+    /// client web lẫn service worker nghe cùng một hình thái sự kiện.
     pub fn publish_chat(
         &self,
         room_id: Uuid,

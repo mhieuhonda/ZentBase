@@ -12,7 +12,7 @@ Tài liệu này mô tả trình tự phát triển đầy đủ và tiêu chí 
 - **Bảo mật mặc định.** Đăng nhập bằng tên người dùng / email và mật khẩu; mật khẩu được băm Argon2id, không bao giờ lưu hoặc ghi log dạng thô; phiên đăng nhập được quản lý chặt trong cơ sở dữ liệu.
 - **Phân quyền xuyên suốt.** Mọi tài nguyên — base, bảng, dạng xem, tệp, thư mục — nằm trong một mô hình quyền thống nhất, được kiểm tra tập trung ở một tầng duy nhất của mã nguồn.
 
-Phiên bản 1.0 gom quản lý tệp và quản lý dữ liệu có cấu trúc vào một hệ thống tự host được. Bản 2.0 kéo dài ranh giới tin cậy và quy mô của nó: mã hoá đầu-cuối cho không gian riêng tư, soạn thảo cộng tác thời gian thực, chat nội bộ, đồng bộ đa thiết bị và chia sẻ liên máy chủ — vẫn theo cùng triết lý: ít thành phần, mọi thứ đo được, tự host trọn vẹn.
+Phiên bản 1.0 gom quản lý tệp và quản lý dữ liệu có cấu trúc vào một hệ thống tự host được. Bản 2.0 kéo dài ranh giới tin cậy và quy mô của nó: mã hoá đầu-cuối cho không gian riêng tư, soạn thảo cộng tác thời gian thực, chat nội bộ, ứng dụng cài được chạy offline ngay trên nền web, tự động hoá quy trình và chia sẻ liên máy chủ — vẫn theo cùng triết lý: ít thành phần, mọi thứ đo được, tự host trọn vẹn.
 
 ## 2. Phạm vi của bản 1.0
 
@@ -35,7 +35,7 @@ Phiên bản 1.0 gom quản lý tệp và quản lý dữ liệu có cấu trúc
 - Native mobile app.
 - Hệ thống marketplace / plugin của bên thứ ba.
 
-Các mục trên được mở lại trong 2.0 (mục 3) — trừ office suite chỉ làm Markdown và marketplace plugin để sau 2.0 (ghi tại mục 8).
+Trong các mục trên, E2EE, chat và federation được mở lại trong 2.0 (mục 3) — trừ office suite chỉ làm Markdown và marketplace plugin để sau 2.0 (ghi tại mục 8). Riêng client desktop và native mobile app bỏ hẳn: nhu cầu cài đặt, offline, thông báo đẩy được đáp ứng bằng PWA ở G16.
 
 ## 3. Phạm vi của bản 2.0
 
@@ -46,8 +46,8 @@ Bản 2.0 tiếp nhận các mục từng bị hoãn ở 1.0 và đặt tiêu ch
 - **Mã hoá đầu-cuối (E2EE)** cho không gian riêng tư: kho tệp riêng tư, bảng dữ liệu riêng tư và phòng chat mật. Máy chủ chỉ thấy ciphertext.
 - **Chat nội bộ** kiểu Nextcloud Talk: phòng theo nhóm, kênh theo base, chat trong base/bảng/ghi chú.
 - **Soạn thảo Markdown cộng tác** thời gian thực trên tệp trong kho; định dạng văn phòng vẫn chỉ xem trước.
-- **Client đồng bộ desktop** (Windows / macOS / Linux) hai chiều cho thư mục tệp.
-- **Native mobile app** (iOS / Android) cho tệp, chat, thông báo và phê duyệt khi vắng mặt.
+- **Ứng dụng web cài được (PWA)** trên mọi thiết bị: cài từ trình duyệt, offline cho nội dung đã mở, thông báo đẩy Web Push — thay cho app desktop / mobile native.
+- **Tự động hoá & phê duyệt**: rule theo sự kiện dữ liệu, luồng phê duyệt kèm ủy quyền khi vắng mặt.
 - **Chia sẻ liên máy chủ (federation)** giữa các ZentBase instance, qua định danh có chữ ký.
 - **Hệ plugin** hai tầng: giao diện mở hoàn toàn, backend whitelist theo cấu hình.
 
@@ -77,7 +77,7 @@ Nguyên tắc 1–9 tiếp tục hiệu lực trong 2.0; các nguyên tắc dư�
 
 10. E2EE là mô hình tin cậy mới, không phải một tuỳ chọn giao diện: tính năng nào ra sau G13 cũng phải dùng được trên nội dung đã mã hoá, không buộc người dùng mở khoá để lấy tính năng.
 11. Hạ tầng realtime (SSE + hub theo phòng) là mặt bàn chung: soạn thảo, chat, presence, đồng bộ ăn theo, không dựng thêm kênh riêng cho từng tính năng.
-12. Đồng bộ desktop và mobile là client của API công khai; không thêm endpoint riêng theo nền tảng — một thay đổi API phải phục vụ mọi client.
+12. PWA, offline và thông báo đẩy là một phần của chính ứng dụng web, không phải codebase riêng; không thêm endpoint riêng theo nền tảng — một thay đổi API phải phục vụ mọi nền tảng.
 13. Khoá E2EE chỉ tồn tại trong bộ nhớ client: server không thấy, không ghi log, không rơi vào backup.
 14. Tính năng chỉ được coi hoàn tất khi có smoke test tương ứng chạy trong `scripts/`, đúng như 1.0 đã làm với G1–G12.
 
@@ -91,9 +91,9 @@ Nguyên tắc 1–9 tiếp tục hiệu lực trong 2.0; các nguyên tắc dư�
 
 Phần 2.0 bổ sung trên cùng nền:
 
-- **Realtime hub theo phòng** trở thành mặt bàn chung: presence (G7), chat (G14), soạn thảo (G15), sự kiện đồng bộ (G16–G17) đều nghe từ đó; không dựng thêm kênh riêng song song.
+- **Realtime hub theo phòng** trở thành mặt bàn chung: presence (G7), chat (G14), soạn thảo (G15), sự kiện cho rule tự động hoá (G17) đều nghe từ đó; không dựng thêm kênh riêng song song.
 - **Khoá E2EE** sinh và lưu ở client (WebCrypto trên trình duyệt); server chỉ giữ bản bọc công khai và ciphertext — chi tiết tại G13.
-- **Đồng bộ**: client desktop / mobile treo vào API công khai hiện có, thêm một endpoint thay đổi theo con trỏ (delta) dùng chung cho mọi nền tảng.
+- **PWA / offline**: service worker cache app shell và nội dung vừa mở; thao tác ghi khi mất mạng xếp hàng ở client rồi gửi lại đúng API công khai hiện có — không thêm endpoint riêng theo nền tảng.
 - **Federation** chỉ mở một lối vào: endpoint `/.well-known/zentbase` và chữ ký Ed25519 giữa các máy chủ đã biết nhau.
 - **Plugin giao diện** chạy trong CSP chặt như hệ thống chính; backend plugin khai báo trong cấu hình, không tải động từ nơi khác.
 
@@ -374,7 +374,7 @@ Phần 2.0 bổ sung trên cùng nền:
 - Tin nhắn: text, đính tệp từ kho, @mention; đã xem / chưa đọc; sửa trong vòng 5 phút; lịch sử tải theo khối.
 - Realtime qua đúng hub SSE của G7 — không mở kênh mới; presence ai đang gõ.
 - Phòng riêng tư: nội dung mã hoá theo G13; server chỉ thấy ciphertext và metadata tối thiểu.
-- Thông báo: gộp vào hệ thống thông báo hiện có (badge, email); payload push định dạng sẵn cho G17.
+- Thông báo: gộp vào hệ thống thông báo hiện có (badge, email); payload push định dạng sẵn cho G16.
 - Lưu trữ: bảng `chat_rooms` / `chat_messages`; tìm kiếm dùng FTS của PostgreSQL và lọc quyền trước khi trả kết quả.
 - Giao diện theo design system và i18n hiện có; hoạt động ở mức đọc khi JS tắt.
 
@@ -404,42 +404,46 @@ Phần 2.0 bổ sung trên cùng nền:
 - [ ] Tắt JS: tệp vẫn xem được (chỉ không soạn thảo được).
 - [ ] Smoke test 2.0-G15.
 
-### G16 — Client đồng bộ desktop
+### G16 — Ứng dụng web cài được (PWA) & offline
 
-**Mục tiêu:** thư mục ZentBase như một thư mục trên máy — hai chiều, tự động.
+**Mục tiêu:** ZentBase dùng như một ứng dụng thật trên mọi thiết bị — cài từ trình duyệt, mở được khi mất mạng — không phải viết và duy trì app native cho từng nền tảng.
 
 **Công việc chính:**
 
-- Một workspace Rust chung với server để dùng lại kiểu dữ liệu; giao diện native (Tauri), gói cài đặt .msi / .dmg / .deb / AppImage.
-- Đồng bộ hai chiều theo delta: server thêm một endpoint thay đổi theo con trỏ dùng chung cho mọi client (nguyên tắc 12).
-- Phát hiện thay đổi ở máy bằng mtime + checksum; đổi ở server qua con trỏ; không quét lại toàn bộ sau lần chạy đầu.
-- Xung đột: nếu cả hai phía đổi giữa hai lần đồng bộ — giữ bản mới hơn, bản kia thành tệp `.conflict` kèm hậu tố; không bao giờ tự xoá.
-- Quota và chia sẻ vẫn kiểm tra server như web; upload đi đúng luồng chia khối của G5.
-- Chỉ đồng bộ thư mục được đánh dấu; có thể tạm dừng; trạng thái hiển thị rõ.
+- Web app manifest đầy đủ: cài lên màn hình chính của cả desktop lẫn điện thoại, tên / icon / màu theo từng nền tảng, mở trong cửa sổ riêng không thanh địa chỉ.
+- Service worker cache app shell và tài sản tĩnh theo phiên bản; bản mới kích hoạt thì xoá cache cũ — không bao giờ chạy code lạc hậu.
+- Offline: nội dung vừa mở (danh sách bản ghi, tệp đã tải, phòng chat gần đây) đọc được khi mất mạng; thao tác ghi khi offline xếp hàng ở client (IndexedDB) và tự gửi lại khi có mạng.
+- Trạng thái đồng bộ hiển thị rõ: số thao tác đang chờ, lỗi từng thao tác, nút thử lại — không có gì "im lặng biến mất".
+- Web Push (VAPID): tin nhắn chat, mention, phê duyệt chờ đẩy tới thiết bị kể cả khi tab đã đóng; bấm vào thông báo mở đúng phòng / tệp / bản ghi.
+- Nội dung riêng tư: khoá E2EE lưu ở IndexedDB, offline vẫn giải được những gì đã tải; khoá không đi qua service worker.
+- CSP giữ nguyên như G11: mọi tài nguyên cache nằm same-origin, không nạp gì từ ngoài.
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] 10.000 tệp: sau lần đầu, khởi động lại client không tải lại toàn bộ (chỉ delta).
-- [ ] Xung đột sinh đúng tệp `.conflict`, không mất bên nào.
+- [ ] Cài được trên Chrome và Safari của cả desktop lẫn điện thoại, mở app ngoài trình duyệt không cần mạng.
+- [ ] Mất mạng giữa chừng: đọc được nội dung vừa mở, thao tác ghi xếp hàng gửi lại đủ khi có mạng, không mất thao tác nào.
+- [ ] Thông báo Web Push tới trong ~5 giây kể cả tab đã đóng; bấm vào rơi đúng phòng / tệp / bản ghi.
 - [ ] Smoke test 2.0-G16.
 
-### G17 — Ứng dụng di động
+### G17 — Tự động hoá & luồng phê duyệt
 
-**Mục tiêu:** ZentBase trong túi — kịp phản hồi khi không ngồi ở máy.
+**Mục tiêu:** dữ liệu tự vận hành — việc lặp lại do rule lo, việc nhạy cảm có người duyệt thứ hai.
 
 **Công việc chính:**
 
-- Một codebase (Flutter) cho iOS và Android; dùng API công khai như mọi client khác.
-- Tính năng: duyệt tệp và tải về, chat, tìm kiếm, nhận thông báo, phê duyệt thay mặt khi vắng mặt (hành động nhạy cảm cần người thứ hai xác nhận).
-- Đăng nhập bằng API token; hỗ trợ passkey khi thiết bị có.
-- Không đồng bộ toàn bộ trên mobile — chỉ tải theo yêu cầu để không tốn pin và dung lượng.
-- Deep link cho thông báo vào đúng phòng / tệp / bản ghi.
+- Rule theo sự kiện: bản ghi tạo / sửa / xoá, tệp upload, mention trong chat; điều kiện dựng lại bằng đúng bộ lọc của dạng xem (G4), không học cú pháp mới.
+- Hành động: gửi thông báo / email, gọi webhook, cập nhật trường, tạo bản ghi; chạy trên worker hiện có với giới hạn tần suất và retry như webhook G8.
+- Chống chạy loạn: rule đụng rule bị chặn bằng giới hạn độ sâu chuỗi; nhật ký từng lần chạy; tắt từng rule ngay trên giao diện.
+- Luồng phê duyệt gắn với thao tác nhạy cảm (xoá nhiều bản ghi, đổi cấu trúc bảng, thu hồi khoá thiết bị): bước chờ người duyệt, ủy quyền khi vắng mặt, hết hạn tự chuyển người dự phòng.
+- Trang "việc chờ tôi": mọi phê duyệt đang chờ ở một nơi, duyệt / từ chối kèm lý do; kết quả đẩy qua Web Push của G16.
+- Mọi lượt duyệt, ủy quyền và lần chạy rule đều ghi audit log.
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Thông báo đẩy đến trong ~5 giây từ khi sự kiện xảy ra.
-- [ ] Phê duyệt từ xa hoạt động đúng: hành động chỉ chạy khi người có quyền xác nhận.
-- [ ] Smoke test 2.0-G17 chạy trên emulator thật trong `scripts/`.
+- [ ] Rule mẫu (tạo bản ghi → gửi thông báo + webhook) chạy đúng không cần ai can thiệp; rule lỗi liên tục tự tắt sau đủ số lần retry.
+- [ ] Phê duyệt: hành động chỉ chạy khi đúng người có quyền xác nhận; ủy quyền vắng mặt chuyển đúng người dự phòng.
+- [ ] Hai rule móc nhau không chạy vô hạn.
+- [ ] Smoke test 2.0-G17.
 
 ### G18 — Chia sẻ liên máy chủ (federation)
 
@@ -483,11 +487,11 @@ Phần 2.0 bổ sung trên cùng nền:
 **Công việc chính:**
 
 - Đóng gói toàn bộ smoke tests 2.0 (G13–G19) vào `scripts/` chạy bằng một lệnh như 1.0.
-- Tài liệu: bật E2EE (kèm cảnh báo mất khoá), đồng bộ desktop, khai báo federation, viết plugin; nâng cấp từ 1.x.
+- Tài liệu: bật E2EE (kèm cảnh báo mất khoá), cài PWA và chế độ offline, khai báo federation, viết plugin; nâng cấp từ 1.x.
 - Migration tự động 1.x → 2.0; E2EE tắt mặc định, người dùng tự bật từng không gian.
-- Demo data bổ sung: phòng chat mẫu, tệp riêng tư mẫu, cấu hình plugin mẫu.
+- Demo data bổ sung: phòng chat mẫu, tệp riêng tư mẫu, rule tự động hoá mẫu, cấu hình plugin mẫu.
 - Đo lại baseline p95 theo tài liệu hiệu năng; cập nhật tài liệu vận hành (backup giờ gồm cảnh báo không có khoá).
-- Phát hành: ảnh multi-arch, gói desktop ba nền tảng, mobile lên kênh beta.
+- Phát hành: ảnh multi-arch; PWA kiểm thử cài đặt trên Chrome và Safari của cả desktop lẫn điện thoại.
 
 **Tiêu chí nghiệm thu (định nghĩa "bản 2.0 chính thức"):**
 
@@ -508,15 +512,16 @@ Rủi ro đặc thù 2.0:
 
 - **E2EE là con dao hai lưỡi**: đúng nghĩa đầu-cuối thì mất khoá là mất dữ liệu, không có cửa sau. Đối sách: cảnh báo bắt buộc khi bật, xuất bản sao lưu khoá, và smoke test dump-DB phải chứng minh server mù.
 - **CRDT soạn thảo**: chọn thư viện thuần Rust còn non trẻ. Đối sách: viết bộ fuzz nhỏ trong smoke test, giữ tập thao tác nhỏ, và soạn thảo nằm sau chat (G15 sau G14) để hạ tầng realtime đã chín.
-- **Đồng bộ desktop trên ba nền tảng**: gói cài đặt dễ vãng lai. Đối sách: dùng chung workspace với server, chỉ giao diện là Tauri; một endpoint delta chung cho mọi client.
+- **Service worker và cache offline**: cache cũ dễ khiến người dùng nhìn dữ liệu lạc hậu. Đối sách: cache theo phiên bản của từng bản phát hành, xoá cache cũ khi bản mới kích hoạt, smoke test duyệt web ở chế độ offline.
 - **Federation giữa các bản khác nhau**: khó đảm bảo mọi kết hợp. Đối sách: chỉ cho phép cùng major version, từ chối kèm thông báo rõ.
-- **Mobile phê duyệt khi vắng mặt**: hành động nhạy cảm. Đối sách: bắt buộc người thứ hai có quyền xác nhận; mọi phê duyệt ghi audit.
+- **Rule tự động hoá chạy lan**: rule đụng rule có thể sinh vòng lặp hoặc lũy hành động. Đối sách: giới hạn độ sâu chuỗi, nhật ký từng lần chạy, tắt ngay rule bất thường. Phê duyệt vẫn là hành động nhạy cảm: bắt buộc người thứ hai có quyền xác nhận, mọi lượt ghi audit.
 - **Plugin backend chạy trên máy chủ**: điểm nóng bảo mật. Đối sách: whitelist trong cấu hình, tài khoản riêng, không tải động, không chạm khoá E2EE.
 
 ## 8. Định hướng sau 2.0
 
 Những hướng được cân nhắc sau khi 2.0 phát hành, không thuộc cam kết 2.0:
 
+- App desktop và mobile native — nhu cầu cài đặt, offline, thông báo đã đáp ứng bằng PWA (G16); chỉ cân nhắc lại nếu có yêu cầu thật về đồng bộ thư mục hai chiều kiểu Nextcloud Desktop.
 - Spreadsheet (bảng tính) như một dạng xem của bảng dữ liệu.
 - Co-editing DOCX / XLSX (office suite đầy đủ) — 2.0 chỉ soạn thảo Markdown.
 - Marketplace plugin công khai; backend vẫn chỉ chạy những gì chủ hệ thống khai báo.
