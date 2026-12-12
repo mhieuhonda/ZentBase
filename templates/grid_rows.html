@@ -4,7 +4,7 @@
 <tr class="group-row"><td colspan="{{ v.grid_frag.g.col_span }}">{{ gh }}</td></tr>
 {% when None %}
 {% endmatch %}
-<tr data-record-id="{{ r.id }}">
+<tr data-record-id="{{ r.id }}" :class="editingMap['{{ r.id }}'] ? 'being-edited' : ''" :title="editingMap['{{ r.id }}'] || ''">
     {% for c in r.cells %}
     {% if c.editable %}
     <td class="cell editable" tabindex="0" title="{{ "Nhấn để sửa"|tr }}"

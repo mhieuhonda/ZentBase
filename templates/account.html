@@ -130,8 +130,9 @@
                     <td>{{ s.expires }}</td>
                     <td>
                         {% if !s.current %}
-                        <form method="post" action="/app/account/sessions/{{ s.sid }}/revoke" class="inline-form">
-                            <button type="submit" class="linklike danger" data-confirm="{{ "Đăng xuất thiết bị này?"|tr }}">{{ "Thu hồi"|tr }}</button>
+                        <form method="post" action="/app/account/sessions/{{ s.sid }}/revoke" class="inline-form"
+                              data-confirm="{{ "Đăng xuất thiết bị này?"|tr }}" x-data="zbConfirm" @submit="guard">
+                            <button type="submit" class="linklike danger">{{ "Thu hồi"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         {% endif %}
                     </td>

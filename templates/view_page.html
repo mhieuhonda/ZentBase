@@ -4,9 +4,7 @@
 
 {% block content %}
 <div class="view-realtime"
-     data-realtime-view="{{ v.view_id }}"
-     data-trash="{% if v.trashed %}1{% endif %}"
-     data-grouped="{% if v.grouped %}1{% endif %}">
+     x-data="zbRealtime('{{ v.view_id }}', {% if v.trashed %}true{% else %}false{% endif %}, {% if v.grouped %}true{% else %}false{% endif %})">
 <div class="page-head">
     <h1>{{ v.table_name }} <span class="badge">{{ v.view_type_label }}</span></h1>
     <p class="muted">
@@ -22,9 +20,9 @@
 </div>
 
 {# G7 — ai đang xem cùng view, cập nhật qua SSE; ẩn khi JS tắt. #}
-<div class="presence" id="presence-bar" hidden aria-live="polite">
+<div class="presence" id="presence-bar" x-show="presenceLabel() !== ''" aria-live="polite" x-cloak>
     <span class="presence-dot" aria-hidden="true"></span>
-    <span id="presence-text"></span>
+    <span id="presence-text" x-text="presenceLabel()"></span>
 </div>
 
 {% if !v.error.is_empty() %}
@@ -102,5 +100,11 @@
 
 <div id="panel-host"></div>
 </div>
-<script src="/static/js/realtime.js" defer></script>
+{# Panel được HTMX swap vào #panel-host; cảnh báo xung đột realtime nằm trong record_panel.html. #}
+{% endblock %}
+
+{% block scripts %}
+{# realtime.js là thành phần Alpine: đăng ký TRƯỚC alpine.min.js (sự kiện
+   alpine:init bắn trong Alpine.start()). Chạy đồng bộ, không defer. #}
+<script src="/static/js/realtime.js"></script>
 {% endblock %}

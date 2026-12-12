@@ -14,9 +14,10 @@ Nền tảng tự host hợp nhất **quản lý tệp** (hướng Nextcloud) v�
 | Askama | 0.16.1 |
 | HTMX | 4.0.0 |
 | PostgreSQL | 18.6 |
-| Nền triển khai | Alpine 3.17.4 |
+| Alpine.js (bản CSP) | 3.17.4 |
+| Nền triển khai | Alpine Linux 3.17.4 |
 
-Giao diện render phía server với Askama + HTMX, không framework SPA. Đăng nhập bằng tên người dùng / email + mật khẩu (băm Argon2id), phiên lưu trong PostgreSQL; phân quyền RBAC hai tầng nằm ở giai đoạn G2 của lộ trình.
+Giao diện render phía server với Askama; tương tác client dùng HTMX cho partial và Alpine.js (bản CSP — không unsafe-eval) cho trạng thái UI. Không SPA. Đăng nhập bằng tên người dùng / email + mật khẩu (băm Argon2id), phiên lưu trong PostgreSQL; phân quyền RBAC hai tầng nằm ở giai đoạn G2 của lộ trình.
 
 ## Chạy nhanh
 
@@ -52,7 +53,7 @@ Yêu cầu: Rust 1.100.0 (`rustup` sẽ tự đọc `rust-toolchain.toml`) và m
 ```
 src/           mã nguồn Rust (Axum + SQLx + Askama)
 templates/     mẫu Askama, render phía server
-static/        CSS, htmx 4.0.0 và tài sản tĩnh khác
+static/        CSS, htmx 4.0.0, Alpine.js 3.17.4 (CSP build) và tài sản tĩnh khác
 migrations/    migration SQLx, chạy tự động khi khởi động
 docs/          tài liệu nội bộ (design system…)
 .github/       CI kiểm tra fmt / build / test

@@ -48,7 +48,7 @@
                 <button type="submit" class="linklike">{{ "Khôi phục từ thùng rác"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             <form method="post" action="/app/files/{{ id }}/purge"
-                  data-confirm="{{ "Xoá vĩnh viễn tệp này?"|tr }}">
+                  data-confirm="{{ "Xoá vĩnh viễn tệp này?"|tr }}" x-data="zbConfirm" @submit="guard">
                 <button type="submit" class="linklike danger">{{ "Xoá hẳn"|tr }}</button>
             {% include "csrf_field.html" %}</form>
             {% else %}

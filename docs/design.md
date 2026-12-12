@@ -82,6 +82,14 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 | `.share-banner` / `.brand-mini` | Dải "Chỉ đọc" trên trang chia sẻ công khai |
 | `.config-form` | Trình chỉnh cấu hình view: bảng dòng lọc / sắp xếp + các ô chọn |
 
+## Tầng client (G11/G12)
+
+| Thành phần | Vai trò |
+| --- | --- |
+| `htmx.min.js` 4.0.0 (vendored) | Partial server-render: ô sửa, tải thêm, panel, badge thông báo |
+| `alpine.min.js` 3.17.4 — @alpinejs/csp (vendored) | Trạng thái UI: nút chủ đề (`zbTheme`), xác nhận form nguy hiểm (`zbConfirm`), realtime presence + khóa mềm (`zbRealtime`) |
+| `static/js/*.js` | Đăng ký component qua `Alpine.data()` trong sự kiện `alpine:init`; CSP chặt (script-src 'self', không unsafe-inline/eval) nên HTML chỉ chứa tên component, không biểu thức tự do |
+
 ## Thành phần G5 — kho tệp
 
 | Lớp | Dùng cho |

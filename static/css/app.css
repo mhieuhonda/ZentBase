@@ -1376,6 +1376,10 @@ a.cal-event:hover {
     margin-top: 0.75rem;
 }
 
+/* G12 (Alpine): ẩn phần tử Alpine trước khi JS chạy — tránh chớp nội dung
+   chưa render. Bỏ rule này nếu trang không dùng directive cần cloak. */
+[x-cloak] { display: none !important; }
+
 /* G7 — cộng tác thời gian thực */
 
 .presence {

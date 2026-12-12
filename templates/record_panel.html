@@ -4,5 +4,9 @@
         <a class="linklike" href="{{ p.close_url }}"
            hx-get="/app/views/{{ p.view_id }}/panel/close" hx-target="#panel-host" hx-swap="innerHTML">{{ "Đóng"|tr }}</a>
     </header>
+    {# Cảnh báo xung đột realtime (G7): component zbRealtime trên trang cha
+       cập nhật panelWarn; phần tử được HTMX swap vào #panel-host nên chỉ cần
+       tham chiếu scope Alpine của cha qua x-text. #}
+    <p class="note" x-show="panelWarn" x-text="panelWarn" x-cloak></p>
     {% include "panel_body.html" %}
 </div>

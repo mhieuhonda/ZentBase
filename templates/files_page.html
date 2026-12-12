@@ -89,7 +89,7 @@
                             <button type="submit" class="linklike">{{ "Khôi phục"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/folders/{{ f.id }}/purge" class="inline-form"
-                              data-confirm="{{ "Xoá vĩnh viễn thư mục và mọi tệp bên trong?"|tr }}">
+                              data-confirm="{{ "Xoá vĩnh viễn thư mục và mọi tệp bên trong?"|tr }}" x-data="zbConfirm" @submit="guard">
                             <input type="hidden" name="back" value="{{ folder }}">
                             <button type="submit" class="linklike danger">{{ "Xoá hẳn"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
@@ -166,7 +166,7 @@
                             <button type="submit" class="linklike">{{ "Khôi phục"|tr }}</button>
                         {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/files/{{ f.id }}/purge" class="inline-form"
-                              data-confirm="{{ "Xoá vĩnh viễn tệp này?"|tr }}">
+                              data-confirm="{{ "Xoá vĩnh viễn tệp này?"|tr }}" x-data="zbConfirm" @submit="guard">
                             <input type="hidden" name="back" value="{{ folder }}">
                             <button type="submit" class="linklike danger">{{ "Xoá hẳn"|tr }}</button>
                         {% include "csrf_field.html" %}</form>

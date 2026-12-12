@@ -162,7 +162,7 @@
 {% include "csrf_field.html" %}</form>
 
 <form method="post" action="/app/views/{{ view_id }}/delete" class="card pad config-form"
-      data-confirm="{{ "Xoá dạng xem này? Bộ lọc và cấu hình sẽ mất, dữ liệu bảng giữ nguyên."|tr }}">
+      data-confirm="{{ "Xoá dạng xem này? Bộ lọc và cấu hình sẽ mất, dữ liệu bảng giữ nguyên."|tr }}" x-data="zbConfirm" @submit="guard">
     <h2>{{ "Xoá dạng xem"|tr }}</h2>
     <p class="muted">{{ "Xoá dạng xem không làm mất bản ghi — chỉ mất cấu hình hiển thị."|tr }}</p>
     <button type="submit" class="btn-danger">{{ "Xoá dạng xem"|tr }}</button>
