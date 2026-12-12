@@ -12,6 +12,8 @@ Tài liệu này mô tả trình tự phát triển đầy đủ và tiêu chí 
 - **Bảo mật mặc định.** Đăng nhập bằng tên người dùng / email và mật khẩu; mật khẩu được băm Argon2id, không bao giờ lưu hoặc ghi log dạng thô; phiên đăng nhập được quản lý chặt trong cơ sở dữ liệu.
 - **Phân quyền xuyên suốt.** Mọi tài nguyên — base, bảng, dạng xem, tệp, thư mục — nằm trong một mô hình quyền thống nhất, được kiểm tra tập trung ở một tầng duy nhất của mã nguồn.
 
+Phiên bản 1.0 gom quản lý tệp và quản lý dữ liệu có cấu trúc vào một hệ thống tự host được. Bản 2.0 kéo dài ranh giới tin cậy và quy mô của nó: mã hoá đầu-cuối cho không gian riêng tư, soạn thảo cộng tác thời gian thực, chat nội bộ, đồng bộ đa thiết bị và chia sẻ liên máy chủ — vẫn theo cùng triết lý: ít thành phần, mọi thứ đo được, tự host trọn vẹn.
+
 ## 2. Phạm vi của bản 1.0
 
 ### Làm (in scope)
@@ -27,15 +29,39 @@ Tài liệu này mô tả trình tự phát triển đầy đủ và tiêu chí 
 ### Không làm trong 1.0 (out of scope)
 
 - Client đồng bộ desktop kiểu Nextcloud Desktop.
-- Mã hoá đầu-cuối-cuối (E2EE) cho nội dung người dùng.
+- Mã hoá đầu-cuối (E2EE) cho nội dung người dùng.
 - Chia sẻ liên máy chủ (federation).
 - Bộ soạn thảo văn bản cộng tác thời gian thực (office suite).
 - Native mobile app.
 - Hệ thống marketplace / plugin của bên thứ ba.
 
-Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc làm sau khi 1.0 phát hành, không cam kết trong 1.0.
+Các mục trên được mở lại trong 2.0 (mục 3) — trừ office suite chỉ làm Markdown và marketplace plugin để sau 2.0 (ghi tại mục 8).
 
-## 3. Nguyên tắc kỹ thuật
+## 3. Phạm vi của bản 2.0
+
+Bản 2.0 tiếp nhận các mục từng bị hoãn ở 1.0 và đặt tiêu chí nghiệm thu rõ ràng cho từng mục — gate G13–G20 ở mục 6.
+
+### Làm trong 2.0 (in scope)
+
+- **Mã hoá đầu-cuối (E2EE)** cho không gian riêng tư: kho tệp riêng tư, bảng dữ liệu riêng tư và phòng chat mật. Máy chủ chỉ thấy ciphertext.
+- **Chat nội bộ** kiểu Nextcloud Talk: phòng theo nhóm, kênh theo base, chat trong base/bảng/ghi chú.
+- **Soạn thảo Markdown cộng tác** thời gian thực trên tệp trong kho; định dạng văn phòng vẫn chỉ xem trước.
+- **Client đồng bộ desktop** (Windows / macOS / Linux) hai chiều cho thư mục tệp.
+- **Native mobile app** (iOS / Android) cho tệp, chat, thông báo và phê duyệt khi vắng mặt.
+- **Chia sẻ liên máy chủ (federation)** giữa các ZentBase instance, qua định danh có chữ ký.
+- **Hệ plugin** hai tầng: giao diện mở hoàn toàn, backend whitelist theo cấu hình.
+
+### Không làm trong 2.0 (out of scope)
+
+- Spreadsheet (bảng tính) như một dạng xem của bảng dữ liệu.
+- Co-editing DOCX / XLSX — 2.0 chỉ soạn thảo Markdown; định dạng văn phòng vẫn chỉ xem trước.
+- Fediverse / ActivityPub.
+- Mô hình hoá dữ liệu ngoài chuẩn quan hệ (graph / vector / time-series chuyên sâu).
+- Marketplace plugin công khai; backend chỉ chạy những gì chủ hệ thống khai báo.
+
+Các mục này ghi nhận tại mục 8 — chỉ cân nhắc lại khi có nhu cầu thật.
+
+## 4. Nguyên tắc kỹ thuật
 
 1. PostgreSQL là nguồn sự thật duy nhất cho mọi metadata (người dùng, quyền, base, bảng, dạng xem, chỉ mục tệp). Nội dung nhị phân của tệp nằm ở storage layer phía sau một trait thống nhất.
 2. Server-rendered + HTMX. JavaScript chỉ tăng cường tương tác; không có framework frontend; mọi trang vẫn dùng được ở mức cơ bản khi JS bị tắt.
@@ -47,15 +73,31 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 8. Sau mỗi giai đoạn, main phải là nhánh chạy được; không giữ nhánh "nửa vời" tồn tại lâu.
 9. Mọi lỗi phân quyền đều ghi audit log, kể cả khi bị từ chối.
 
-## 4. Kiến trúc đích (tóm tắt)
+Nguyên tắc 1–9 tiếp tục hiệu lực trong 2.0; các nguyên tắc dưới đây thêm vào cho các giai đoạn 2.0:
 
-- **Axum** làm HTTP layer, **Askama** render HTML, **HTMX** xử lý tương tác cục bộ, **Alpine.js** cho vài tương tác UI nhỏ phía client (menu, popup, toggle).
+10. E2EE là mô hình tin cậy mới, không phải một tuỳ chọn giao diện: tính năng nào ra sau G13 cũng phải dùng được trên nội dung đã mã hoá, không buộc người dùng mở khoá để lấy tính năng.
+11. Hạ tầng realtime (SSE + hub theo phòng) là mặt bàn chung: soạn thảo, chat, presence, đồng bộ ăn theo, không dựng thêm kênh riêng cho từng tính năng.
+12. Đồng bộ desktop và mobile là client của API công khai; không thêm endpoint riêng theo nền tảng — một thay đổi API phải phục vụ mọi client.
+13. Khoá E2EE chỉ tồn tại trong bộ nhớ client: server không thấy, không ghi log, không rơi vào backup.
+14. Tính năng chỉ được coi hoàn tất khi có smoke test tương ứng chạy trong `scripts/`, đúng như 1.0 đã làm với G1–G12.
+
+## 5. Kiến trúc đích (tóm tắt)
+
+- **Axum** làm HTTP layer, **Askama** render HTML, **HTMX** xử lý tương tác cục bộ, **Alpine.js** (bản CSP) cho trạng thái UI nhỏ phía client: chủ đề sáng tối, xác nhận biểu mẫu nguy hiểm, presence realtime.
 - **SQLx** truy cập PostgreSQL với migration versioned; truy vấn runtime ưu tiên prepared statement, truy vấn compile-time dùng ở những chỗ cần an toàn tuyệt đối.
 - Storage: trait `FileStore` với hai hiện thực — `LocalStore` (mặc định, thư mục trên đĩa) và `S3Store` (tuỳ chọn, API S3-compatible).
 - Worker nền: cùng binary, có thể chạy chung hoặc tách process; hàng đợi dựa trên PostgreSQL.
 - Quan sát: tracing có cấu trúc ra stdout, endpoint metrics Prometheus, healthcheck nông (process sống) và sâu (DB + storage còn hoạt động).
 
-## 5. Các giai đoạn phát triển
+Phần 2.0 bổ sung trên cùng nền:
+
+- **Realtime hub theo phòng** trở thành mặt bàn chung: presence (G7), chat (G14), soạn thảo (G15), sự kiện đồng bộ (G16–G17) đều nghe từ đó; không dựng thêm kênh riêng song song.
+- **Khoá E2EE** sinh và lưu ở client (WebCrypto trên trình duyệt); server chỉ giữ bản bọc công khai và ciphertext — chi tiết tại G13.
+- **Đồng bộ**: client desktop / mobile treo vào API công khai hiện có, thêm một endpoint thay đổi theo con trỏ (delta) dùng chung cho mọi nền tảng.
+- **Federation** chỉ mở một lối vào: endpoint `/.well-known/zentbase` và chữ ký Ed25519 giữa các máy chủ đã biết nhau.
+- **Plugin giao diện** chạy trong CSP chặt như hệ thống chính; backend plugin khai báo trong cấu hình, không tải động từ nơi khác.
+
+## 6. Các giai đoạn phát triển
 
 > Quy ước: mỗi giai đoạn gồm **Mục tiêu**, **Công việc chính**, **Tiêu chí nghiệm thu**. Không gắn mốc thời gian.
 
@@ -301,7 +343,160 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 - [x] Backup / restore kiểm chứng; cập nhật binary từ bản trước sang bản sau chạy trơn qua migration.
 - [x] Công cụ nhập từ NocoDB và Nextcloud chạy được với bộ dữ liệu mẫu thật.
 
-## 6. Rủi ro chính và cách tiếp cận
+### G13 — Mã hoá đầu-cuối (E2EE) cho không gian riêng tư
+
+**Mục tiêu:** với nội dung riêng tư, máy chủ vận hành không thể đọc được — kể cả khi có toàn quyền truy cập DB và storage.
+
+**Công việc chính:**
+
+- Cặp khoá người dùng sinh ở client (WebCrypto trên trình duyệt); khoá riêng không bao giờ rời thiết bị, server chỉ giữ bản công khai kèm fingerprint hiển thị để người dùng đối chiếu.
+- "Không gian riêng tư": thư mục tệp riêng và bảng riêng của mỗi người dùng; khoá dữ liệu (DEK) sinh ngẫu nhiên cho từng không gian, bọc bằng khoá công khai chủ sở hữu và mỗi người được chia sẻ.
+- Mã hoá nội dung và tên tệp; server vẫn thấy kích thước, thời gian và số lượng — ghi rõ giới hạn này trong tài liệu.
+- Thu hồi thiết bị: thêm thiết bị mới phải xác nhận từ thiết bị đã có; thu hồi khiến thiết bị đó không giải được nội dung mới.
+- Trang quản lý khoá: danh sách thiết bị, thu hồi, xuất bản sao lưu khoá (bắt buộc xác nhận đã lưu khi bật E2EE lần đầu).
+- Thuật toán nằm sau một trait crypto duy nhất để có thể thay đổi; mọi luồng được bài test xác minh.
+- Backup server không chứa khoá; tài liệu nói thẳng: mất khoá = mất dữ liệu, không có cửa sau.
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] Dump toàn bộ PostgreSQL + thư mục storage, soi bằng công cụ ngoài: không suy ra được nội dung riêng tư.
+- [ ] Đổi mật khẩu không ảnh hưởng nội dung riêng tư (khoá không đặt trên mật khẩu).
+- [ ] Thu hồi thiết bị cũ khiến thiết bị đó không mở được nội dung sau thời điểm thu hồi.
+- [ ] Smoke test 2.0-G13 chạy trong `scripts/`.
+
+### G14 — Chat nội bộ
+
+**Mục tiêu:** trao cứu nhóm không phải rời hệ thống — thay thế nhu cầu Nextcloud Talk.
+
+**Công việc chính:**
+
+- Phòng: trò chuyện 1-1, nhóm, và kênh gắn với base; thành viên và quyền dùng lại hệ role hiện có, không dựng bảng quyền mới.
+- Tin nhắn: text, đính tệp từ kho, @mention; đã xem / chưa đọc; sửa trong vòng 5 phút; lịch sử tải theo khối.
+- Realtime qua đúng hub SSE của G7 — không mở kênh mới; presence ai đang gõ.
+- Phòng riêng tư: nội dung mã hoá theo G13; server chỉ thấy ciphertext và metadata tối thiểu.
+- Thông báo: gộp vào hệ thống thông báo hiện có (badge, email); payload push định dạng sẵn cho G17.
+- Lưu trữ: bảng `chat_rooms` / `chat_messages`; tìm kiếm dùng FTS của PostgreSQL và lọc quyền trước khi trả kết quả.
+- Giao diện theo design system và i18n hiện có; hoạt động ở mức đọc khi JS tắt.
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] Hai trình duyệt nhắn tin thấy nhau trong ~1 giây; presence đúng người đang gõ.
+- [ ] Phòng riêng tư: dump DB không đọc được nội dung (chung bài test với G13).
+- [ ] Tìm kiếm không trả tin nhắn của phòng người dùng không có quyền xem.
+- [ ] Smoke test 2.0-G14.
+
+### G15 — Soạn thảo Markdown cộng tác
+
+**Mục tiêu:** nhiều người viết chung một tệp Markdown, thời gian thực, không giẫm chân.
+
+**Công việc chính:**
+
+- CRDT cho văn bản viết bằng Rust thuần, tập thao tác nhỏ (chèn / xoá / nhảy con trỏ); hội tụ không phụ thuộc thứ tự mạng.
+- Trình soạn thảo dạng hai ô (soạn | xem) mở từ preview; tự lưu 2 giây; từng lần lưu là một version tệp như G5 đã có.
+- Con trỏ và lựa chọn của người khác hiển thị màu riêng; presence qua hub realtime.
+- Tệp riêng tư: soạn thảo vẫn chạy trên client đã mở khoá; những gì lên server vẫn là ciphertext.
+- Mất kết nối lâu: tự tải lại và hoà lại; không bao giờ mất chữ người dùng đang gõ.
+- Xuất .md nguyên văn khi tải về; CSP giữ nguyên — không chạy script từ nội dung.
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] Hai trình duyệt soạn cùng tệp, hội tụ trong ~1 giây, không mất ký tự nào trong 10 phút gõ liên tục.
+- [ ] Tắt JS: tệp vẫn xem được (chỉ không soạn thảo được).
+- [ ] Smoke test 2.0-G15.
+
+### G16 — Client đồng bộ desktop
+
+**Mục tiêu:** thư mục ZentBase như một thư mục trên máy — hai chiều, tự động.
+
+**Công việc chính:**
+
+- Một workspace Rust chung với server để dùng lại kiểu dữ liệu; giao diện native (Tauri), gói cài đặt .msi / .dmg / .deb / AppImage.
+- Đồng bộ hai chiều theo delta: server thêm một endpoint thay đổi theo con trỏ dùng chung cho mọi client (nguyên tắc 12).
+- Phát hiện thay đổi ở máy bằng mtime + checksum; đổi ở server qua con trỏ; không quét lại toàn bộ sau lần chạy đầu.
+- Xung đột: nếu cả hai phía đổi giữa hai lần đồng bộ — giữ bản mới hơn, bản kia thành tệp `.conflict` kèm hậu tố; không bao giờ tự xoá.
+- Quota và chia sẻ vẫn kiểm tra server như web; upload đi đúng luồng chia khối của G5.
+- Chỉ đồng bộ thư mục được đánh dấu; có thể tạm dừng; trạng thái hiển thị rõ.
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] 10.000 tệp: sau lần đầu, khởi động lại client không tải lại toàn bộ (chỉ delta).
+- [ ] Xung đột sinh đúng tệp `.conflict`, không mất bên nào.
+- [ ] Smoke test 2.0-G16.
+
+### G17 — Ứng dụng di động
+
+**Mục tiêu:** ZentBase trong túi — kịp phản hồi khi không ngồi ở máy.
+
+**Công việc chính:**
+
+- Một codebase (Flutter) cho iOS và Android; dùng API công khai như mọi client khác.
+- Tính năng: duyệt tệp và tải về, chat, tìm kiếm, nhận thông báo, phê duyệt thay mặt khi vắng mặt (hành động nhạy cảm cần người thứ hai xác nhận).
+- Đăng nhập bằng API token; hỗ trợ passkey khi thiết bị có.
+- Không đồng bộ toàn bộ trên mobile — chỉ tải theo yêu cầu để không tốn pin và dung lượng.
+- Deep link cho thông báo vào đúng phòng / tệp / bản ghi.
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] Thông báo đẩy đến trong ~5 giây từ khi sự kiện xảy ra.
+- [ ] Phê duyệt từ xa hoạt động đúng: hành động chỉ chạy khi người có quyền xác nhận.
+- [ ] Smoke test 2.0-G17 chạy trên emulator thật trong `scripts/`.
+
+### G18 — Chia sẻ liên máy chủ (federation)
+
+**Mục tiêu:** hai ZentBase chia sẻ cho nhau không qua dịch vụ trung gian nào.
+
+**Công việc chính:**
+
+- Mỗi máy chủ có cặp khoá Ed25519; `/.well-known/zentbase` công khai metadata và khoá công khai.
+- Chia sẻ tệp / bảng qua liên kết có chữ ký; bên nhận kiểm tra chữ ký trước khi chấp nhận.
+- Chỉ hoạt động giữa các máy chủ đã khai báo lẫn nhau trong cấu hình (whitelist); không tự kết nối lạ.
+- Đồng bộ trạng thái chia sẻ hai chiều; thu hồi lan tới bên kia; mọi giao dịch ghi audit ở cả hai đầu.
+- Major version phải khớp; khác major từ chối kèm thông báo rõ. Nội dung riêng tư (E2EE) không federate.
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] Hai instance thật chia sẻ bảng chỉ đọc hoạt động đúng quyền đã cấu hình.
+- [ ] Thu hồi chia sẻ bên phát sinh có hiệu lực bên nhận trong ~1 phút.
+- [ ] Smoke test 2.0-G18 dựng hai server thật.
+
+### G19 — Hệ plugin
+
+**Mục tiêu:** mở rộng được mà không mở cửa cho mã lạ.
+
+**Công việc chính:**
+
+- Hai tầng tách bạch: plugin giao diện (khai báo màu, logo, bố cục qua cấu hình — CSP không đổi, không nạp JS ngoài) và plugin backend (một entry cấu hình trỏ binary / script có sẵn trên máy chủ, chạy trong worker hiện có, không tải động từ mạng).
+- Mỗi plugin backend có tài khoản API riêng, quyền riêng, và audit entry riêng; chậm thì worker chịu, không treo UI.
+- Không có marketplace; chỉ chủ hệ thống khai báo. Tài liệu hướng dẫn viết cả hai tầng.
+- Plugin không thể chạm vào nội dung E2EE (không có khoá).
+
+**Tiêu chí nghiệm thu:**
+
+- [ ] Plugin giao diện đổi chủ đề màu + logo, CSP giữ nguyên như trước.
+- [ ] Plugin backend bị chậm / treo không làm nghẽn trang web.
+- [ ] Smoke test 2.0-G19.
+
+### G20 — Hoàn thiện & phát hành 2.0
+
+**Mục tiêu:** biến 2.0 từ tập tính năng thành sản phẩm phát hành được.
+
+**Công việc chính:**
+
+- Đóng gói toàn bộ smoke tests 2.0 (G13–G19) vào `scripts/` chạy bằng một lệnh như 1.0.
+- Tài liệu: bật E2EE (kèm cảnh báo mất khoá), đồng bộ desktop, khai báo federation, viết plugin; nâng cấp từ 1.x.
+- Migration tự động 1.x → 2.0; E2EE tắt mặc định, người dùng tự bật từng không gian.
+- Demo data bổ sung: phòng chat mẫu, tệp riêng tư mẫu, cấu hình plugin mẫu.
+- Đo lại baseline p95 theo tài liệu hiệu năng; cập nhật tài liệu vận hành (backup giờ gồm cảnh báo không có khoá).
+- Phát hành: ảnh multi-arch, gói desktop ba nền tảng, mobile lên kênh beta.
+
+**Tiêu chí nghiệm thu (định nghĩa "bản 2.0 chính thức"):**
+
+- [ ] Mọi giai đoạn G13–G19 đóng với đủ tiêu chí nghiệm thu.
+- [ ] Người lạ dựng được 2.0 từ tài liệu trong một buổi, không cần hỏi.
+- [ ] Nâng cấp thật từ 1.x sang 2.0 không mất dữ liệu và không mất cấu hình người dùng.
+- [ ] Không có tính năng 2.0 nào bắt người dùng tắt E2EE mới dùng được.
+
+## 7. Rủi ro chính và cách tiếp cận
 
 - **Engine formula / lookup / rollup**: viết interpreter riêng an toàn (không eval tuỳ ý), bắt đầu với bộ hàm nhỏ, mở dần theo nhu cầu thật; mọi biểu thức chạy trong giới hạn thời gian và độ sâu.
 - **Xung đột cộng tác thời gian thực**: chọn mô hình đơn giản trước (last-write-wins cho ô, khóa mềm cho bản ghi) thay vì CT phức tạp; chỉ nâng cấp khi dữ liệu thực tế đòi hỏi.
@@ -309,6 +504,22 @@ Các mục trên nằm trong định hướng sau 1.0 (mục 7) — cân nhắc 
 - **Import / export dữ liệu lớn**: tất cả qua worker với tiến độ xem được, không bao giờ chạy trong request của trình duyệt.
 - **Phụ thuộc Rust đổi nhanh**: khóa `Cargo.lock`, nâng cấp theo đợt nhỏ có CI xanh; không nâng cấp theo cảm hứng.
 
-## 7. Định hướng sau 1.0
+Rủi ro đặc thù 2.0:
 
-Những hướng này được cân nhắc ngay khi 1.0 ra mắt, nhưng không thuộc cam kết 1.0: bộ soạn thảo văn bản cộng tác (office suite), chat nội bộ kiểu Talk, chia sẻ liên máy chủ (federation), native mobile app, hệ plugin với API mở rộng, mã hoá đầu-cuối-cuối cho không gian riêng tư.
+- **E2EE là con dao hai lưỡi**: đúng nghĩa đầu-cuối thì mất khoá là mất dữ liệu, không có cửa sau. Đối sách: cảnh báo bắt buộc khi bật, xuất bản sao lưu khoá, và smoke test dump-DB phải chứng minh server mù.
+- **CRDT soạn thảo**: chọn thư viện thuần Rust còn non trẻ. Đối sách: viết bộ fuzz nhỏ trong smoke test, giữ tập thao tác nhỏ, và soạn thảo nằm sau chat (G15 sau G14) để hạ tầng realtime đã chín.
+- **Đồng bộ desktop trên ba nền tảng**: gói cài đặt dễ vãng lai. Đối sách: dùng chung workspace với server, chỉ giao diện là Tauri; một endpoint delta chung cho mọi client.
+- **Federation giữa các bản khác nhau**: khó đảm bảo mọi kết hợp. Đối sách: chỉ cho phép cùng major version, từ chối kèm thông báo rõ.
+- **Mobile phê duyệt khi vắng mặt**: hành động nhạy cảm. Đối sách: bắt buộc người thứ hai có quyền xác nhận; mọi phê duyệt ghi audit.
+- **Plugin backend chạy trên máy chủ**: điểm nóng bảo mật. Đối sách: whitelist trong cấu hình, tài khoản riêng, không tải động, không chạm khoá E2EE.
+
+## 8. Định hướng sau 2.0
+
+Những hướng được cân nhắc sau khi 2.0 phát hành, không thuộc cam kết 2.0:
+
+- Spreadsheet (bảng tính) như một dạng xem của bảng dữ liệu.
+- Co-editing DOCX / XLSX (office suite đầy đủ) — 2.0 chỉ soạn thảo Markdown.
+- Marketplace plugin công khai; backend vẫn chỉ chạy những gì chủ hệ thống khai báo.
+- Giao diện power user: lệnh nhanh, thuật sĩ tự động hoá, dashboard, ma trận báo cáo.
+- Fediverse / ActivityPub; đồng bộ với máy chủ ngoài hệ sinh thái ZentBase.
+- Mô hình hoá dữ liệu ngoài chuẩn quan hệ (graph / vector / time-series chuyên sâu).
