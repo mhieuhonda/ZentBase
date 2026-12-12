@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::api;
 use crate::api_apps;
+use crate::api_e2ee;
 use crate::api_files;
 use crate::api_tokens;
 use crate::auth::{self};
@@ -48,6 +49,7 @@ use crate::templates::{
 };
 use crate::web_apps;
 use crate::web_data;
+use crate::web_e2ee;
 use crate::web_files;
 use crate::web_search;
 use crate::web_views;
@@ -92,6 +94,17 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/app/account/tokens/{id}/revoke",
             post(api_tokens::token_revoke_submit),
+        )
+        // G13 — trang quản lý khoá E2EE.
+        .route("/app/keys", get(web_e2ee::keys_page))
+        .route(
+            "/app/keys/devices/revoke",
+            post(web_e2ee::device_revoke_submit),
+        )
+        .route("/app/keys/backup/ack", post(web_e2ee::backup_ack_submit))
+        .route(
+            "/app/keys/backup/download",
+            get(web_e2ee::backup_download),
         )
         // G8 — trang webhook cá nhân.
         .route(
@@ -521,6 +534,8 @@ fn api_routes(state: AppState) -> Router<AppState> {
         )
         // G5 — API tệp / thư mục / upload chia khối / chia sẻ / quota.
         .merge(api_files::router())
+        // G13 — API E2EE: thiết bị, khoá, không gian riêng tư.
+        .merge(api_e2ee::router())
         // G8 — API token cá nhân.
         .route(
             "/api/v1/tokens",

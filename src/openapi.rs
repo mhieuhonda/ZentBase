@@ -16,6 +16,20 @@ pub struct Ep {
 
 /// Toàn bộ REST `/api/v1` — nguồn sự thật duy nhất của đặc tả.
 pub const ENDPOINTS: &[Ep] = &[
+    // G13 — E2EE
+    Ep { method: "get", path: "/api/v1/e2ee", tag: "e2ee", summary: "Trạng thái E2EE và danh sách thiết bị" },
+    Ep { method: "post", path: "/api/v1/e2ee/devices", tag: "e2ee", summary: "Đăng ký thiết bị E2EE" },
+    Ep { method: "post", path: "/api/v1/e2ee/devices/{id}/revoke", tag: "e2ee", summary: "Thu hồi thiết bị E2EE" },
+    Ep { method: "post", path: "/api/v1/e2ee/devices/{id}/verify", tag: "e2ee", summary: "Xác nhận thiết bị đang chờ" },
+    Ep { method: "post", path: "/api/v1/e2ee/spaces", tag: "e2ee", summary: "Bật E2EE cho một không gian" },
+    Ep { method: "post", path: "/api/v1/e2ee/wrapped-deks", tag: "e2ee", summary: "Đẩy bản DEK bọc cho thiết bị" },
+    Ep { method: "get", path: "/api/v1/e2ee/wrapped-deks", tag: "e2ee", summary: "Danh sách bản DEK bọc" },
+    Ep { method: "post", path: "/api/v1/e2ee/backup", tag: "e2ee", summary: "Lưu bản sao lưu khoá" },
+    Ep { method: "get", path: "/api/v1/e2ee/backup", tag: "e2ee", summary: "Tải bản sao lưu khoá" },
+    Ep { method: "post", path: "/api/v1/e2ee/files", tag: "e2ee", summary: "Upload tệp ciphertext" },
+    Ep { method: "get", path: "/api/v1/e2ee/files/{id}", tag: "e2ee", summary: "Metadata tệp E2EE" },
+    Ep { method: "get", path: "/api/v1/e2ee/files/{id}/download", tag: "e2ee", summary: "Tải ciphertext" },
+
     // base
     Ep {
         method: "get",

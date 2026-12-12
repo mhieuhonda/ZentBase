@@ -1026,3 +1026,26 @@ pub struct SearchPageTemplate {
     pub notes: Vec<crate::search::SearchHit>,
     pub events: Vec<crate::search::SearchHit>,
 }
+
+// ---------- G13: trang quản lý khoá E2EE ----------
+
+/// Một thiết bị đã đăng ký khoá trong trang quản lý khoá.
+pub struct KeyDeviceView {
+    pub id: String,
+    pub label: String,
+    pub fingerprint: String,
+    pub verified: bool,
+    pub revoked: bool,
+    pub created: String,
+}
+
+#[derive(Template)]
+#[template(path = "keys.html")]
+pub struct KeysTemplate {
+    pub user: UserView,
+    pub enabled: bool,
+    pub backup_acked: bool,
+    pub devices: Vec<KeyDeviceView>,
+    pub ok: String,
+    pub err: String,
+}

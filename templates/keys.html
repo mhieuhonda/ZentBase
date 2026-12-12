@@ -1,0 +1,95 @@
+{% extends "shell.html" %}
+
+{% block title %}Khóa E2EE · ZentBase{% endblock %}
+
+{% block scripts %}<script src="/static/js/e2ee.js"></script>{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Khóa E2EE"|tr }}</h1>
+    <p class="muted">{{ "Mã hoá đầu-cuối cho không gian riêng tư. Máy chủ không đọc được nội dung — kể cả khi có toàn quyền DB và storage."|tr }}</p>
+</div>
+
+{% if ok == "revoked" %}
+<p class="note">{{ "Đã thu hồi thiết bị. Khoá của các không gian liên quan đã được quay; các thiết bị còn lại cần mở lại trang để bọc khoá mới."|tr }}</p>
+{% else if ok == "backup_acked" %}
+<p class="note">{{ "Đã ghi nhận xác nhận sao lưu khoá."|tr }}</p>
+{% endif %}
+{% if err == "not_found" %}
+<p class="error">{{ "Thiết bị không tồn tại hoặc đã bị thu hồi."|tr }}</p>
+{% else if err == "invalid" %}
+<p class="error">{{ "Yêu cầu không hợp lệ."|tr }}</p>
+{% else if err == "no_backup" %}
+<p class="error">{{ "Chưa có bản sao lưu khoá."|tr }}</p>
+{% endif %}
+
+<section class="card pad" id="e2ee-bootstrap" x-data="zbE2ee">
+    <h2>{{ "Trạng thái"|tr }}</h2>
+    {% if enabled %}
+    <p class="note">{{ "E2EE đang bật trên tài khoản của bạn."|tr }}</p>
+    {% if !backup_acked %}
+    <p class="error">{{ "Bạn chưa xác nhận đã lưu bản sao lưu khoá. Không xác nhận thì không nên tiếp tục dùng E2EE."|tr }}</p>
+    <form method="post" action="/app/keys/backup/ack" class="inline-form">
+        <button type="submit" class="btn-primary">{{ "Tôi đã lưu bản sao lưu khoá"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+    {% endif %}
+    {% else %}
+    <p class="muted">{{ "E2EE chưa bật. Bật tại trình duyệt này — cặp khoá sinh và giữ trong trình duyệt, không bao giờ gửi lên máy chủ."|tr }}</p>
+    <button type="button" class="btn-primary" @click="bootstrap" x-show="!busy" x-text="label">{{ "Bật E2EE trên thiết bị này"|tr }}</button>
+    <p class="muted" x-show="busy">{{ "Đang tạo khoá…"|tr }}</p>
+    <div x-show="backupReady" x-cloak>
+        <p class="note">{{ "Bản sao lưu khoá đã sẵn sàng — tải về và lưu ở nơi an toàn, sau đó xác nhận."|tr }}</p>
+        <a class="btn-primary" id="zb-backup-link" download="zentbase-e2ee-backup.json">{{ "Tải bản sao lưu khoá"|tr }}</a>
+        <form method="post" action="/app/keys/backup/ack" class="inline-form">
+            <button type="submit" class="btn-primary">{{ "Tôi đã lưu bản sao lưu khoá"|tr }}</button>
+        {% include "csrf_field.html" %}</form>
+    </div>
+    {% endif %}
+    <div class="form-hint error" x-text="error" x-show="error" x-cloak></div>
+</section>
+
+<section class="card pad">
+    <h2>{{ "Thiết bị"|tr }}</h2>
+    {% if devices.is_empty() %}
+    <p class="muted">{{ "Chưa có thiết bị nào đăng ký khoá."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Tên"|tr }}</th><th>{{ "Fingerprint"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Đăng ký lúc"|tr }}</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for d in devices %}
+                <tr>
+                    <td>{{ d.label }}</td>
+                    <td><code>{{ d.fingerprint }}</code></td>
+                    <td>
+                        {% if d.revoked %}<span class="badge">{{ "Đã thu hồi"|tr }}</span>
+                        {% else if d.verified %}<span class="badge badge-accent">{{ "Đã xác nhận"|tr }}</span>
+                        {% else %}<span class="badge">{{ "Chờ xác nhận"|tr }}</span>{% endif %}
+                    </td>
+                    <td class="muted">{{ d.created }}</td>
+                    <td>
+                        {% if !d.revoked %}
+                        <form method="post" action="/app/keys/devices/revoke" class="inline-form"
+                              data-confirm="{{ "Thu hồi thiết bị này? Khoá các không gian sẽ được quay; thiết bị không đọc được nội dung mới sau thời điểm này."|tr }}" x-data="zbConfirm" @submit="guard">
+                            <input type="hidden" name="device_id" value="{{ d.id }}">
+                            <button type="submit" class="linklike danger">{{ "Thu hồi"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    <p class="hint muted">{{ "Fingerprint là 16 ký tự đầu SHA-256 của khoá công khai — đối chiếu trên từng thiết bị để phát hiện khoá lạ. Thiết bị mới phải được một thiết bị đã xác nhận bọc lại khoá."|tr }}</p>
+</section>
+
+<section class="card pad">
+    <h2>{{ "Giới hạn và rủi ro"|tr }}</h2>
+    <p class="muted">{{ "Máy chủ vẫn thấy kích thước tệp, thời gian, số lượng và cấu trúc thư mục (không thấy tên). Mất khoá = mất dữ liệu — không có cửa sau, kể cả cho quản trị viên. Backup máy chủ không chứa khoá."|tr }}</p>
+    <p><a class="btn-ghost" href="/app/keys/backup/download">{{ "Tải lại bản sao lưu khoá"|tr }}</a></p>
+</section>
+{% endblock %}

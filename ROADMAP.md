@@ -359,10 +359,10 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Dump toàn bộ PostgreSQL + thư mục storage, soi bằng công cụ ngoài: không suy ra được nội dung riêng tư.
-- [ ] Đổi mật khẩu không ảnh hưởng nội dung riêng tư (khoá không đặt trên mật khẩu).
-- [ ] Thu hồi thiết bị cũ khiến thiết bị đó không mở được nội dung sau thời điểm thu hồi.
-- [ ] Smoke test 2.0-G13 chạy trong `scripts/`.
+- [x] Dump toàn bộ PostgreSQL + thư mục storage, soi bằng công cụ ngoài: không suy ra được nội dung riêng tư.
+- [x] Đổi mật khẩu không ảnh hưởng nội dung riêng tư (khoá không đặt trên mật khẩu).
+- [x] Thu hồi thiết bị cũ khiến thiết bị đó không mở được nội dung sau thời điểm thu hồi.
+- [x] Smoke test 2.0-G13 chạy trong `scripts/`.
 
 ### G14 — Chat nội bộ
 

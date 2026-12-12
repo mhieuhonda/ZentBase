@@ -378,6 +378,10 @@ pub struct FileRow {
     pub size: i64,
     pub checksum: String,
     pub content_type: String,
+    /// Không gian E2EE của tệp (G13); null = tệp thường.
+    pub e2ee_space: Option<Uuid>,
+    /// Tên tệp đã mã hoá (G13); server không đọc được — client mới giải.
+    pub e2ee_name_enc: Option<String>,
     pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
     pub deleted_by: Option<Uuid>,
     pub created_at: chrono::DateTime<chrono::Utc>,
@@ -585,7 +589,7 @@ pub async fn files_in(
 ) -> Result<Vec<FileRow>, AppError> {
     let rows = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
-                deleted_at, deleted_by, created_at, updated_at
+                deleted_at, deleted_by, created_at, updated_at, e2ee_space, e2ee_name_enc
          from files
          where owner_id = $1 and folder_id is not distinct from $2
            and (deleted_at is null) = not $3
@@ -604,7 +608,7 @@ pub async fn files_in(
 pub async fn directly_trashed_files(pool: &PgPool, owner: Uuid) -> Result<Vec<FileRow>, AppError> {
     let rows = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
-                deleted_at, deleted_by, created_at, updated_at
+                deleted_at, deleted_by, created_at, updated_at, e2ee_space, e2ee_name_enc
          from files f
          where f.owner_id = $1 and f.deleted_at is not null
            and (f.folder_id is null or not exists (
@@ -1033,7 +1037,7 @@ async fn note_file(
 pub async fn file_of(pool: &PgPool, id: Uuid) -> Result<Option<FileRow>, AppError> {
     let row = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
-                deleted_at, deleted_by, created_at, updated_at
+                deleted_at, deleted_by, created_at, updated_at, e2ee_space, e2ee_name_enc
          from files where id = $1",
     )
     .bind(id)
@@ -1050,7 +1054,7 @@ pub async fn files_by_ids(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<FileRow>, A
     }
     let rows = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
-                deleted_at, deleted_by, created_at, updated_at
+                deleted_at, deleted_by, created_at, updated_at, e2ee_space, e2ee_name_enc
          from files where id = any($1)",
     )
     .bind(ids)
@@ -1068,7 +1072,7 @@ pub async fn recent_files_of(
 ) -> Result<Vec<FileRow>, AppError> {
     let rows = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
-                deleted_at, deleted_by, created_at, updated_at
+                deleted_at, deleted_by, created_at, updated_at, e2ee_space, e2ee_name_enc
          from files
          where owner_id = $1 and deleted_at is null
          order by updated_at desc limit $2",
@@ -1100,6 +1104,93 @@ async fn owned_file(
 pub enum StoreOutcome {
     Created(FileRow),
     NewVersion(FileRow),
+}
+
+/// Ghi tệp trong không gian E2EE (G13): nội dung blob đã là ciphertext do
+/// client mã hoá; `name` hiển thị ở DB là placeholder không đọc được, tên
+/// thật nằm ở `e2ee_name_enc` (AES-GCM của DEK không gian). Không đánh chỉ
+/// mục tìm kiếm nội dung — server không thể trích được gì từ ciphertext.
+pub async fn store_e2ee_content(
+    pool: &PgPool,
+    owner: Uuid,
+    folder_id: Option<Uuid>,
+    e2ee_space: Uuid,
+    name_enc: &str,
+    checksum: &str,
+    size: i64,
+    content_type: &str,
+) -> Result<FileRow, String> {
+    check_parent(pool, owner, folder_id).await?;
+    ensure_blob(pool, checksum, size, content_type).await?;
+    // Trùng tên trong thư mục: so trên bản mã của tên — cùng tên mã hoá hai
+    // lần ra hai ciphertext khác nhau (nonce ngẫu nhiên) nên thay luôn thành
+    // phiên bản mới của tệp E2EE đầu tiên trong thư mục của cùng không gian.
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "select id from files
+         where owner_id = $1 and folder_id is not distinct from $2 and e2ee_space = $3
+           and deleted_at is null
+         order by created_at limit 1",
+    )
+    .bind(owner)
+    .bind(folder_id)
+    .bind(e2ee_space)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("{e}"))?;
+    match existing {
+        Some(fid) => {
+            let mut row = add_version(pool, fid, owner, checksum, size, content_type, 5).await?;
+            sqlx::query("update files set e2ee_name_enc = $2 where id = $1")
+                .bind(fid)
+                .bind(name_enc)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("{e}"))?;
+            row.e2ee_name_enc = Some(name_enc.to_owned());
+            Ok(row)
+        }
+        None => {
+            // Placeholder tên: dùng đầu checksum của blob để phân biệt bằng
+            // mắt khi soi DB mà không lộ tên thật.
+            let stub = format!("e2ee-{}", &checksum[..8.min(checksum.len())]);
+            let id: Uuid = sqlx::query_scalar(
+                "insert into files (folder_id, name, owner_id, size, checksum, content_type, e2ee_space, e2ee_name_enc)
+                 values ($1, $2, $3, $4, $5, $6, $7, $8) returning id",
+            )
+            .bind(folder_id)
+            .bind(&stub)
+            .bind(owner)
+            .bind(size)
+            .bind(checksum)
+            .bind(content_type)
+            .bind(e2ee_space)
+            .bind(name_enc)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("{e}"))?;
+            sqlx::query(
+                "insert into file_versions (file_id, version, checksum, size, content_type, created_by)
+                 values ($1, 1, $2, $3, $4, $5)",
+            )
+            .bind(id)
+            .bind(checksum)
+            .bind(size)
+            .bind(content_type)
+            .bind(owner)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("{e}"))?;
+            sqlx::query("update file_blobs set refcount = refcount + 1 where checksum = $1")
+                .bind(checksum)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("{e}"))?;
+            file_of(pool, id)
+                .await
+                .map_err(|e| format!("{e}"))?
+                .ok_or_else(|| "tệp vừa tạo không tìm thấy".to_owned())
+        }
+    }
 }
 
 /// Ghi nội dung đã có blob: trùng tên trong thư mục thì thành phiên bản mới,
@@ -1624,7 +1715,7 @@ pub fn human_bytes(n: i64) -> String {
 pub async fn search_files(pool: &PgPool, owner: Uuid, q: &str) -> Result<Vec<FileRow>, AppError> {
     let rows = sqlx::query_as::<_, FileRow>(
         "select id, folder_id, name, owner_id, current_version, size, checksum, content_type,
-                deleted_at, deleted_by, created_at, updated_at
+                deleted_at, deleted_by, created_at, updated_at, e2ee_space, e2ee_name_enc
          from files
          where owner_id = $1 and deleted_at is null
            and (name ilike $2 or content_tsv @@ websearch_to_tsquery('simple', $3))
