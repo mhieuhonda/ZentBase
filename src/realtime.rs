@@ -10,6 +10,10 @@
 //! "đang gõ" là trạng thái `typing` của peer (tương tự khóa mềm), và tin nhắn
 //! mới / sửa / xoá đẩy qua `publish_chat`.
 //!
+//! G15 cũng vậy cho soạn thảo (`join_doc`): presence kèm con trỏ neo theo id
+//! phần tử CRDT và màu ổn định theo người dùng; thao tác văn bản, lần lưu,
+//! ảnh chụp nhật ký và tín hiệu reset nội dung đẩy qua `publish_doc`.
+//!
 //! Khóa mềm bản ghi chỉ là tín hiệu hiển thị ("X đang sửa") — không chặn ai ghi;
 //! xung đột dữ liệu thật xử lý bằng last-write-wins ở tầng `data`, kèm cảnh báo
 //! khi đóng/mở panel (so `modified_at` lúc mở với lúc lưu).
@@ -47,18 +51,36 @@ struct Peer {
     editing: Option<Uuid>,
     /// G14 — peer đang gõ tin nhắn trong phòng chat; view bảng luôn false.
     typing: bool,
+    /// G15 — con trỏ soạn thảo (id phần tử neo, id phần tử đầu chọn);
+    /// None = chưa gửi hoặc không trong room doc.
+    cursor: Option<(String, String)>,
     tx: PeerTx,
 }
 
-/// Phạm vi của một room: view dữ liệu của bảng (G7) hay phòng chat (G14).
-/// Quyết định fan-out: publish theo table_id chỉ đụng room view, publish
-/// chat chỉ đụng room chat tương ứng.
+/// Bảng màu presence: băm user_id cho ra màu ổn định — mọi client thấy
+/// cùng một người dùng cùng một màu, không cần thương lượng gì thêm.
+const PEER_COLORS: [&str; 10] = [
+    "#e11d48", "#d97706", "#ca8a04", "#16a34a", "#0d9488", "#0891b2", "#2563eb",
+    "#7c3aed", "#db2777", "#65a30d",
+];
+
+/// Màu hiển thị ổn định của một người dùng.
+pub fn peer_color(user_id: Uuid) -> &'static str {
+    let n = user_id.as_u128() % PEER_COLORS.len() as u128;
+    PEER_COLORS[n as usize]
+}
+
+/// Phạm vi của một room: view dữ liệu của bảng (G7), phòng chat (G14) hay
+/// trình soạn thảo tài liệu (G15). Quyết định fan-out: publish theo table_id
+/// chỉ đụng room view, publish chat / doc chỉ đụng room chat / doc tương ứng.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     /// Room theo view của bảng — table_id để fan-out theo bảng.
     View(Uuid),
     /// Room chat (G14) — key chính là room_id.
     Chat,
+    /// Room soạn thảo (G15) — key chính là file_id.
+    Doc,
 }
 
 /// Mọi peer của một view, kèm bảng để đẩy sự kiện theo table.
@@ -80,8 +102,10 @@ fn peer_json(p: &Peer) -> Value {
         "user_id": p.user_id,
         "name": if p.display_name.is_empty() { &p.username } else { &p.display_name },
         "username": p.username,
+        "color": peer_color(p.user_id),
         "editing": p.editing,
         "typing": p.typing,
+        "cursor": p.cursor.as_ref().map(|(a, h)| json!({"a": a, "h": h})),
     })
 }
 
@@ -130,6 +154,50 @@ impl Hub {
         self.join_room(room_id, Scope::Chat, user_id, username, display_name)
     }
 
+    /// G15 — một trình duyệt mở trình soạn thảo: peer của room theo tệp,
+    /// presence chung của hub G7, kèm con trỏ và màu từng người.
+    pub fn join_doc(
+        &self,
+        file_id: Uuid,
+        user_id: Uuid,
+        username: &str,
+        display_name: &str,
+    ) -> (u64, mpsc::Receiver<HubEvent>) {
+        self.join_room(file_id, Scope::Doc, user_id, username, display_name)
+    }
+
+    /// G15 — cập nhật vị trí con trỏ của peer rồi báo presence. Neo con trỏ
+    /// bằng id phần tử CRDT nên mọi replica dịch về đúng vị trí chữ của
+    /// mình; chỉ peer của chính người gửi được đổi, như khóa mềm.
+    pub fn set_cursor(
+        &self,
+        file_id: Uuid,
+        conn: u64,
+        user_id: Uuid,
+        anchor: Option<String>,
+        head: Option<String>,
+    ) -> Option<HubEvent> {
+        let mut rooms = self.lock();
+        let room = rooms.get_mut(&file_id)?;
+        let peer = room.peers.get_mut(&conn)?;
+        if peer.user_id != user_id {
+            return None;
+        }
+        let cursor = match (anchor, head) {
+            (Some(a), Some(h)) => Some((a, h)),
+            _ => None,
+        };
+        if peer.cursor == cursor {
+            return None;
+        }
+        peer.cursor = cursor;
+        let event = presence_event(room);
+        for p in room.peers.values() {
+            let _ = p.tx.try_send(event.clone());
+        }
+        Some(event)
+    }
+
     /// Chung cho view (G7) và phòng chat (G14): key là view_id / room_id.
     fn join_room(
         &self,
@@ -147,6 +215,7 @@ impl Hub {
             display_name: display_name.to_owned(),
             editing: None,
             typing: false,
+            cursor: None,
             tx: tx.clone(),
         };
         let hello = {
@@ -162,7 +231,7 @@ impl Hub {
                 name: "hello",
                 data: json!({
                     "conn_id": conn,
-                    "me": { "user_id": user_id, "username": username },
+                    "me": { "user_id": user_id, "username": username, "color": peer_color(user_id) },
                     "peers": presence_value(room),
                 })
                 .to_string(),
@@ -301,6 +370,34 @@ impl Hub {
         }
         if !dead.is_empty() {
             self.drop_peers(room_id, &dead);
+        }
+    }
+
+    /// G15 — đẩy một sự kiện soạn thảo tới mọi peer đang mở tệp (kind =
+    /// ops / saved / snap / reset; payload do web_docs dựng sẵn). Cùng một
+    /// hình thái "event + file_id" như chat — không kênh riêng song song.
+    pub fn publish_doc(&self, file_id: Uuid, payload: Value) {
+        let event = HubEvent {
+            name: "doc",
+            data: payload.to_string(),
+        };
+        let mut dead: Vec<u64> = vec![];
+        {
+            let rooms = self.lock();
+            let Some(room) = rooms.get(&file_id) else {
+                return;
+            };
+            if room.scope != Scope::Doc {
+                return;
+            }
+            for (conn, peer) in room.peers.iter() {
+                if peer.tx.try_send(event.clone()).is_err() {
+                    dead.push(*conn);
+                }
+            }
+        }
+        if !dead.is_empty() {
+            self.drop_peers(file_id, &dead);
         }
     }
 
@@ -578,5 +675,45 @@ mod tests {
 
         // Kết nối lạ bị bỏ qua, không panic.
         assert!(hub.set_typing(room, conn + 999, uid, true).is_none());
+    }
+
+    #[test]
+    fn doc_presence_màu_con_trỏ_và_sự_kiện_chỉ_đến_room_doc() {
+        let hub = Hub::default();
+        let (uid, uname, dname) = user(1);
+        let file = Uuid::new_v4();
+        let (conn, mut rx) = hub.join_doc(file, uid, &uname, &dname);
+        let hello = drain(&mut rx)
+            .into_iter()
+            .find(|e| e.name == "hello")
+            .expect("có hello");
+        // Màu ổn định xuất hiện trong hello và trùng bảng màu.
+        assert!(hello.data.contains("color"));
+        assert_eq!(peer_color(uid), peer_color(uid));
+
+        // Con trỏ cập nhật qua presence, neo bằng id phần tử.
+        assert!(hub.set_cursor(file, conn, uid, Some("ab:12".into()), Some("ab:15".into())).is_some());
+        let events = drain(&mut rx);
+        let presence = events
+            .iter()
+            .find(|e| e.name == "presence")
+            .expect("có presence");
+        assert!(presence.data.contains("\"a\":\"ab:12\""));
+        // Trùng vị trí: không phát thêm.
+        assert!(hub.set_cursor(file, conn, uid, Some("ab:12".into()), Some("ab:15".into())).is_none());
+        // Mạo danh qua kết nối lạ: bị bỏ qua.
+        assert!(hub.set_cursor(file, conn + 99, uid, Some("0:0".into()), Some("0:0".into())).is_none());
+
+        // Sự kiện doc đến room doc, không chảy sang view khác (dùng uuid
+        // khác — cùng key sẽ đè room trong map, như mọi room của hub).
+        let view_khac = Uuid::new_v4();
+        let (_, mut rxv) = hub.join(view_khac, Uuid::new_v4(), uid, &uname, &dname);
+        drain(&mut rxv);
+        hub.publish_doc(
+            file,
+            serde_json::json!({"event": "doc.ops", "file_id": file, "rows": []}),
+        );
+        assert!(drain(&mut rx).iter().any(|e| e.name == "doc"));
+        assert!(!drain(&mut rxv).iter().any(|e| e.name == "doc"));
     }
 }

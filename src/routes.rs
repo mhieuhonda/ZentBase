@@ -51,6 +51,7 @@ use crate::templates::{
 use crate::web_apps;
 use crate::web_chat;
 use crate::web_data;
+use crate::web_docs;
 use crate::web_e2ee;
 use crate::web_files;
 use crate::web_search;
@@ -305,6 +306,32 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/app/files/{id}/versions/{version}/restore",
             post(web_files::restore_version_submit),
+        )
+        // G15 — soạn thảo Markdown cộng tác: trang hai ô, nhật ký CRDT,
+        // presence con trỏ và tự lưu qua đúng hub SSE của G7.
+        .route("/app/files/{id}/edit", get(web_docs::edit_page))
+        .route(
+            "/app/files/{id}/doc/ops",
+            get(web_docs::ops_index)
+                .post(web_docs::ops_submit)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
+            "/app/files/{id}/doc/snap",
+            post(web_docs::snap_submit)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
+            "/app/files/{id}/doc/save",
+            post(web_docs::save_submit)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route("/app/files/{id}/doc/cursor", post(web_docs::cursor_submit))
+        .route("/app/files/{id}/doc/events", get(web_docs::doc_events))
+        .route(
+            "/app/files/{id}/doc/preview",
+            post(web_docs::preview_fragment)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route("/app/folders", post(web_files::create_folder_submit))
         .route(

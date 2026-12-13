@@ -301,6 +301,8 @@ pub async fn upload_version(
                 Ok(f) => f,
                 Err(e) => return Ok(bad(e)),
             };
+            // G15: upload đè là thay nội dung ngoài trình soạn thảo.
+            crate::web_docs::doc_reset(&state, id, current.current.user.id).await;
             spawn_process(&state, updated.id);
             audit_file(
                 &state,
@@ -647,6 +649,8 @@ pub async fn restore_file_version(
     .await
     {
         Ok(f) => {
+            // G15: nội dung nhảy về phiên bản cũ — nhật ký CRDT phải reset.
+            crate::web_docs::doc_reset(&state, id, current.user.id).await;
             audit_file(
                 &state,
                 current.user.id,

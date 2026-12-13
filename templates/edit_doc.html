@@ -1,0 +1,74 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ name }} · {{ "Soạn thảo"|tr }} · ZentBase{% endblock %}
+
+{% block scripts %}
+{# doc.js là thành phần Alpine: đăng ký TRƯỚC alpine.min.js (giống chat.js).
+   JS tắt: nội dung tệp thường vẫn đọc được ở ô gõ (readonly) và ở trang
+   xem trước tệp; tệp E2EE cần JavaScript để mở khoá và giải mã. #}
+<script src="/static/js/doc.js"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="zbDoc('{{ id }}', {% if e2ee %}true{% else %}false{% endif %}, '{{ space_id }}', {% if can_edit %}true{% else %}false{% endif %})">
+    <div class="page-head">
+        <h1>{{ name }} <span class="badge">{{ "phiên bản"|tr }} {{ version }}</span></h1>
+        <p class="muted">
+            {% if e2ee %}<span title="{{ "Tệp riêng tư — mã hoá đầu-cuối"|tr }}">🔒</span> {% endif %}
+            {{ "cập nhật"|tr }} {{ updated }} · <span x-text="status"></span>
+        </p>
+        <p>
+            <a class="btn-ghost" href="/app/files/{{ id }}">{{ "← Về xem trước"|tr }}</a>
+            <a class="btn-ghost" href="/app/files/{{ id }}/download">{{ "Tải .md nguyên văn"|tr }}</a>
+        </p>
+    </div>
+
+    {% if !err.is_empty() %}
+    <p class="error">{{ err }}</p>
+    {% endif %}
+
+    {% if is_trashed %}
+    <p class="note">{{ "Tệp đang ở trong thùng rác — khôi phục trước khi soạn tiếp."|tr }}</p>
+    {% else if too_large %}
+    <p class="note">{{ "Tệp quá lớn để soạn thảo (giới hạn 2 MB). Vẫn tải về và xem được như thường."|tr }}</p>
+    {% else %}
+    <noscript><p class="note">{{ "Soạn thảo cần JavaScript. Nội dung tệp vẫn đọc được bên dưới và ở trang xem trước."|tr }}</p></noscript>
+
+    <div class="doc-bar">
+        <div class="doc-peers" aria-label="{{ "Người đang cùng sửa"|tr }}">
+            <template x-for="p in peers" :key="p.user_id + ':' + p.name">
+                <span class="doc-peer" :style="'--pc:' + p.color"><span class="doc-peer-dot" aria-hidden="true"></span><span x-text="p.name"></span></span>
+            </template>
+        </div>
+        <p class="doc-offline" x-show="offline" x-cloak aria-live="polite">
+            {{ "Mất kết nối — đang thử lại; những gì bạn gõ vẫn được giữ lại."|tr }}
+        </p>
+    </div>
+
+    <div class="doc-grid">
+        <section class="doc-edit card" aria-label="{{ "Ô soạn"|tr }}">
+            <div class="doc-edit-wrap" id="doc-wrap">
+                {# Mirror ẩn phía dưới textarea: vẽ vùng chọn của người khác
+                   và đo toạ độ con trỏ — chữ thật nằm ở textarea nên gõ IME
+                   vẫn nhìn thấy bình thường. #}
+                <div class="doc-mirror" id="doc-mirror" aria-hidden="true"></div>
+                <textarea id="doc-input" class="doc-input" spellcheck="false" wrap="soft"
+                          autocapitalize="off" autocomplete="off"
+                          placeholder="{{ "Bắt đầu gõ — mọi thay đổi tự lưu sau 2 giây…"|tr }}"
+                          {% if !can_edit %}readonly{% endif %}>{{ initial }}</textarea>
+                <div class="doc-carets" id="doc-carets" aria-hidden="true"></div>
+            </div>
+        </section>
+        <section class="doc-preview card" aria-label="{{ "Ô xem"|tr }}">
+            {# Markdown đã render server và escape toàn bộ nội dung bên trong
+               markdown.rs — CSP không đổi, không script nào chạy từ nội dung. #}
+            <div class="md-body" id="doc-preview">{{ md_html|safe }}</div>
+        </section>
+    </div>
+
+    {% if e2ee %}
+    <p class="muted doc-enc-note" id="doc-enc-note">{{ "Tệp riêng tư: nội dung được mã hoá trên trình duyệt trước khi lên server — cần mở khoá trên thiết bị này để soạn."|tr }}</p>
+    {% endif %}
+    {% endif %}
+</div>
+{% endblock %}

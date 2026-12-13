@@ -856,6 +856,7 @@ mod tests {
             ),
             hub: std::sync::Arc::new(crate::realtime::Hub::default()),
             meta: std::sync::Arc::new(crate::cache::MetaCache::default()),
+            docs: std::sync::Arc::new(crate::web_docs::DocCache::new()),
         };
         let router = crate::routes::router(state);
 

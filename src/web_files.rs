@@ -67,6 +67,12 @@ fn content_kind(f: &FileRow) -> &'static str {
     }
 }
 
+/// G15: tệp .md xem trước dạng Markdown đã render (tên hoặc content-type).
+fn is_markdown(f: &FileRow) -> bool {
+    let lower = f.name.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown") || f.content_type == "text/markdown"
+}
+
 use crate::templates::{BreadCrumb, FileItem, FolderItem, ShareItem, VersionItem};
 
 fn file_item(f: &FileRow) -> FileItem {
@@ -350,7 +356,12 @@ where
     .await?
     {
         files::StoreOutcome::Created(f) => Ok(f),
-        files::StoreOutcome::NewVersion(f) => Ok(f),
+        files::StoreOutcome::NewVersion(f) => {
+            // G15: nội dung tệp vừa bị thay từ ngoài trình soạn thảo —
+            // nhật ký CRDT của nó (nếu có) phải reset để không ai ghi đè.
+            crate::web_docs::doc_reset(state, f.id, user).await;
+            Ok(f)
+        }
     }
 }
 
@@ -681,6 +692,8 @@ pub async fn restore_version_submit(
     .await
     {
         Ok(_) => {
+            // G15: nội dung nhảy về phiên bản cũ — nhật ký CRDT phải reset.
+            crate::web_docs::doc_reset(&state, id, current.user.id).await;
             audit_op(
                 &state,
                 current.user.id,
@@ -1078,6 +1091,18 @@ pub async fn file_preview_page(
         })
         .collect();
     comments::mark_read(&state.pool, current.user.id, target).await?;
+    // G15: tệp .md xem dạng Markdown đã render (tắt JS vẫn đọc được);
+    // tệp E2EE server không đọc được — trình soạn thảo sẽ mở khoá ở client.
+    let e2ee = f.e2ee_space.is_some();
+    let md_html = if !e2ee && is_markdown(&f) {
+        text_content
+            .as_ref()
+            .map(|t| crate::markdown::render(t))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let is_doc = crate::web_docs::is_doc_file(&f);
     let timeline: Vec<ActivityView> = crate::activity::file_timeline(&state.pool, id, 30)
         .await?
         .into_iter()
@@ -1110,6 +1135,9 @@ pub async fn file_preview_page(
         comments: cmts,
         comment_unread: unread,
         timeline,
+        md_html,
+        is_doc,
+        e2ee,
     })
     .into_response())
 }

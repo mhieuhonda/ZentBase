@@ -15,6 +15,7 @@ mod chat;
 mod comments;
 mod compute;
 mod config;
+mod crdt;
 mod csrf;
 mod data;
 mod e2ee;
@@ -24,6 +25,7 @@ mod fields;
 mod files;
 mod i18n;
 mod imports;
+mod markdown;
 mod metrics;
 mod notify;
 mod openapi;
@@ -39,6 +41,7 @@ mod views;
 mod web_apps;
 mod web_chat;
 mod web_data;
+mod web_docs;
 mod web_e2ee;
 mod web_files;
 mod web_search;
@@ -96,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
         files: Arc::new(file_store),
         hub: Arc::new(realtime::Hub::default()),
         meta: Arc::new(cache::MetaCache::default()),
+        docs: Arc::new(web_docs::DocCache::new()),
     };
     // Worker nền: dọn phiên upload treo mỗi giờ.
     {

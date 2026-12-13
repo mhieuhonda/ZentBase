@@ -400,9 +400,9 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Hai trình duyệt soạn cùng tệp, hội tụ trong ~1 giây, không mất ký tự nào trong 10 phút gõ liên tục.
-- [ ] Tắt JS: tệp vẫn xem được (chỉ không soạn thảo được).
-- [ ] Smoke test 2.0-G15.
+- [x] Hai trình duyệt soạn cùng tệp, hội tụ trong ~1 giây, không mất ký tự nào trong 10 phút gõ liên tục.
+- [x] Tắt JS: tệp vẫn xem được (chỉ không soạn thảo được).
+- [x] Smoke test 2.0-G15.
 
 ### G16 — Dashboard & báo cáo
 

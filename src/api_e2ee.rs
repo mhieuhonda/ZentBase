@@ -611,6 +611,9 @@ pub async fn upload_e2ee_file(
                 )
                 .await
                 .map_err(|e| AppError(anyhow::anyhow!(e)))?;
+                // G15: tệp E2EE bị ghi đè từ ngoài trình soạn thảo —
+                // dọn nhật ký CRDT (ciphertext) để client soạn lại từ đầu.
+                crate::web_docs::doc_reset(&state, row.id, current.user.id).await;
                 audit(
                     &state.pool,
                     Some(current.user.id),

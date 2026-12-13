@@ -1282,8 +1282,47 @@ pub async fn store_content(
     }
 }
 
-/// Thêm phiên bản mới cho tệp, tự cắt bớt về N bản gần nhất.
+/// Thêm phiên bản mới cho tệp, tự cắt bớt về N bản gần nhất. Ghi activity
+/// `file.version_added` cho dòng thời gian tệp (G6).
 pub async fn add_version(
+    pool: &PgPool,
+    file_id: Uuid,
+    actor: Uuid,
+    checksum: &str,
+    size: i64,
+    content_type: &str,
+    keep_versions: i32,
+) -> Result<FileRow, String> {
+    let row = add_version_opt(pool, file_id, actor, checksum, size, content_type, keep_versions)
+        .await?;
+    note_file(
+        pool,
+        actor,
+        file_id,
+        "file.version_added",
+        serde_json::json!({ "version": row.current_version, "size": size }),
+    )
+    .await;
+    Ok(row)
+}
+
+/// G15 — thêm phiên bản cho lần tự lưu của trình soạn thảo: không ghi
+/// activity (lưu 2 giây một lần sẽ tràn dòng thời gian), bản ghi phiên bản
+/// trong `file_versions` vẫn đầy đủ như mọi lần lưu thủ công.
+pub async fn add_version_quiet(
+    pool: &PgPool,
+    file_id: Uuid,
+    actor: Uuid,
+    checksum: &str,
+    size: i64,
+    content_type: &str,
+    keep_versions: i32,
+) -> Result<FileRow, String> {
+    add_version_opt(pool, file_id, actor, checksum, size, content_type, keep_versions).await
+}
+
+/// Phần chung của hai biến thể trên.
+async fn add_version_opt(
     pool: &PgPool,
     file_id: Uuid,
     actor: Uuid,
@@ -1326,14 +1365,6 @@ pub async fn add_version(
         .await
         .map_err(|e| format!("{e}"))?;
     prune_versions(pool, file_id, keep_versions).await?;
-    note_file(
-        pool,
-        actor,
-        file_id,
-        "file.version_added",
-        serde_json::json!({ "version": next, "size": size }),
-    )
-    .await;
     file_of(pool, file_id)
         .await
         .map_err(|e| format!("{e}"))?

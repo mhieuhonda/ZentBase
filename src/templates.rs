@@ -812,6 +812,11 @@ pub struct FilePreviewTemplate {
     pub comments: Vec<CommentView>,
     pub comment_unread: i64,
     pub timeline: Vec<ActivityView>,
+    /// G15: bản Markdown đã render — rỗng khi tệp không phải .md hoặc E2EE.
+    pub md_html: String,
+    /// G15: mở được bằng trình soạn thảo cộng tác.
+    pub is_doc: bool,
+    pub e2ee: bool,
 }
 
 pub struct VersionItem {
@@ -861,6 +866,29 @@ pub struct MessagePageTemplate {
     pub title: String,
     pub message: String,
     pub back_url: String,
+}
+
+// ---------- G15: soạn thảo Markdown cộng tác ----------
+
+/// Trang soạn thảo hai ô: ô gõ trái (CRDT), ô xem Markdown phải.
+#[derive(Template)]
+#[template(path = "edit_doc.html")]
+pub struct EditDocTemplate {
+    pub user: UserView,
+    pub id: String,
+    pub name: String,
+    pub e2ee: bool,
+    pub space_id: String,
+    pub can_edit: bool,
+    pub too_large: bool,
+    pub is_trashed: bool,
+    pub updated: String,
+    pub version: i32,
+    /// Nội dung ban đầu — chỉ tệp thường (tệp E2EE client tự giải mã).
+    pub initial: String,
+    /// Bản xem Markdown ban đầu (render server, tắt JS vẫn đọc được).
+    pub md_html: String,
+    pub err: String,
 }
 
 /// Trang chia sẻ công khai /f/{token}: nội dung hoặc cổng mật khẩu.

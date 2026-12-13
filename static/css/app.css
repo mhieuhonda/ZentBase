@@ -2070,3 +2070,267 @@ tr.being-edited > td.cell {
         overflow-y: auto;
     }
 }
+
+/* ---------- G15: soạn thảo Markdown cộng tác ---------- */
+
+.doc-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+}
+
+.doc-peers {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.doc-peer {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    background: var(--bg-soft, rgba(127, 127, 127, 0.12));
+}
+
+.doc-peer-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--pc, #2563eb);
+}
+
+.doc-offline {
+    margin: 0;
+    color: #b45309;
+    font-size: 0.9rem;
+}
+
+.doc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    align-items: stretch;
+}
+
+.doc-edit,
+.doc-preview {
+    min-height: 26rem;
+    max-height: calc(100vh - 12rem);
+    display: flex;
+    flex-direction: column;
+}
+
+.doc-edit-wrap {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    border-radius: 8px;
+    background: transparent;
+}
+
+/* Mirror nằm dưới textarea: chữ trong suốt, chỉ hiện vùng chọn người
+   khác; textarea đè lên trên với nền trong suốt để hai lớp khớp nhau. */
+.doc-mirror {
+    position: absolute;
+    inset: 0;
+    padding: 0.75rem;
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: break-word;
+    color: transparent;
+    font: inherit;
+    line-height: 1.55;
+    pointer-events: none;
+    user-select: none;
+}
+
+.doc-sel {
+    border-radius: 2px;
+    opacity: 0.28;
+}
+
+.doc-input {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 26rem;
+    resize: none;
+    border: 0;
+    outline: none;
+    padding: 0.75rem;
+    margin: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: break-word;
+    caret-color: var(--accent, #2563eb);
+}
+
+.doc-input:focus {
+    outline: none;
+}
+
+/* Con trỏ người khác: thanh dọc màu kèm tên. */
+.doc-carets {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.doc-caret {
+    position: absolute;
+    width: 2px;
+    border-radius: 1px;
+}
+
+.doc-caret-label {
+    position: absolute;
+    top: -1.05rem;
+    left: -1px;
+    font-size: 0.66rem;
+    line-height: 1.15;
+    padding: 0 0.3rem;
+    border-radius: 4px;
+    color: #fff;
+    white-space: nowrap;
+}
+
+.doc-preview {
+    overflow-y: auto;
+    padding: 1rem 1.1rem;
+}
+
+.doc-enc-note {
+    margin-top: 0.75rem;
+}
+
+/* Bản Markdown đã render — dùng chung cho trang xem trước tệp và ô xem. */
+.md-body {
+    line-height: 1.65;
+    word-wrap: break-word;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+    margin: 1.1rem 0 0.4rem;
+    line-height: 1.3;
+}
+
+.md-body h1 { font-size: 1.6rem; }
+.md-body h2 { font-size: 1.35rem; }
+.md-body h3 { font-size: 1.15rem; }
+
+.md-body p {
+    margin: 0.5rem 0;
+}
+
+.md-body a {
+    color: var(--accent, #2563eb);
+}
+
+.md-body pre {
+    background: rgba(127, 127, 127, 0.12);
+    padding: 0.75rem 0.9rem;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 0.9rem;
+}
+
+.md-body code {
+    background: rgba(127, 127, 127, 0.14);
+    border-radius: 4px;
+    padding: 0.05rem 0.3rem;
+    font-size: 0.9em;
+}
+
+.md-body pre code {
+    background: transparent;
+    padding: 0;
+}
+
+.md-body blockquote {
+    margin: 0.6rem 0;
+    padding: 0.1rem 0.9rem;
+    border-left: 3px solid var(--accent, #2563eb);
+    color: inherit;
+    opacity: 0.85;
+}
+
+.md-body ul,
+.md-body ol {
+    margin: 0.5rem 0;
+    padding-left: 1.4rem;
+}
+
+.md-body li {
+    margin: 0.15rem 0;
+}
+
+.md-body img {
+    max-width: 100%;
+    height: auto;
+}
+
+.md-body hr {
+    border: 0;
+    border-top: 1px solid rgba(127, 127, 127, 0.35);
+    margin: 1rem 0;
+}
+
+.md-body .md-table {
+    overflow-x: auto;
+    margin: 0.6rem 0;
+}
+
+.md-body table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.95rem;
+}
+
+.md-body th,
+.md-body td {
+    border: 1px solid rgba(127, 127, 127, 0.35);
+    padding: 0.3rem 0.6rem;
+    text-align: left;
+}
+
+.md-body th {
+    background: rgba(127, 127, 127, 0.1);
+}
+
+.preview-md {
+    max-height: 34rem;
+    overflow-y: auto;
+}
+
+@media (max-width: 900px) {
+    .doc-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .doc-edit,
+    .doc-preview {
+        max-height: none;
+    }
+
+    .doc-input {
+        min-height: 18rem;
+    }
+}

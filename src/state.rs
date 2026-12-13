@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::files::FileStore;
 use crate::ratelimit::RateLimiter;
 use crate::realtime::Hub;
+use crate::web_docs::DocCache;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -19,4 +20,6 @@ pub struct AppState {
     pub hub: Arc<Hub>,
     /// Cache trong process cho metadata nóng (quyền, schema bảng) của G10.
     pub meta: Arc<MetaCache>,
+    /// Replica CRDT server của các tài liệu thường đang soạn (G15).
+    pub docs: Arc<DocCache>,
 }

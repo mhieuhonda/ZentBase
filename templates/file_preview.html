@@ -23,6 +23,9 @@
 <div class="view-toolbar">
     <a class="btn-ghost" href="/app/files/{{ id }}/download">{{ "Tải xuống"|tr }}</a>
     <a class="btn-ghost" href="/app/files/{{ id }}/raw" target="_blank">{{ "Mở thô"|tr }}</a>
+    {% if is_doc && !is_trashed %}
+    <a class="btn-primary" href="/app/files/{{ id }}/edit">{{ "Soạn thảo"|tr }}</a>
+    {% endif %}
     {% if can_upload %}
     <details class="menu">
         <summary class="btn-ghost">{{ "Thao tác"|tr }}</summary>
@@ -70,10 +73,16 @@
     {% else if kind == "pdf" %}
     <iframe class="preview-frame" src="/app/files/{{ id }}/raw" title="{{ name }}"></iframe>
     {% else if kind == "text" %}
+    {% if !md_html.is_empty() %}
+    <div class="md-body preview-md">{{ md_html|safe }}</div>
+    {% else if e2ee %}
+    <p class="muted">{{ "Tệp riêng tư — mở trình soạn thảo để xem nội dung sau khi mở khoá trên thiết bị này."|tr }}</p>
+    {% else %}
     {% match text_content %}
     {% when Some with (t) %}<pre class="preview-text">{{ t }}</pre>
     {% when None %}<p class="muted">{{ "Không đọc được nội dung."|tr }}</p>
     {% endmatch %}
+    {% endif %}
     {% else %}
     <p class="muted">{{ "Không có bản xem trước cho loại tệp này — hãy tải xuống để mở."|tr }}</p>
     {% endif %}
