@@ -1293,8 +1293,16 @@ pub async fn add_version(
     content_type: &str,
     keep_versions: i32,
 ) -> Result<FileRow, String> {
-    let row = add_version_opt(pool, file_id, actor, checksum, size, content_type, keep_versions)
-        .await?;
+    let row = add_version_opt(
+        pool,
+        file_id,
+        actor,
+        checksum,
+        size,
+        content_type,
+        keep_versions,
+    )
+    .await?;
     note_file(
         pool,
         actor,
@@ -1318,7 +1326,16 @@ pub async fn add_version_quiet(
     content_type: &str,
     keep_versions: i32,
 ) -> Result<FileRow, String> {
-    add_version_opt(pool, file_id, actor, checksum, size, content_type, keep_versions).await
+    add_version_opt(
+        pool,
+        file_id,
+        actor,
+        checksum,
+        size,
+        content_type,
+        keep_versions,
+    )
+    .await
 }
 
 /// Phần chung của hai biến thể trên.

@@ -134,4 +134,18 @@ nhấn ở dark mode (đọc thiết kế trong file CSS).
 | Soạn | `.chat-compose`, `.chat-attach` | Form soạn + tệp đính kèm từ kho; HTMX nối dòng trả về. |
 | Realtime | `.typing-bar`, `.enc-pending` | "Ai đang gõ…" ẩn khi JS tắt (`x-cloak`); dòng mã hoá hiện placeholder tới khi client giải mã. |
 
+## G16 — Dashboard & báo cáo (12/2026)
+
+| Thành phần | Class / bảng | Ghi chú |
+|---|---|---|
+| Trang dashboard | `.zb-dash`, `.zb-grid` | Server-render; JS tắt vẫn xem được số liệu. |
+| Widget | `.zb-widget`, `.zb-chart` | SVG vẽ tay phía server — không thư viện chart ngoài. |
+| Số lớn (stat) | `.zb-stat-num` | count / sum / avg / min / max trên bộ lọc G4. |
+| E2EE chờ khoá | `.zb-e2ee-note` | Bảng riêng tư: server chỉ thấy ciphertext; client mở khoá rồi tự tổng hợp (dashboard.js). |
+| Bảng lớn | `dash_aggregates`, `dash_table_stats` | Ngưỡng 50k dòng: worker tính sẵn mỗi 30s; mở trang chỉ đọc kết quả kèm mốc `computed_at`. |
+| Báo cáo email | `dash_reports` + worker `report_loop` | Daily/weekly/monthly theo giờ UTC; thư kèm PNG dashboard tại thời điểm gửi. SMTP relay plaintext (tài liệu nêu giới hạn). |
+| Xuất file | `dash_snapshots` | PNG vẽ tay bằng image crate; PDF 1 trang nhúng đúng canvas đó. |
+
+Quy tắc thêm cho G16: widget không tự phát minh cú pháp lọc — mọi bộ lọc đi qua `data::filter_where` của dạng xem G4; base E2EE không bao giờ tổng hợp ở server.
+
 Quy tắc thêm cho G14: dòng tin mã hoá giữ placeholder `.enc-pending` chứ không để trống — người không mở được khoá vẫn biết tin tồn tại.

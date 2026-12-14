@@ -1,0 +1,129 @@
+{% extends "shell.html" %}
+{% block title %}{{ dash_name }} · ZentBase{% endblock %}
+{% block scripts %}<script src="/static/js/dashboard.js"></script>{% endblock %}
+{% block content %}
+<div class="page-head">
+    <h1>{{ dash_name }} <span class="muted">· {{ base_name }}</span></h1>
+    <div class="page-head-actions">
+        <a class="btn-ghost" href="/app/bases/{{ base_id }}/dashboards">{{ "Danh sách"|tr }}</a>
+        <a class="btn-ghost" href="/app/dashboards/{{ dashboard_id }}/export/png">{{ "Xuất PNG"|tr }}</a>
+        <a class="btn-ghost" href="/app/dashboards/{{ dashboard_id }}/export/pdf">{{ "Xuất PDF"|tr }}</a>
+        <form method="post" action="/app/dashboards/{{ dashboard_id }}/delete" class="inline-form" x-data="zbConfirm" data-confirm="{{ "Xoá dashboard này?"|tr }}">
+            <button type="submit" class="danger">{{ "Xoá"|tr }}</button>
+        {% include "csrf_field.html" %}</form>
+    </div>
+</div>
+{% if err == "bad_kind" %}<p class="error">{{ "Loại widget không hợp lệ."|tr }}</p>{% endif %}
+{% if err == "bad_title" %}<p class="error">{{ "Tiêu đề widget quá dài."|tr }}</p>{% endif %}
+{% if err == "bad_recipients" %}<p class="error">{{ "Danh sách email không hợp lệ (1–20 địa chỉ)."|tr }}</p>{% endif %}
+{% if err == "bad_schedule" %}<p class="error">{{ "Chu kỳ không hợp lệ."|tr }}</p>{% endif %}
+{% if err == "widget" %}<p class="error">{{ "Cấu hình widget chưa đúng — kiểm tra trường đã chọn."|tr }}</p>{% endif %}
+{% if ok == "report_added" %}<p class="note">{{ "Đã thêm báo cáo định kỳ."|tr }}</p>{% endif %}
+
+<div class="zb-dash" data-dashboard="{{ dashboard_id }}" data-tables="{{ tables_json }}" x-data="zbDashboard('{{ dashboard_id }}')">
+    <div class="zb-grid" id="zb-grid" x-dropzone>
+        {% for w in widgets %}{% include "widget_frag.html" %}{% endfor %}
+    </div>
+    <p class="muted zb-dash-hint">{{ "Kéo widget để sắp xếp — bố cục lưu riêng cho bạn. Số liệu làm mới theo thời gian thực khi bản ghi đổi."|tr }}</p>
+</div>
+
+<details class="card pad zb-widget-add">
+    <summary>{{ "Thêm widget"|tr }}</summary>
+    <form method="post" action="/app/dashboards/{{ dashboard_id }}/widgets" class="zb-widget-form">
+        <div class="zb-form-row">
+            <label>{{ "Loại"|tr }}
+                <select name="kind" required>
+                    <option value="stat">{{ "Số (count / sum / avg / min / max)"|tr }}</option>
+                    <option value="bar">{{ "Cột theo nhóm"|tr }}</option>
+                    <option value="hbar">{{ "Thanh ngang theo nhóm"|tr }}</option>
+                    <option value="time">{{ "Chuỗi thời gian"|tr }}</option>
+                    <option value="pie">{{ "Tỉ lệ"|tr }}</option>
+                    <option value="table">{{ "Bảng top-N"|tr }}</option>
+                </select>
+            </label>
+            <label>{{ "Bảng"|tr }}
+                <select name="table_id" required>
+                    {% for t in tables %}<option value="{{ t.0 }}">{{ t.1 }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>{{ "Dạng xem (bộ lọc gốc, G4)"|tr }}
+                <select name="view_id">
+                    <option value="">—</option>
+                    {% for v in views %}<option value="{{ v.0 }}">{{ v.1 }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>{{ "Độ rộng (cột)"|tr }}
+                <select name="span"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select>
+            </label>
+        </div>
+        <div class="zb-form-row">
+            <label>{{ "Tiêu đề"|tr }} <input type="text" name="title" maxlength="120" placeholder="{{ "Tên hiển thị"|tr }}"></label>
+            <label>{{ "Hàm"|tr }}
+                <select name="func">
+                    <option value="count">count</option><option value="sum">sum</option>
+                    <option value="avg">avg</option><option value="min">min</option><option value="max">max</option>
+                </select>
+            </label>
+            <label>{{ "Trường giá trị (sum/avg…)"|tr }}
+                <select name="field"><option value="">—</option>{% for f in base_fields %}<option value="{{ f.0 }}">{{ f.1 }}</option>{% endfor %}</select>
+            </label>
+            <label>{{ "Trường gom nhóm"|tr }}
+                <select name="group"><option value="">—</option>{% for f in base_fields %}<option value="{{ f.0 }}">{{ f.1 }}</option>{% endfor %}</select>
+            </label>
+        </div>
+        <div class="zb-form-row">
+            <label>{{ "Trường thời gian"|tr }}
+                <select name="date_field"><option value="">—</option>{% for f in base_fields %}<option value="{{ f.0 }}">{{ f.1 }}</option>{% endfor %}</select>
+            </label>
+            <label>{{ "Bước"|tr }}
+                <select name="granularity">
+                    <option value="day">{{ "Ngày"|tr }}</option><option value="month">{{ "Tháng"|tr }}</option><option value="year">{{ "Năm"|tr }}</option>
+                </select>
+            </label>
+            <label>{{ "Top-N (5–20)"|tr }} <input type="number" name="top" min="5" max="20" value="10"></label>
+        </div>
+        <input type="hidden" name="filters_json" value="[]">
+        <button type="submit" class="btn-primary">{{ "Lưu widget"|tr }}</button>
+    </form>
+</details>
+
+<section class="card pad">
+    <h2>{{ "Báo cáo định kỳ qua email"|tr }}</h2>
+    {% if reports.is_empty() %}
+    <p class="muted">{{ "Chưa có báo cáo nào. Báo cáo gửi kèm ảnh dashboard với số liệu tại thời điểm gửi."|tr }}</p>
+    {% else %}
+    <div class="table-wrap"><table>
+        <thead><tr><th>{{ "Người nhận"|tr }}</th><th>{{ "Chu kỳ"|tr }}</th><th>{{ "Giờ UTC"|tr }}</th><th>{{ "Lần gửi cuối"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th></th></tr></thead>
+        <tbody>
+            {% for r in reports %}
+            <tr>
+                <td>{{ r.recipients }}</td>
+                <td>{{ r.schedule }}</td>
+                <td>{{ r.hour }}:00</td>
+                <td>{{ r.last_sent_at }}{% if !r.last_error.is_empty() %} <span class="error">({{ r.last_error }})</span>{% endif %}</td>
+                <td>{% if r.is_active %}{{ "Bật"|tr }}{% else %}{{ "Tắt"|tr }}{% endif %}</td>
+                <td>
+                    <form method="post" action="/app/dashboards/{{ dashboard_id }}/reports/{{ r.id }}/toggle" class="inline-form">
+                        <button type="submit" class="btn-ghost">{% if r.is_active %}{{ "Tắt"|tr }}{% else %}{{ "Bật"|tr }}{% endif %}</button>
+                    {% include "csrf_field.html" %}</form>
+                    <form method="post" action="/app/dashboards/{{ dashboard_id }}/reports/{{ r.id }}/delete" class="inline-form" x-data="zbConfirm" data-confirm="{{ "Xoá báo cáo này?"|tr }}">
+                        <button type="submit" class="danger">{{ "Xoá"|tr }}</button>
+                    {% include "csrf_field.html" %}</form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table></div>
+    {% endif %}
+    <form method="post" action="/app/dashboards/{{ dashboard_id }}/reports" class="zb-report-form">
+        <input type="text" name="recipients" placeholder="a@ex.com, b@ex.com" required>
+        <select name="schedule">
+            <option value="daily">{{ "Hàng ngày"|tr }}</option>
+            <option value="weekly" selected>{{ "Hàng tuần"|tr }}</option>
+            <option value="monthly">{{ "Hàng tháng"|tr }}</option>
+        </select>
+        <select name="hour">{% for h in hours %}<option value="{{ h }}">{{ h }}:00</option>{% endfor %}</select>
+        <button type="submit" class="btn-primary">{{ "Thêm báo cáo"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+</section>
+{% endblock %}

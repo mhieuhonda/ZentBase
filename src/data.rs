@@ -700,6 +700,55 @@ fn filter_condition(
     })
 }
 
+/// G16 — dựng chuỗi WHERE của một stack bộ lọc cho truy vấn tổng hợp của
+/// dashboard. Dùng đúng `filter_condition` của dạng xem (G4): widget không
+/// học cú pháp lọc mới, kể cả khi đè thêm bộ lọc riêng.
+/// Trả về (điều kiện, bind) để ghép vào câu tổng hợp; rỗng khi không lọc.
+pub fn filter_where(
+    schema: &TableSchema,
+    filters: &[FilterCond],
+) -> Result<(String, Vec<Value>), String> {
+    let mut binds: Vec<Value> = vec![];
+    let parts: Vec<String> = filters
+        .iter()
+        .map(|c| filter_condition(schema, c, &mut binds))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((parts.join(" and "), binds))
+}
+
+/// Cột vật lý + kiểu PG của một trường, dùng ghép select tổng hợp của G16.
+/// Trả về (cột, pg_type); cột JSONB đã là biểu thức `data->>'key'`.
+pub fn aggregate_col_typed(
+    schema: &TableSchema,
+    key: &str,
+) -> Result<(String, &'static str), String> {
+    let f = schema
+        .field(key)
+        .ok_or_else(|| format!("trường {key} không tồn tại"))?;
+    let col = fields::column_name(&f.key);
+    let t: &'static str = match f.field_type.as_str() {
+        "single_line" | "long_text" => "text",
+        "number" | "auto_number" => "bigint",
+        "decimal" | "currency" | "percent" | "duration" => "float8",
+        "date" => "date",
+        "datetime" | "created_time" | "modified_time" => "timestamptz",
+        "checkbox" => "boolean",
+        "user" | "created_by" | "modified_by" => "uuid",
+        "single_select" | "formula" | "rollup" => "text",
+        _ => return Err(format!("trường {} không tổng hợp được", f.name)),
+    };
+    let c = match f.field_type.as_str() {
+        "auto_number" => "seq".to_owned(),
+        "created_time" => "created_at".to_owned(),
+        "modified_time" => "modified_at".to_owned(),
+        "created_by" => "created_by".to_owned(),
+        "modified_by" => "modified_by".to_owned(),
+        "single_select" | "formula" | "rollup" => format!("data->>'{}'", f.key),
+        _ => col,
+    };
+    Ok((c, t))
+}
+
 /// Cột vật lý dùng để sắp xếp / cursor: ánh xạ tên logic sang cột thật.
 fn sort_column(schema: &TableSchema, key: &str) -> Result<String, AppError> {
     match key {

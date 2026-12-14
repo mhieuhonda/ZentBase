@@ -75,9 +75,8 @@ fn can_edit(f: &FileRow, current: &CurrentUser) -> bool {
 /// mở được bằng trình soạn thảo.
 pub fn is_doc_file(f: &FileRow) -> bool {
     let lower = f.name.to_ascii_lowercase();
-    let md = lower.ends_with(".md")
-        || lower.ends_with(".markdown")
-        || f.content_type == "text/markdown";
+    let md =
+        lower.ends_with(".md") || lower.ends_with(".markdown") || f.content_type == "text/markdown";
     let e2ee_text = f.e2ee_space.is_some()
         && (f.content_type.starts_with("text/") || f.content_type == "application/json");
     md || e2ee_text
@@ -191,11 +190,26 @@ async fn build_state(state: &AppState, f: &FileRow) -> Result<DocState, AppError
             .bind(f.owner_id)
             .fetch_one(&state.pool)
             .await?;
-            return Ok(DocState { rga, last_row: id, snap_row: id, since_snap: 0 });
+            return Ok(DocState {
+                rga,
+                last_row: id,
+                snap_row: id,
+                since_snap: 0,
+            });
         }
-        return Ok(DocState { rga, last_row: 0, snap_row: 0, since_snap: 0 });
+        return Ok(DocState {
+            rga,
+            last_row: 0,
+            snap_row: 0,
+            since_snap: 0,
+        });
     }
-    Ok(DocState { rga, last_row, snap_row, since_snap })
+    Ok(DocState {
+        rga,
+        last_row,
+        snap_row,
+        since_snap,
+    })
 }
 
 // ---------- reset khi nội dung đổi ngoài trình soạn thảo ----------
@@ -302,11 +316,7 @@ pub async fn edit_page(
     Query(q): Query<EditQuery>,
 ) -> Result<Response, AppError> {
     let Some(f) = doc_access(&state, &current, id).await? else {
-        return Ok((
-            StatusCode::NOT_FOUND,
-            HtmlTemplate(NotFoundTemplate),
-        )
-            .into_response());
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
     if !is_doc_file(&f) {
         return Ok(Redirect::to(&format!("/app/files/{id}")).into_response());
@@ -441,21 +451,33 @@ pub async fn ops_submit(
         return Ok(err_json(StatusCode::NOT_FOUND, "không tìm thấy"));
     };
     if !can_edit(&f, &current) {
-        return Ok(err_json(StatusCode::FORBIDDEN, "không có quyền soạn tệp này"));
+        return Ok(err_json(
+            StatusCode::FORBIDDEN,
+            "không có quyền soạn tệp này",
+        ));
     }
     if body.ops.is_empty() || body.ops.len() > MAX_BATCH {
-        return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "mẻ thao tác rỗng hoặc quá lớn"));
+        return Ok(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "mẻ thao tác rỗng hoặc quá lớn",
+        ));
     }
     for p in &body.ops {
         if p.len() > MAX_PAYLOAD {
-            return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "thao tác quá lớn"));
+            return Ok(err_json(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "thao tác quá lớn",
+            ));
         }
     }
     if f.e2ee_space.is_some() {
         // Chỉ kiểm hình dạng {enc, iv}; không giải gì.
         for p in &body.ops {
             if !is_ciphertext_shape(p) {
-                return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "payload E2EE sai hình dạng"));
+                return Ok(err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "payload E2EE sai hình dạng",
+                ));
             }
         }
         // Cùng khoá tư vấn với đẩy ảnh chụp: một op chen giữa lúc "kiểm tra
@@ -471,7 +493,12 @@ pub async fn ops_submit(
         body.ops.iter().map(|p| crdt::parse_wire(p)).collect();
     let parsed = match parsed {
         Ok(p) => p,
-        Err(_) => return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "thao tác không đọc được")),
+        Err(_) => {
+            return Ok(err_json(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "thao tác không đọc được",
+            ))
+        }
     };
     let mut guard = state.docs.inner.lock().await;
     let mut st = match guard.get(&f.id) {
@@ -501,7 +528,10 @@ pub async fn ops_submit(
             Err(crdt::CrdtErr::Malformed) => {
                 drop(guard);
                 state.docs.remove(f.id).await;
-                return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "thao tác không hợp lệ"));
+                return Ok(err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "thao tác không hợp lệ",
+                ));
             }
         }
     }
@@ -669,10 +699,16 @@ pub async fn snap_submit(
         ));
     }
     if !can_edit(&f, &current) {
-        return Ok(err_json(StatusCode::FORBIDDEN, "không có quyền soạn tệp này"));
+        return Ok(err_json(
+            StatusCode::FORBIDDEN,
+            "không có quyền soạn tệp này",
+        ));
     }
     if body.snap.len() > MAX_PAYLOAD || !is_ciphertext_shape(&body.snap) {
-        return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "ảnh chụp sai hình dạng"));
+        return Ok(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "ảnh chụp sai hình dạng",
+        ));
     }
     let mut tx = state
         .pool
@@ -762,12 +798,18 @@ pub async fn save_submit(
         return Ok(err_json(StatusCode::NOT_FOUND, "không tìm thấy"));
     };
     if !can_edit(&f, &current) {
-        return Ok(err_json(StatusCode::FORBIDDEN, "không có quyền soạn tệp này"));
+        return Ok(err_json(
+            StatusCode::FORBIDDEN,
+            "không có quyền soạn tệp này",
+        ));
     }
     let bytes: Vec<u8> = match (&body.text, &body.enc) {
         (Some(t), None) if f.e2ee_space.is_none() => {
             if t.len() > DOC_MAX_BYTES {
-                return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "tài liệu quá dài"));
+                return Ok(err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "tài liệu quá dài",
+                ));
             }
             t.as_bytes().to_vec()
         }
@@ -778,8 +820,8 @@ pub async fn save_submit(
             if iv.is_empty() || iv.len() > 64 {
                 return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "thiếu iv"));
             }
-            let mut blob = decode_b64(&iv)
-                .ok_or_else(|| AppError(anyhow::anyhow!("iv không phải base64")))?;
+            let mut blob =
+                decode_b64(&iv).ok_or_else(|| AppError(anyhow::anyhow!("iv không phải base64")))?;
             blob.extend(
                 decode_b64(enc)
                     .ok_or_else(|| AppError(anyhow::anyhow!("ciphertext không phải base64")))?,
@@ -794,7 +836,10 @@ pub async fn save_submit(
         }
     };
     if bytes.is_empty() || bytes.len() > DOC_MAX_BYTES + 1024 {
-        return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "nội dung rỗng hoặc quá lớn"));
+        return Ok(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "nội dung rỗng hoặc quá lớn",
+        ));
     }
     files::check_quota(
         &state.pool,
@@ -913,11 +958,7 @@ pub async fn doc_events(
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if doc_access(&state, &current, id).await?.is_none() {
-        return Ok((
-            StatusCode::NOT_FOUND,
-            HtmlTemplate(NotFoundTemplate),
-        )
-            .into_response());
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
     let (_conn, rx) = state.hub.join_doc(
         id,
@@ -966,7 +1007,10 @@ pub async fn preview_fragment(
         ));
     }
     if body.text.len() > DOC_MAX_BYTES {
-        return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "nội dung quá dài"));
+        return Ok(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "nội dung quá dài",
+        ));
     }
     Ok((
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
@@ -995,12 +1039,24 @@ mod tests {
             const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
             let bytes = secret.as_bytes();
             for chunk in bytes.chunks(3) {
-                let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+                let b = [
+                    chunk[0],
+                    *chunk.get(1).unwrap_or(&0),
+                    *chunk.get(2).unwrap_or(&0),
+                ];
                 let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
                 s.push(T[(n >> 18) as usize & 63] as char);
                 s.push(T[(n >> 12) as usize & 63] as char);
-                s.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-                s.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+                s.push(if chunk.len() > 1 {
+                    T[(n >> 6) as usize & 63] as char
+                } else {
+                    '='
+                });
+                s.push(if chunk.len() > 2 {
+                    T[n as usize & 63] as char
+                } else {
+                    '='
+                });
             }
             s
         };
@@ -1009,10 +1065,14 @@ mod tests {
 
     #[test]
     fn hình_dạng_ciphertext() {
-        assert!(is_ciphertext_shape(r#"{"enc":"YWJj","iv":"MTIzNDU2Nzg5MDEy"}"#));
+        assert!(is_ciphertext_shape(
+            r#"{"enc":"YWJj","iv":"MTIzNDU2Nzg5MDEy"}"#
+        ));
         assert!(!is_ciphertext_shape(r#"{"enc":""}"#));
         assert!(!is_ciphertext_shape("plain text"));
         // trường thừa không sao — chỉ cần enc + iv đúng.
-        assert!(is_ciphertext_shape(r#"{"enc":"YWJj","iv":"MTIzNDU2Nzg5MDEy","x":1}"#));
+        assert!(is_ciphertext_shape(
+            r#"{"enc":"YWJj","iv":"MTIzNDU2Nzg5MDEy","x":1}"#
+        ));
     }
 }

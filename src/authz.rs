@@ -409,6 +409,14 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("chat.room_deleted", "Xoá phòng chat"),
     ("chat.private_enabled", "Bật riêng tư cho phòng chat"),
     ("e2ee.space_enabled", "Bật E2EE cho không gian"),
+    ("dashboard.created", "Tạo dashboard"),
+    ("dashboard.deleted", "Xoá dashboard"),
+    ("dashboard.widget_added", "Thêm widget dashboard"),
+    ("dashboard.widget_saved", "Sửa widget dashboard"),
+    ("dashboard.widget_removed", "Xoá widget dashboard"),
+    ("dashboard.exported", "Xuất dashboard"),
+    ("dashboard.report_created", "Tạo báo cáo định kỳ"),
+    ("dashboard.report_removed", "Xoá báo cáo định kỳ"),
 ];
 
 #[cfg(test)]

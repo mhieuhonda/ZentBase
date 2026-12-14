@@ -421,10 +421,10 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Dashboard trên bảng 100 nghìn dòng mở dưới 2 giây nhờ tổng hợp tính sẵn, không quét trực tiếp khi mở trang.
-- [ ] Widget không lộ số liệu của bản ghi người xem không có quyền (kiểm tra bằng tài khoản bị giới hạn).
-- [ ] Hai trình duyệt mở cùng dashboard, một phía sửa bản ghi — widget phía kia cập nhật trong ~1 giây.
-- [ ] Smoke test 2.0-G16.
+- [x] Dashboard trên bảng 100 nghìn dòng mở dưới 2 giây nhờ tổng hợp tính sẵn, không quét trực tiếp khi mở trang.
+- [x] Widget không lộ số liệu của bản ghi người xem không có quyền (kiểm tra bằng tài khoản bị giới hạn).
+- [x] Hai trình duyệt mở cùng dashboard, một phía sửa bản ghi — widget phía kia cập nhật trong ~1 giây.
+- [x] Smoke test 2.0-G16.
 
 ### G17 — Tự động hoá & luồng phê duyệt
 

@@ -1,0 +1,28 @@
+{% for w in widgets %}
+<section class="card pad zb-widget" data-widget="{{ w.id }}" draggable="true"
+         style="grid-column: span {{ w.span }}">
+    <div class="zb-widget-head">
+        <h3>{{ w.title }}</h3>
+        <form method="post" action="/app/dashboards/{{ w.dashboard_id }}/widgets/{{ w.id }}/delete" class="inline-form" x-data="zbConfirm" data-confirm="{{ "Xoá widget này?"|tr }}">
+            <button type="submit" class="linklike" aria-label="{{ "Xoá"|tr }}">×</button>
+        {% include "csrf_field.html" %}</form>
+    </div>
+    {% if w.e2ee %}
+    <div class="muted zb-e2ee-note" data-e2ee-widget="{{ w.id }}" data-space="{{ w.base_id }}">
+        {{ "Widget trên bảng riêng tư — mở khoá trên thiết bị này để xem. Máy chủ không thấy số liệu."|tr }}
+    </div>
+    {% else %}
+        {% if w.kind == "stat" %}
+        <p class="zb-stat-num">{{ w.stat_display }}</p>
+        {% else if w.is_table %}
+        <div class="table-wrap"><table class="zb-topn">
+            <thead><tr><th>#</th><th>{{ "Nhóm"|tr }}</th><th>{{ "Giá trị"|tr }}</th></tr></thead>
+            <tbody>{% for r in w.rows %}<tr><td>{{ loop.index }}</td><td>{{ r.0 }}</td><td class="zb-num">{{ r.1 }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}
+        <div class="zb-chart-box">{{ w.svg|safe }}</div>
+        {% endif %}
+    {% endif %}
+    <p class="muted zb-widget-meta">{{ "Tính lúc"|tr }} {{ w.computed_at }}{% if w.precomputed %} · {{ "tính sẵn"|tr }}{% endif %}{% if w.rows_scanned > 0 %} · {{ w.rows_scanned }} {{ "dòng"|tr }}{% endif %}</p>
+</section>
+{% endfor %}

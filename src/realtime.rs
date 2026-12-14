@@ -60,8 +60,8 @@ struct Peer {
 /// Bảng màu presence: băm user_id cho ra màu ổn định — mọi client thấy
 /// cùng một người dùng cùng một màu, không cần thương lượng gì thêm.
 const PEER_COLORS: [&str; 10] = [
-    "#e11d48", "#d97706", "#ca8a04", "#16a34a", "#0d9488", "#0891b2", "#2563eb",
-    "#7c3aed", "#db2777", "#65a30d",
+    "#e11d48", "#d97706", "#ca8a04", "#16a34a", "#0d9488", "#0891b2", "#2563eb", "#7c3aed",
+    "#db2777", "#65a30d",
 ];
 
 /// Màu hiển thị ổn định của một người dùng.
@@ -692,7 +692,9 @@ mod tests {
         assert_eq!(peer_color(uid), peer_color(uid));
 
         // Con trỏ cập nhật qua presence, neo bằng id phần tử.
-        assert!(hub.set_cursor(file, conn, uid, Some("ab:12".into()), Some("ab:15".into())).is_some());
+        assert!(hub
+            .set_cursor(file, conn, uid, Some("ab:12".into()), Some("ab:15".into()))
+            .is_some());
         let events = drain(&mut rx);
         let presence = events
             .iter()
@@ -700,9 +702,13 @@ mod tests {
             .expect("có presence");
         assert!(presence.data.contains("\"a\":\"ab:12\""));
         // Trùng vị trí: không phát thêm.
-        assert!(hub.set_cursor(file, conn, uid, Some("ab:12".into()), Some("ab:15".into())).is_none());
+        assert!(hub
+            .set_cursor(file, conn, uid, Some("ab:12".into()), Some("ab:15".into()))
+            .is_none());
         // Mạo danh qua kết nối lạ: bị bỏ qua.
-        assert!(hub.set_cursor(file, conn + 99, uid, Some("0:0".into()), Some("0:0".into())).is_none());
+        assert!(hub
+            .set_cursor(file, conn + 99, uid, Some("0:0".into()), Some("0:0".into()))
+            .is_none());
 
         // Sự kiện doc đến room doc, không chảy sang view khác (dùng uuid
         // khác — cùng key sẽ đè room trong map, như mọi room của hub).

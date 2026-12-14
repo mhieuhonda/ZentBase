@@ -2334,3 +2334,44 @@ tr.being-edited > td.cell {
         min-height: 18rem;
     }
 }
+
+/* ---------- G16: dashboard & báo cáo ---------- */
+.zb-dash { margin-bottom: 1rem; }
+.zb-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+.zb-widget { position: relative; }
+.zb-widget-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.zb-widget-head h3 { margin: 0; font-size: 1rem; }
+.zb-widget[draggable="true"] { cursor: grab; }
+.zb-stat-num { font-size: 2.1rem; font-weight: 700; margin: 0.4rem 0; color: var(--accent-strong); }
+.zb-topn { margin-top: 0.3rem; }
+.zb-num { text-align: right; font-variant-numeric: tabular-nums; }
+.zb-widget-meta { font-size: 0.8rem; margin: 0.4rem 0 0; }
+.zb-chart-box { margin-top: 0.25rem; overflow-x: auto; }
+.zb-chart { width: 100%; height: auto; max-width: 100%; }
+.zb-chart .zb-title { font: 600 13px/1 system-ui; fill: var(--ink); }
+.zb-chart .zb-ax { font: 11px/1 system-ui; fill: var(--muted); }
+.zb-chart .zb-val { font: 600 11px/1 system-ui; fill: var(--ink); }
+.zb-chart .zb-grid-line { stroke: var(--line); stroke-width: 1; }
+.zb-chart .zb-axis { stroke: var(--line); stroke-width: 1.5; }
+.zb-chart rect[fill]:hover, .zb-chart path:hover { opacity: 0.85; }
+.zb-e2ee-note { border: 1px dashed var(--line); border-radius: var(--radius); padding: 0.75rem; }
+.zb-e2ee-rows { display: flex; flex-direction: column; gap: 0.25rem; }
+.zb-e2ee-row { display: flex; justify-content: space-between; padding: 0.15rem 0; border-bottom: 1px solid var(--line); }
+.zb-dash-hint { font-size: 0.8rem; margin: 0.5rem 0 0; }
+.zb-widget-add { margin-bottom: 1rem; }
+.zb-widget-form, .zb-report-form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; align-items: end; }
+.zb-form-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.3rem 0; }
+.zb-form-row label, .zb-report-form label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; }
+.zb-form-row input, .zb-form-row select, .zb-report-form input, .zb-report-form select {
+    padding: 0.35rem 0.5rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink);
+}
+.zb-dash-list { list-style: none; padding: 0; margin: 0.5rem 0; }
+.zb-dash-list li { padding: 0.2rem 0; }
+@media (max-width: 720px) {
+    .zb-grid { grid-template-columns: 1fr; }
+    .zb-widget[style*="span"] { grid-column: auto !important; }
+}

@@ -44,7 +44,10 @@ pub struct OpId {
     pub counter: u64,
 }
 
-pub const ROOT: OpId = OpId { site: 0, counter: 0 };
+pub const ROOT: OpId = OpId {
+    site: 0,
+    counter: 0,
+};
 
 impl OpId {
     pub fn new(site: u64, counter: u64) -> Self {
@@ -200,7 +203,10 @@ impl Rga {
         // Phần tử giữa run đã tồn tại mà phần tử đầu chưa: client sai hợp
         // đồng — từ chối hẳn thay vì ghi đè phá cây.
         for i in 1..run {
-            if self.els.contains_key(&OpId::new(id.site, id.counter + i as u64)) {
+            if self
+                .els
+                .contains_key(&OpId::new(id.site, id.counter + i as u64))
+            {
                 return Err(CrdtErr::Malformed);
             }
         }
@@ -216,7 +222,15 @@ impl Rga {
                 OpId::new(id.site, id.counter + i as u64 - 1)
             };
             self.link_child(parent, cur);
-            self.els.insert(cur, Elem { ch, dead: false, parent, children: vec![] });
+            self.els.insert(
+                cur,
+                Elem {
+                    ch,
+                    dead: false,
+                    parent,
+                    children: vec![],
+                },
+            );
         }
         Ok(Applied::Yes)
     }
@@ -239,7 +253,11 @@ impl Rga {
                 }
             }
         }
-        Ok(if any_alive { Applied::Yes } else { Applied::Dup })
+        Ok(if any_alive {
+            Applied::Yes
+        } else {
+            Applied::Dup
+        })
     }
 
     /// Áp một thao tác dạng dây đã parse.
@@ -322,7 +340,15 @@ impl Rga {
                 return Err(CrdtErr::Malformed);
             }
             rga.link_child(parent, id);
-            rga.els.insert(id, Elem { ch, dead, parent, children: vec![] });
+            rga.els.insert(
+                id,
+                Elem {
+                    ch,
+                    dead,
+                    parent,
+                    children: vec![],
+                },
+            );
         }
         Ok(rga)
     }
@@ -349,11 +375,13 @@ mod tests {
     fn chèn_run_và_xóa_giữ_thứ_tự() {
         let mut rga = Rga::new();
         assert_eq!(
-            rga.apply_payload(&ins(ROOT, OpId::new(0xa1, 1), "Xin")).unwrap(),
+            rga.apply_payload(&ins(ROOT, OpId::new(0xa1, 1), "Xin"))
+                .unwrap(),
             Applied::Yes
         );
         assert_eq!(
-            rga.apply_payload(&ins(OpId::new(0xa1, 3), OpId::new(0xa1, 4), " chào")).unwrap(),
+            rga.apply_payload(&ins(OpId::new(0xa1, 3), OpId::new(0xa1, 4), " chào"))
+                .unwrap(),
             Applied::Yes
         );
         assert_eq!(rga.text(), "Xin chào");
@@ -361,7 +389,10 @@ mod tests {
         rga.apply_payload(&del(OpId::new(0xa1, 4), 3)).unwrap();
         assert_eq!(rga.text(), "Xinào");
         // Trùng thao tác: idempotent.
-        assert_eq!(rga.apply_payload(&del(OpId::new(0xa1, 4), 3)).unwrap(), Applied::Dup);
+        assert_eq!(
+            rga.apply_payload(&del(OpId::new(0xa1, 4), 3)).unwrap(),
+            Applied::Dup
+        );
         assert_eq!(rga.text(), "Xinào");
     }
 
@@ -370,13 +401,15 @@ mod tests {
         let mut a = Rga::new();
         a.apply_payload(&ins(ROOT, OpId::new(1, 1), "ab")).unwrap();
         a.apply_payload(&del(OpId::new(1, 1), 1)).unwrap(); // mộ "a"
-        // Chèn sau "a" đã mộ: "x" là con cuối của a → đứng trước "b".
-        a.apply_payload(&ins(OpId::new(1, 1), OpId::new(2, 1), "x")).unwrap();
+                                                            // Chèn sau "a" đã mộ: "x" là con cuối của a → đứng trước "b".
+        a.apply_payload(&ins(OpId::new(1, 1), OpId::new(2, 1), "x"))
+            .unwrap();
         assert_eq!(a.text(), "xb");
         // Replica khác chưa biết lệnh xoá — vẫn đặt "x" đúng chỗ.
         let mut b = Rga::new();
         b.apply_payload(&ins(ROOT, OpId::new(1, 1), "ab")).unwrap();
-        b.apply_payload(&ins(OpId::new(1, 1), OpId::new(2, 1), "x")).unwrap();
+        b.apply_payload(&ins(OpId::new(1, 1), OpId::new(2, 1), "x"))
+            .unwrap();
         assert_eq!(b.text(), "axb");
         // B áp xoá sau cùng — hội tụ với A.
         b.apply_payload(&del(OpId::new(1, 1), 1)).unwrap();
@@ -408,16 +441,21 @@ mod tests {
     #[test]
     fn payload_hỏng_từ_chối() {
         let mut rga = Rga::new();
-        assert_eq!(rga.apply_payload("không phải json").unwrap_err(), CrdtErr::Malformed);
+        assert_eq!(
+            rga.apply_payload("không phải json").unwrap_err(),
+            CrdtErr::Malformed
+        );
         assert_eq!(rga.apply_payload("{}").unwrap_err(), CrdtErr::Malformed);
         // site 0 là gốc — không được làm id phần tử.
         assert_eq!(
-            rga.apply_payload(&ins(ROOT, OpId::new(0, 1), "x")).unwrap_err(),
+            rga.apply_payload(&ins(ROOT, OpId::new(0, 1), "x"))
+                .unwrap_err(),
             CrdtErr::Malformed
         );
         // run rỗng.
         assert_eq!(
-            rga.apply_payload(&ins(ROOT, OpId::new(1, 1), "")).unwrap_err(),
+            rga.apply_payload(&ins(ROOT, OpId::new(1, 1), ""))
+                .unwrap_err(),
             CrdtErr::Malformed
         );
     }
@@ -425,8 +463,10 @@ mod tests {
     #[test]
     fn ảnh_chụp_khép_vòng_giữ_nguyên_cây() {
         let mut rga = Rga::new();
-        rga.apply_payload(&ins(ROOT, OpId::new(0xa1, 1), "hello")).unwrap();
-        rga.apply_payload(&ins(ROOT, OpId::new(0xb2, 1), "OH")).unwrap();
+        rga.apply_payload(&ins(ROOT, OpId::new(0xa1, 1), "hello"))
+            .unwrap();
+        rga.apply_payload(&ins(ROOT, OpId::new(0xb2, 1), "OH"))
+            .unwrap();
         rga.apply_payload(&del(OpId::new(0xa1, 2), 2)).unwrap(); // mộ "ll"
         let snap = rga.snapshot_json();
         let mut copy = Rga::from_snapshot_json(&snap).unwrap();
@@ -564,7 +604,11 @@ mod tests {
             for (s, oi) in &order {
                 replicas[0].apply_payload(&streams[*s][*oi]).unwrap();
             }
-            assert_eq!(replicas[0].text(), texts[0], "replay không đổi, seed {seed}");
+            assert_eq!(
+                replicas[0].text(),
+                texts[0],
+                "replay không đổi, seed {seed}"
+            );
         }
     }
 }

@@ -1,0 +1,26 @@
+{% extends "shell.html" %}
+{% block title %}{{ "Dashboard"|tr }} · ZentBase{% endblock %}
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Dashboard"|tr }} — {{ base_name }}</h1>
+    <p class="muted">{{ "Tổng quan và xu hướng dữ liệu của base — không cần xuất Excel vẽ đồ."|tr }}</p>
+</div>
+{% if err == "invalid_name" %}<p class="error">{{ "Tên dashboard không hợp lệ (1–120 ký tự)."|tr }}</p>{% endif %}
+
+<section class="card pad">
+    <h2>{{ "Danh sách dashboard"|tr }}</h2>
+    {% if dashboards.is_empty() %}
+    <p class="muted">{{ "Chưa có dashboard nào cho base này."|tr }}</p>
+    {% else %}
+    <ul class="zb-dash-list">
+        {% for d in dashboards %}
+        <li><a href="/app/dashboards/{{ d.0 }}">{{ d.1 }}</a></li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="/app/bases/{{ base_id }}/dashboards" class="inline-form">
+        <input type="text" name="name" maxlength="120" placeholder="{{ "Tên dashboard mới"|tr }}" required>
+        <button type="submit" class="btn-primary">{{ "Tạo dashboard"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+</section>
+{% endblock %}

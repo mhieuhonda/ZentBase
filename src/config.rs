@@ -39,6 +39,16 @@ pub struct Config {
     pub rate_web_per_min: u32,
     /// Bearer token bảo vệ /metrics; bỏ trống thì chỉ cho loopback.
     pub metrics_token: Option<String>,
+    // ---- G16: báo cáo dashboard qua email ----
+    /// Host relay SMTP (plaintext). Bỏ trống = tắt gửi báo cáo định kỳ.
+    pub smtp_host: String,
+    /// Cổng relay SMTP (mặc định 25).
+    pub smtp_port: u16,
+    /// Tên đăng nhập relay; bỏ trống = không AUTH.
+    pub smtp_user: String,
+    pub smtp_pass: String,
+    /// Địa chỉ người gửi trong thư.
+    pub smtp_from: String,
 }
 
 /// Các vai hợp lệ cho `ZB_DEFAULT_ROLE`; khớp với seed trong migration 0003.
@@ -106,6 +116,14 @@ impl Config {
                 .filter(|v| *v >= 10)
                 .unwrap_or(200),
             metrics_token: get("ZB_METRICS_TOKEN").filter(|v| !v.trim().is_empty()),
+            smtp_host: get("ZB_SMTP_HOST").unwrap_or_default(),
+            smtp_port: get("ZB_SMTP_PORT")
+                .and_then(|v| v.parse().ok())
+                .filter(|p| *p > 0)
+                .unwrap_or(25),
+            smtp_user: get("ZB_SMTP_USER").unwrap_or_default(),
+            smtp_pass: get("ZB_SMTP_PASS").unwrap_or_default(),
+            smtp_from: get("ZB_SMTP_FROM").unwrap_or_else(|| "zentbase@localhost".into()),
         })
     }
 }

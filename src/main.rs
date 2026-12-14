@@ -17,6 +17,9 @@ mod compute;
 mod config;
 mod crdt;
 mod csrf;
+mod dash_worker;
+mod dashboards;
+mod dashboards_export;
 mod data;
 mod e2ee;
 mod error;
@@ -40,6 +43,7 @@ mod templates;
 mod views;
 mod web_apps;
 mod web_chat;
+mod web_dashboards;
 mod web_data;
 mod web_docs;
 mod web_e2ee;
@@ -121,6 +125,9 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(imports::import_loop(state.clone()));
     // G9: worker quét ảnh mới cho Photos — 30 giây một vòng, đủ cho tiêu chí "trong một phút".
     tokio::spawn(web_apps::photo_scan_loop(state.clone()));
+    // G16: worker tổng hợp tính sẵn cho bảng lớn + gửi báo cáo định kỳ.
+    tokio::spawn(dash_worker::aggregate_loop(state.clone()));
+    tokio::spawn(dash_worker::report_loop(state.clone()));
     // G11: dọn bảng hash rate limit mỗi 10 phút — khoá IP / phiên cũ không ở lại.
     {
         let limiter = state.rate_limiter.clone();

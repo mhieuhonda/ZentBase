@@ -32,7 +32,11 @@ fn esc(s: &str) -> String {
 fn safe_url(url: &str) -> Option<String> {
     let u = url.trim();
     if u.is_empty() || u.len() > 2048 || u.starts_with('#') {
-        return if u.starts_with('#') { Some(u.to_owned()) } else { None };
+        return if u.starts_with('#') {
+            Some(u.to_owned())
+        } else {
+            None
+        };
     }
     if let Some((scheme, _)) = u.split_once(':') {
         if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
@@ -69,7 +73,11 @@ pub fn render(src: &str) -> String {
                 i += 1;
             }
             i += 1; // bỏ dòng đóng (hoặc hết file)
-            let _ = writeln!(out, "<pre><code>{}</code></pre>", esc(code.trim_end_matches('\n')));
+            let _ = writeln!(
+                out,
+                "<pre><code>{}</code></pre>",
+                esc(code.trim_end_matches('\n'))
+            );
             continue;
         }
         // Tiêu đề # … ######.
@@ -97,7 +105,11 @@ pub fn render(src: &str) -> String {
                     break;
                 }
             }
-            let _ = writeln!(out, "<blockquote>{}</blockquote>", render(&inner.join("\n")));
+            let _ = writeln!(
+                out,
+                "<blockquote>{}</blockquote>",
+                render(&inner.join("\n"))
+            );
             continue;
         }
         // Bảng: dòng có | và dòng kế là |---|---|.
@@ -157,20 +169,23 @@ fn heading_of(t: &str) -> Option<(usize, &str)> {
 
 fn is_hr(t: &str) -> bool {
     let c = t.chars().next().unwrap_or(' ');
-    (c == '-' || c == '*' || c == '_')
-        && t.chars().count() >= 3
-        && t.chars().all(|x| x == c)
+    (c == '-' || c == '*' || c == '_') && t.chars().count() >= 3 && t.chars().all(|x| x == c)
 }
 
 /// ("-", nội dung) cho dòng danh mục; None nếu không phải.
 fn list_marker(t: &str) -> Option<(&'static str, &str)> {
-    if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
+    if let Some(rest) = t
+        .strip_prefix("- ")
+        .or_else(|| t.strip_prefix("* "))
+        .or_else(|| t.strip_prefix("+ "))
+    {
         return Some(("-", rest.trim()));
     }
     for sep in [". ", ") "] {
         if let Some(digits_end) = t.find(sep) {
             let digits = &t[..digits_end];
-            if !digits.is_empty() && digits.len() <= 9 && digits.chars().all(|c| c.is_ascii_digit()) {
+            if !digits.is_empty() && digits.len() <= 9 && digits.chars().all(|c| c.is_ascii_digit())
+            {
                 return Some(("1.", t[digits_end + sep.len()..].trim()));
             }
         }
@@ -183,9 +198,9 @@ fn is_table_sep(t: &str) -> bool {
     if inner.trim().is_empty() {
         return false;
     }
-    inner
-        .split('|')
-        .all(|c| c.trim().chars().all(|x| x == '-' || x == ':' || x == ' ') && c.trim().contains('-'))
+    inner.split('|').all(|c| {
+        c.trim().chars().all(|x| x == '-' || x == ':' || x == ' ') && c.trim().contains('-')
+    })
 }
 
 /// Tách một dòng bảng thành ô; bỏ | đầu / cuối.
@@ -244,8 +259,14 @@ fn render_list(lines: &[&str], start: usize, out: &mut String) -> usize {
             i += 1;
             continue;
         }
-        let Some((marker, text)) = list_marker(t) else { break };
-        items.push(Item { indent: raw.len() - t.len(), marker, text: text.to_owned() });
+        let Some((marker, text)) = list_marker(t) else {
+            break;
+        };
+        items.push(Item {
+            indent: raw.len() - t.len(),
+            marker,
+            text: text.to_owned(),
+        });
         i += 1;
     }
     let mut open: Vec<(usize, &'static str)> = vec![]; // (indent, tag)
@@ -450,12 +471,17 @@ mod tests {
 
     #[test]
     fn link_chỉ_nhận_scheme_an_toàn() {
-        let html = render("[an toàn](https://example.com) và [ẩn](javascript:alert(1)) và [trong](/app/files)");
+        let html = render(
+            "[an toàn](https://example.com) và [ẩn](javascript:alert(1)) và [trong](/app/files)",
+        );
         assert!(html.contains("href=\"https://example.com\""));
         assert!(html.contains("href=\"/app/files\""));
         // javascript: không thành link — chỉ còn dạng chữ thoát, không có
         // thuộc tính href nguy hiểm.
-        assert!(!html.contains("href=\"javascript"), "javascript: bị chặn: {html}");
+        assert!(
+            !html.contains("href=\"javascript"),
+            "javascript: bị chặn: {html}"
+        );
     }
 
     #[test]
@@ -470,7 +496,10 @@ mod tests {
     fn danh_mục_và_lồng_cấp() {
         let html = render("- một\n- hai\n  - hai-một\n- ba\n");
         assert!(html.contains("<ul><li>một</li>"), "cấp đầu: {html}");
-        assert!(html.contains("<li>hai<ul><li>hai-một</li></ul></li>"), "lồng cấp: {html}");
+        assert!(
+            html.contains("<li>hai<ul><li>hai-một</li></ul></li>"),
+            "lồng cấp: {html}"
+        );
         let ol = render("1. trước\n2. sau\n");
         assert!(ol.contains("<ol><li>trước</li><li>sau</li></ol>"));
     }
