@@ -784,7 +784,19 @@ async fn conditions_match(
     );
     let mut q = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql));
     for b in &binds {
-        q = q.bind(b);
+        // Cùng cách bind như list_records (bind_col nhận Query thường, còn
+        // đây là QueryScalar): Value::String → TEXT — bind Value thẳng
+        // sẽ thành jsonb và vấp `text = jsonb` trên cột text.
+        q = match b {
+            Value::Null => q.bind(Option::<String>::None),
+            Value::String(v) => q.bind(v.clone()),
+            Value::Number(n) => match n.as_i64() {
+                Some(i) => q.bind(i),
+                None => q.bind(n.as_f64()),
+            },
+            Value::Bool(v) => q.bind(*v),
+            other => q.bind(other.to_string()),
+        };
     }
     q.bind(record_id)
         .fetch_one(&state.pool)

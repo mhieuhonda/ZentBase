@@ -132,21 +132,26 @@ AUDIT_D=$(psql "$DB" -tAc "select count(*) from audit_log where action='rule.aut
 R3A=$(AJ a "$CA" POST /api/v1/automation/rules -d "{\"name\":\"Moc A\",\"event\":\"record.created\",\"table_id\":\"$TID\",\"actions\":[{\"type\":\"create_record\",\"table_id\":\"$TID2\",\"data\":{\"ghi_chu\":\"tu A\"}}]}" | grep -oP '"id":"\K[0-9a-f-]{36}')
 R3B=$(AJ a "$CA" POST /api/v1/automation/rules -d "{\"name\":\"Moc B\",\"event\":\"record.created\",\"table_id\":\"$TID2\",\"actions\":[{\"type\":\"create_record\",\"table_id\":\"$TID\",\"data\":{\"nhom\":\"A\",\"so_luong\":0}}]}" | grep -oP '"id":"\K[0-9a-f-]{36}')
 [ -n "$R3A" ] && [ -n "$R3B" ] && ok "tạo cặp rule móc nhau" || bad "tạo cặp rule móc"
+# Một bản ghi duy nhất khởi động chuỗi A → B → A → … rồi bị tràn độ sâu chặn.
+AJ a "$CA" POST /api/v1/tables/$TID/records -d '{"data":{"nhom":"B","so_luong":9}}' -o /dev/null
 CHAIN_DONE=""
 for i in $(seq 1 30); do
   CHAIN=$(psql "$DB" -tAc "select count(*) from automation_runs where rule_id in ('$R3A','$R3B') and status='skipped' and skip_reason like '%độ sâu%'" | tr -d ' ')
   [ "$CHAIN" -ge 1 ] && CHAIN_DONE=1 && break
-  sleep 1
+  sleep 2
 done
 [ -n "$CHAIN_DONE" ] && ok "chuỗi rule bị chặn tại trần độ sâu" || bad "không thấy chặn chuỗi"
 sleep 3
 NY=$(psql "$DB" -tAc "select count(*) from automation_runs where rule_id in ('$R3A','$R3B') and status='done'" | tr -d ' ')
 [ "$NY" -le 4 ] && ok "tổng lần chạy hữu hạn ($NY lần)" || bad "chạy quá nhiều lần ($NY)"
-ROWS_Y=$(psql "$DB" -tAc "select live_count from (select count(*) as live_count from rec_$(psql "$DB" -tAc "select right(physical_name,4) from db_tables where id='$TID2'") where deleted_at is null) t" 2>/dev/null | tr -d ' ' || echo x)
+ROWS_Y=$(psql "$DB" -tAc "select live_count from (select count(*) as live_count from $(psql "$DB" -tAc "select physical_name from db_tables where id='$TID2'") where deleted_at is null) t" 2>/dev/null | tr -d ' ' || echo x)
 [ "${ROWS_Y:-x}" != "x" ] && ok "bảng đích dừng đúng chỗ ($ROWS_Y dòng)" || true
 
 # ===== 4. phê duyệt =====
 UCID=$(ID $UC); Udid=$(ID $UD); UAID=$(ID $UA)
+# A cần vai quản trị (owner) để cấu hình chính sách phê duyệt.
+psql "$DB" -q -c "update user_roles set role_id=(select id from roles where key='owner') where base_id is null and user_id=(select id from users where username='$UA')" >/dev/null 2>&1
+CA=$(CSRF a)
 # Chính sách bulk trash: ngưỡng 3, duyệt bởi B, dự phòng C.
 FORM a "$CA" /app/approvals/policy --data-urlencode "kind=records.bulk_trash" --data-urlencode "is_enabled=1" \
   --data-urlencode "threshold=3" --data-urlencode "approver_id=$UBID" --data-urlencode "delegate_id=$UCID" \
@@ -160,21 +165,21 @@ import json,sys
 d=json.load(sys.stdin)
 ids=[r['id'] for r in d.get('records',d.get('rows',[]))][:5]
 print(','.join(ids))" 2>/dev/null)
-IDS=$(psql "$DB" -tAc "select string_agg(id::text, ',') from (select id from rec_$(psql "$DB" -tAc "select right(physical_name,4) from db_tables where id='$TID'") where deleted_at is null and (data->>'nhom')='A' limit 5) t" | tr -d ' ')
-N_BEFORE=$(psql "$DB" -tAc "select count(*) from rec_$(psql "$DB" -tAc "select right(physical_name,4) from db_tables where id='$TID'") where deleted_at is null" | tr -d ' ')
-RESP=$(FORM a "$CA" /api/v1/tables/$TID/records/bulk-trash -d "{\"ids\":[$(echo $IDS | tr ',' '\n' | sed 's/^/"/;s/$/"/' | paste -sd,)]}")
+IDS=$(psql "$DB" -tAc "select string_agg(id::text, ',') from (select id from $(psql "$DB" -tAc "select physical_name from db_tables where id='$TID'") where deleted_at is null and (data->>'nhom')='A' limit 5) t" | tr -d ' ')
+N_BEFORE=$(psql "$DB" -tAc "select count(*) from $(psql "$DB" -tAc "select physical_name from db_tables where id='$TID'") where deleted_at is null" | tr -d ' ')
+RESP=$(AJ a "$CA" POST /api/v1/tables/$TID/records/bulk-trash -d "{\"ids\":[$(echo $IDS | tr ',' '\n' | sed 's/^/"/;s/$/"/' | paste -sd,)]}")
 AP=$(echo "$RESP" | grep -oP '"approval_id":"\K[0-9a-f-]{36}')
-N_MID=$(psql "$DB" -tAc "select count(*) from rec_$(psql "$DB" -tAc "select right(physical_name,4) from db_tables where id='$TID'") where deleted_at is null" | tr -d ' ')
+N_MID=$(psql "$DB" -tAc "select count(*) from $(psql "$DB" -tAc "select physical_name from db_tables where id='$TID'") where deleted_at is null" | tr -d ' ')
 [ -n "$AP" ] && ok "xoá 5 bản ghi trả 202 chờ phê duyệt" || bad "không có yêu cầu phê duyệt ($RESP)"
 [ "$N_MID" = "$N_BEFORE" ] && ok "chưa ai duyệt → chưa xoá bản ghi nào" || bad "xoá trước khi duyệt"
 
 # Người ngoài cuộc cố duyệt → bị từ chối.
-D_RESP=$(FORM d "$CD" /api/v1/approvals/$AP/decision -d '{"approve":true,"note":"nguoi ngoai"}')
+D_RESP=$(AJ d "$CD" POST /api/v1/approvals/$AP/decision -d '{"approve":true,"note":"nguoi ngoai"}')
 echo "$D_RESP" | grep -q "chỉ người đang giữ lượt" && ok "người không đúng bị chặn quyết định" || bad "người ngoài duyệt được: $D_RESP"
 
 # B duyệt → bản ghi được xoá, requester nhận thông báo.
-FORM b "$CB" /api/v1/approvals/$AP/decision -d '{"approve":true,"note":"ok"}' -o /dev/null
-N_AFTER=$(psql "$DB" -tAc "select count(*) from rec_$(psql "$DB" -tAc "select right(physical_name,4) from db_tables where id='$TID'") where deleted_at is null" | tr -d ' ')
+AJ b "$CB" POST /api/v1/approvals/$AP/decision -d '{"approve":true,"note":"ok"}' -o /dev/null
+N_AFTER=$(psql "$DB" -tAc "select count(*) from $(psql "$DB" -tAc "select physical_name from db_tables where id='$TID'") where deleted_at is null" | tr -d ' ')
 [ "$N_AFTER" = "$((N_BEFORE-5))" ] && ok "duyệt đúng người → xoá 5 bản ghi" || bad "sau duyệt còn $N_AFTER / trước $N_BEFORE"
 APPROVE_NOTIF=$(psql "$DB" -tAc "select count(*) from notifications where user_id='$UAID' and kind='approval' and body like '%thực thi%'" | tr -d ' ')
 [ "$APPROVE_NOTIF" -ge 1 ] && ok "kết quả báo qua thông báo" || bad "không có thông báo kết quả"
@@ -185,18 +190,18 @@ AUD_A=$(psql "$DB" -tAc "select count(*) from audit_log where action in ('approv
 FORM a "$CA" /app/approvals/policy --data-urlencode "kind=records.bulk_trash" --data-urlencode "is_enabled=1" \
   --data-urlencode "threshold=3" --data-urlencode "approver_id=$UBID" --data-urlencode "delegate_id=$UCID" \
   --data-urlencode "away_until=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M)" --data-urlencode "ttl_hours=48" -o /dev/null
-IDS2=$(psql "$DB" -tAc "select string_agg(id::text, ',') from (select id from rec_$(psql "$DB" -tAc "select right(physical_name,4) from db_tables where id='$TID'") where deleted_at is null limit 4) t" | tr -d ' ')
-RESP2=$(FORM a "$CA" /api/v1/tables/$TID/records/bulk-trash -d "{\"ids\":[$(echo $IDS2 | tr ',' '\n' | sed 's/^/"/;s/$/"/' | paste -sd,)]}")
+IDS2=$(psql "$DB" -tAc "select string_agg(id::text, ',') from (select id from $(psql "$DB" -tAc "select physical_name from db_tables where id='$TID'") where deleted_at is null limit 4) t" | tr -d ' ')
+RESP2=$(AJ a "$CA" POST /api/v1/tables/$TID/records/bulk-trash -d "{\"ids\":[$(echo $IDS2 | tr ',' '\n' | sed 's/^/"/;s/$/"/' | paste -sd,)]}")
 AP2=$(echo "$RESP2" | grep -oP '"approval_id":"\K[0-9a-f-]{36}')
 ASSIGNED=$(psql "$DB" -tAc "select assigned_to from approval_requests where id='$AP2'" | tr -d ' ')
 [ "$ASSIGNED" = "$UCID" ] && ok "approver vắng mặt → chuyển đúng người dự phòng" || bad "không chuyển dự phòng khi vắng mặt"
-FORM c "$CC" /api/v1/approvals/$AP2/decision -d '{"approve":true,"note":"du phong"}' -o /dev/null
+AJ c "$CC" POST /api/v1/approvals/$AP2/decision -d '{"approve":true,"note":"du phong"}' -o /dev/null
 ST2=$(psql "$DB" -tAc "select status from approval_requests where id='$AP2'" | tr -d ' ')
 [ "$ST2" = "executed" ] && ok "người dự phòng duyệt được" || bad "dự phòng duyệt lỗi ($ST2)"
 
 # Hết hạn tự chuyển người dự phòng.
 psql "$DB" -q -c "update approval_requests set assigned_to='$UBID', transfer_count=0, status='pending', expires_at=now() - interval '1 minute' where id=(select id from approval_requests where status='pending' order by created_at desc limit 1)" 2>/dev/null
-EXPIRE_ID=$(psql "$DB" -tAc "insert into approval_requests (kind, summary, payload, requested_by, approver_id, delegate_id, assigned_to, transfer_count, expires_at) select 'records.bulk_trash', 'Smoke het han', jsonb_build_object('table_id','$TID','ids','[]'::jsonb), '$UAID', '$UBID', '$UCID', '$UBID', 0, now() - interval '1 minute' returning id" | tr -d ' ')
+EXPIRE_ID=$(psql "$DB" -tAc "insert into approval_requests (kind, summary, payload, requested_by, approver_id, delegate_id, assigned_to, transfer_count, expires_at) select 'records.bulk_trash', 'Smoke het han', jsonb_build_object('table_id','$TID','ids','[]'::jsonb), '$UAID', '$UBID', '$UCID', '$UBID', 0, now() - interval '1 minute' returning id" | tr -d ' ' | head -1)
 TRANSFERRED=""
 for i in $(seq 1 40); do
   WHO=$(psql "$DB" -tAc "select assigned_to from approval_requests where id='$EXPIRE_ID'" | tr -d ' ')
@@ -206,7 +211,7 @@ done
 [ -n "$TRANSFERRED" ] && ok "hết hạn → tự chuyển người dự phòng" || bad "hết hạn không chuyển"
 AUD_T=$(psql "$DB" -tAc "select count(*) from audit_log where action='approval.delegated'" | tr -d ' ')
 [ "$AUD_T" -ge 1 ] && ok "lượt ủy quyền ghi audit" || bad "thiếu audit ủy quyền"
-FORM c "$CC" /api/v1/approvals/$EXPIRE_ID/decision -d '{"approve":false,"note":"bo qua"}' -o /dev/null
+AJ c "$CC" POST /api/v1/approvals/$EXPIRE_ID/decision -d '{"approve":false,"note":"bo qua"}' -o /dev/null
 ST3=$(psql "$DB" -tAc "select status from approval_requests where id='$EXPIRE_ID'" | tr -d ' ')
 [ "$ST3" = "rejected" ] && ok "từ chối kèm lý do hoạt động" || bad "từ chối lỗi ($ST3)"
 
@@ -218,7 +223,7 @@ S_RESP=$(AJ a "$CA" POST /api/v1/tables/$TID/fields -d '{"key":"uu_tien","name":
 AP3=$(echo "$S_RESP" | grep -oP '"approval_id":"\K[0-9a-f-]{36}')
 F_NOW=$(psql "$DB" -tAc "select count(*) from fields where table_id='$TID' and key='uu_tien'" | tr -d ' ')
 [ -n "$AP3" ] && [ "$F_NOW" = "0" ] && ok "đổi cấu trúc chờ phê duyệt, chưa thêm trường" || bad "cấu trúc không chờ duyệt ($S_RESP)"
-FORM b "$CB" /api/v1/approvals/$AP3/decision -d '{"approve":true,"note":"them truong"}' -o /dev/null
+AJ b "$CB" POST /api/v1/approvals/$AP3/decision -d '{"approve":true,"note":"them truong"}' -o /dev/null
 F_OK=$(psql "$DB" -tAc "select count(*) from fields where table_id='$TID' and key='uu_tien'" | tr -d ' ')
 [ "$F_OK" = "1" ] && ok "duyệt xong → trường được thêm" || bad "trường chưa thêm sau duyệt"
 # Tắt lại chính sách cấu trúc để không ảnh hưởng gate khác.
@@ -227,14 +232,18 @@ FORM a "$CA" /app/approvals/policy --data-urlencode "kind=structure.change" --da
   --data-urlencode "ttl_hours=48" -o /dev/null
 
 # Thu hồi khoá thiết bị người khác: gieo thiết bị cho D, A (owner) gửi yêu cầu, B duyệt.
-DID=$(psql "$DB" -tAc "insert into e2ee_devices (user_id, label, public_jwk, fingerprint) values ('$Udid', 'May cua D', '{}', 'fp-g17') returning id" | tr -d ' ')
+# Chính sách device.revoke phải có trước — không có thì hệ thống không biết ai duyệt.
+FORM a "$CA" /app/approvals/policy --data-urlencode "kind=device.revoke" --data-urlencode "is_enabled=1" \
+  --data-urlencode "threshold=1" --data-urlencode "approver_id=$UBID" --data-urlencode "delegate_id=" \
+  --data-urlencode "ttl_hours=48" -o /dev/null
+DID=$(psql "$DB" -tAc "insert into e2ee_devices (user_id, label, public_jwk, fingerprint) values ('$Udid', 'May cua D', '{}', 'fp-g17') returning id" | tr -d ' ' | head -1)
 [ -n "$DID" ] && ok "gieo thiết bị E2EE cho người dùng D" || bad "gieo thiết bị lỗi"
 DR=$(FORM a "$CA" /app/approvals/device-revoke --data-urlencode "device_id=$DID" -o /dev/null -w "%{redirect_url}")
 AP4=$(psql "$DB" -tAc "select id from approval_requests where kind='device.revoke' order by created_at desc limit 1" | tr -d ' ')
 [ -n "$AP4" ] && ok "yêu cầu thu hồi thiết bị đi qua phê duyệt" || bad "không tạo được yêu cầu thu hồi"
 REV_NOW=$(psql "$DB" -tAc "select revoked_at is null from e2ee_devices where id='$DID'" | tr -d ' ')
 [ "$REV_NOW" = "t" ] && ok "thiết bị chưa bị thu hồi trước khi duyệt" || bad "thu hồi trước khi duyệt"
-FORM b "$CB" /api/v1/approvals/$AP4/decision -d '{"approve":true,"note":"thu hoi"}' -o /dev/null
+AJ b "$CB" POST /api/v1/approvals/$AP4/decision -d '{"approve":true,"note":"thu hoi"}' -o /dev/null
 REV_OK=$(psql "$DB" -tAc "select revoked_at is not null from e2ee_devices where id='$DID'" | tr -d ' ')
 [ "$REV_OK" = "t" ] && ok "duyệt xong → khoá thiết bị bị thu hồi" || bad "chưa thu hồi sau khi duyệt"
 

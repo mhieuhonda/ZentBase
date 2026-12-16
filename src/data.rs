@@ -999,7 +999,7 @@ fn split_write<'a>(schema: &'a TableSchema, clean: &Map<String, Value>) -> Write
 }
 
 /// Bind giá trị JSON vào tham số theo kiểu cột; cast bằng ::type trong SQL.
-fn bind_col<'q>(
+pub fn bind_col<'q>(
     query: sqlx::query::Query<'q, sqlx::Postgres, PgArguments>,
     v: &Value,
 ) -> sqlx::query::Query<'q, sqlx::Postgres, PgArguments> {
