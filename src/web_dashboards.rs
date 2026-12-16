@@ -54,6 +54,7 @@ pub struct WidgetView {
     pub svg: String,
     pub stat: f64,
     pub stat_display: String,
+    #[allow(dead_code)] // hiển thị qua stat/stat_display; cờ dùng ở fragment khác
     pub has_stat: bool,
     pub rows: Vec<(String, String)>,
     pub is_table: bool,
@@ -61,11 +62,13 @@ pub struct WidgetView {
     pub precomputed: bool,
     pub rows_scanned: i64,
     pub e2ee: bool,
+    #[allow(dead_code)] // hiển thị qua rows/svg; giữ để đối chiếu nguồn widget
     pub table_id: Option<Uuid>,
     pub span: i32,
     /// Điểm thô cho JS (E2EE) và cho xuất ảnh.
     pub points: Vec<Point>,
     /// Cấu hình gốc dạng JSON — gửi lại trình soạn thảo / client E2EE.
+    #[allow(dead_code)] // giữ để gửi lại client khi cần
     pub config_json: String,
 }
 
@@ -643,7 +646,7 @@ pub async fn export_dashboard(
         "application/pdf"
     };
     let cd = format!("attachment; filename=\"{fname}\"");
-    let mut resp = Response::builder()
+    let resp = Response::builder()
         .header(header::CONTENT_TYPE, ctype)
         .header(header::CONTENT_DISPOSITION, cd)
         .body(axum::body::Body::from(bytes))

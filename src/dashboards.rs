@@ -36,6 +36,8 @@ pub const TOP_N_RANGE: (i64, i64) = (5, 20);
 // ---------- model ----------
 
 #[derive(sqlx::FromRow)]
+// created_by / created_at / updated_at chưa đọc ở UI — giữ khớp cột bảng.
+#[allow(dead_code)]
 pub struct DashboardRow {
     pub id: Uuid,
     pub base_id: Uuid,
@@ -49,6 +51,8 @@ pub struct DashboardRow {
 }
 
 #[derive(sqlx::FromRow)]
+// position chưa đọc ở UI — giữ khớp cột bảng.
+#[allow(dead_code)]
 pub struct WidgetRow {
     pub id: Uuid,
     pub dashboard_id: Uuid,
@@ -62,6 +66,8 @@ pub struct WidgetRow {
 
 /// Cấu hình widget trong `config` JSONB — cùng hình thức với ViewConfig.
 #[derive(Default, Deserialize)]
+// last_days chưa đọc trực tiếp — parse qua serde các đường khác.
+#[allow(dead_code)]
 pub struct WidgetConfig {
     #[serde(default)]
     pub table_id: Option<Uuid>,
@@ -232,6 +238,7 @@ pub struct LayoutItem {
     pub h: i32,
 }
 
+#[allow(dead_code)] // soạn sẵn cho tuỳ chọn hiển thị dashboard theo người dùng
 pub async fn get_dash_prefs(
     pool: &PgPool,
     user: Uuid,
@@ -682,7 +689,7 @@ pub fn render_time(w: &WidgetData, title: &str) -> String {
 
 /// Tỉ lệ: vành khuyên + chú giải bên phải.
 pub fn render_pie(w: &WidgetData, title: &str) -> String {
-    let (_w_px, h_px) = (560, 300);
+    let (_w_px, _h_px) = (560, 300);
     let total: f64 = w.points.iter().map(|p| p.value).sum::<f64>().max(1.0);
     let cx = 130.0;
     let cy = 160.0;
@@ -789,6 +796,7 @@ fn truncate(s: &str, max: usize) -> String {
 // ---------- pre-aggregation ----------
 
 /// Đọc số dòng sống của một bảng, ghi lại vào `dash_table_stats`.
+#[allow(dead_code)] // dùng cho kiểm tra sức khoẻ bảng lớn
 pub async fn table_live_count(pool: &PgPool, schema: &TableSchema) -> Result<i64, AppError> {
     let physical = &schema.table.physical_name;
     let n: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -926,6 +934,8 @@ pub async fn insert_snapshot(
 // ---------- báo cáo định kỳ ----------
 
 #[derive(sqlx::FromRow)]
+// created_by chưa đọc ở UI — giữ khớp cột bảng.
+#[allow(dead_code)]
 pub struct ReportRow {
     pub id: Uuid,
     pub dashboard_id: Uuid,
@@ -1011,6 +1021,7 @@ pub async fn due_reports(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Report
     Ok(rows)
 }
 
+#[allow(dead_code)] // soạn cho luồng ghi nhận gửi báo cáo thất bại
 pub async fn mark_report_sent(pool: &PgPool, id: Uuid, err: &str) -> Result<(), AppError> {
     sqlx::query("update dash_reports set last_sent_at = now(), last_error = $2 where id = $1")
         .bind(id)

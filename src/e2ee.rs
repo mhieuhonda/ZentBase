@@ -48,6 +48,7 @@ pub trait Crypto: Send + Sync {
 
     /// Sinh DEK ngẫu nhiên 32 byte dạng base64 — chỉ dùng ở client thật;
     /// server dùng cho test luồng và cho sinh bản sao lưu tự khôi phục.
+    #[allow(dead_code)] // một phần khung Crypto, hiện thực ở cả hai struct
     fn random_dek(&self) -> String;
 }
 
@@ -70,6 +71,7 @@ impl Crypto for ServerCrypto {
 }
 
 /// Hiện thực test: fingerprint xác định để assert không cần băm thật.
+#[allow(dead_code)] // chỉ dùng trong #[cfg(test)]
 pub struct NoopCrypto;
 
 impl Crypto for NoopCrypto {
@@ -82,6 +84,7 @@ impl Crypto for NoopCrypto {
     }
 }
 
+#[allow(dead_code)] // giữ lại ghi chú chuẩn hex-DEK cho phần dựng sau
 fn base64_standard(bytes: &[u8]) -> String {
     // DEK truyền giữa client/server dạng hex 64 ký tự (32 byte) — gọn, không
     // cần thêm dependency base64; client parse bằng atob sau khi decode hex.
@@ -91,6 +94,8 @@ fn base64_standard(bytes: &[u8]) -> String {
 // ---------- mô hình đọc từ DB ----------
 
 #[derive(sqlx::FromRow, Clone)]
+// user_id / last_used_at chưa đọc ở handler — giữ cho khớp đủ cột bảng.
+#[allow(dead_code)]
 pub struct DeviceRow {
     pub id: Uuid,
     pub user_id: Uuid,
@@ -104,6 +109,8 @@ pub struct DeviceRow {
 }
 
 #[derive(sqlx::FromRow, Clone)]
+// kind / space_id / owner_id chưa đọc ở handler — giữ cho khớp đủ cột bảng.
+#[allow(dead_code)]
 pub struct SpaceRow {
     pub id: Uuid,
     pub kind: String,
@@ -113,6 +120,7 @@ pub struct SpaceRow {
 }
 
 #[derive(sqlx::FromRow, Clone)]
+#[allow(dead_code)] // struct soạn sẵn cho API DEK
 pub struct WrappedDekRow {
     pub id: Uuid,
     pub space_id: Uuid,
@@ -123,15 +131,19 @@ pub struct WrappedDekRow {
 
 // ---------- trạng thái E2EE của người dùng ----------
 
+/// Hai mốc trạng thái E2EE của người dùng (bật, xác nhận sao lưu).
+type E2eeTimes = (
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+
 /// E2EE đã được bật chưa (có thiết bị sống + đã xác nhận sao lưu khoá).
 pub async fn user_state(pool: &PgPool, user: Uuid) -> Result<Option<(bool, bool)>, AppError> {
-    let row: Option<(
-        Option<chrono::DateTime<chrono::Utc>>,
-        Option<chrono::DateTime<chrono::Utc>>,
-    )> = sqlx::query_as("select enabled_at, backup_ack_at from e2ee_user_state where user_id = $1")
-        .bind(user)
-        .fetch_optional(pool)
-        .await?;
+    let row: Option<E2eeTimes> =
+        sqlx::query_as("select enabled_at, backup_ack_at from e2ee_user_state where user_id = $1")
+            .bind(user)
+            .fetch_optional(pool)
+            .await?;
     Ok(row.map(|(enabled, ack)| (enabled.is_some(), ack.is_some())))
 }
 
@@ -333,6 +345,7 @@ pub async fn put_wrapped_dek(
 }
 
 /// Bản DEK bọc cho thiết bị này ở một không gian — thiết bị dùng để mở khoá.
+#[allow(dead_code)] // soạn sẵn cho lu trình bọc DEK thêm
 pub async fn wrapped_dek_for(
     pool: &PgPool,
     space: Uuid,

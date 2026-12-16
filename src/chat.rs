@@ -991,7 +991,7 @@ pub async fn search_messages(pool: &PgPool, user: Uuid, q: &str) -> Result<Vec<C
     let out = rows
         .into_iter()
         .map(
-            |(message_id, room_id, body, kind, name, _e2ee, created_at)| {
+            |(_message_id, room_id, body, kind, name, _e2ee, created_at)| {
                 let room = match kind.as_str() {
                     "direct" => names
                         .iter()

@@ -24,8 +24,8 @@ use crate::data::{self, FilterCond, TableSchema};
 use crate::error::AppError;
 use crate::state::AppState;
 use crate::templates::{
-    HtmlTemplate, RuleActionRowView, RuleCondRowView, RuleFormView, RuleRunView, RuleView,
-    UserView, AutomationTemplate,
+    AutomationTemplate, HtmlTemplate, RuleActionRowView, RuleCondRowView, RuleFormView,
+    RuleRunView, RuleView, UserView,
 };
 
 /// Sự kiện rule hiện hỗ trợ: bốn mốc bản ghi, tệp tải lên, mention trong chat.
@@ -146,11 +146,7 @@ impl serde::Serialize for RuleAction {
 impl RuleAction {
     /// Parse + kiểm tra một hành động thô từ JSON/API. `schema` là schema của
     /// bảng nguồn (cho update_field); None khi sự kiện không gắn bảng.
-    fn parse(
-        raw: &Value,
-        event: &str,
-        schema: Option<&TableSchema>,
-    ) -> Result<Self, String> {
+    fn parse(raw: &Value, event: &str, schema: Option<&TableSchema>) -> Result<Self, String> {
         let kind = raw
             .get("type")
             .and_then(Value::as_str)
@@ -321,7 +317,11 @@ impl RuleRow {
     pub fn actions(&self) -> Vec<RuleAction> {
         self.actions
             .as_array()
-            .map(|a| a.iter().filter_map(|r| RuleAction::from_stored(r, &self.trigger_event)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|r| RuleAction::from_stored(r, &self.trigger_event))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 }
@@ -332,7 +332,12 @@ impl RuleAction {
     /// ở lần chạy và đi theo cơ chế retry).
     fn from_stored(raw: &Value, event: &str) -> Option<RuleAction> {
         let kind = raw.get("type")?.as_str()?.to_owned();
-        let str_of = |k: &str| raw.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let str_of = |k: &str| {
+            raw.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         match kind.as_str() {
             "notify" => {
                 let ids = raw
@@ -476,7 +481,9 @@ pub async fn create_rule(
         return Err(format!("tối đa {MAX_CONDITIONS} điều kiện lọc"));
     }
     for c in conditions {
-        let s = schema.as_deref().ok_or("điều kiện lọc chỉ dùng cho sự kiện bản ghi")?;
+        let s = schema
+            .as_deref()
+            .ok_or("điều kiện lọc chỉ dùng cho sự kiện bản ghi")?;
         crate::views::validate_filter_cond(s, c)?;
     }
     if actions.is_empty() || actions.len() > MAX_ACTIONS {
@@ -487,7 +494,10 @@ pub async fn create_rule(
         parsed.push(RuleAction::parse(raw, event, schema.as_deref())?);
     }
     // Hành động ghi dữ liệu yêu cầu quyền sửa bản ghi.
-    if parsed.iter().any(|a| a.kind == "update_field" || a.kind == "create_record") {
+    if parsed
+        .iter()
+        .any(|a| a.kind == "update_field" || a.kind == "create_record")
+    {
         // Kiểm tra ở tầng handler (có CurrentUser); ở đây chỉ kiểm dữ liệu:
         // bảng đích của create_record phải tồn tại và không thuộc base E2EE.
         for a in &parsed {
@@ -718,7 +728,11 @@ async fn run_round(state: &AppState, client: &reqwest::Client) -> sqlx::Result<(
         let done: Vec<usize> = run
             .actions_done
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_u64().map(|n| n as usize))
+                    .collect()
+            })
             .unwrap_or_default();
         let result = CHAIN_DEPTH
             .scope(run.chain_depth + 1, async {
@@ -771,8 +785,8 @@ async fn conditions_match(
         .await
         .map_err(|e| format!("không nạp được schema bảng: {e:#}"))?
         .ok_or("bảng không tồn tại")?;
-    let (cond_sql, binds) =
-        data::filter_where(&schema, conds).map_err(|e| format!("điều kiện lọc không hợp lệ: {e}"))?;
+    let (cond_sql, binds) = data::filter_where(&schema, conds)
+        .map_err(|e| format!("điều kiện lọc không hợp lệ: {e}"))?;
     let where_sql = if cond_sql.is_empty() {
         format!("id = ${}", binds.len() + 1)
     } else {
@@ -876,12 +890,11 @@ async fn execute_one(
                 .get("label")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let to: Vec<String> = a
-                .to
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
+            let to: Vec<String> =
+                a.to.split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect();
             let subject_ascii = crate::dash_worker::strip_diacritics(&a.subject);
             let date = chrono::Utc::now().to_rfc2822();
             let mut body = String::new();
@@ -942,9 +955,15 @@ async fn execute_one(
                 .ok_or("bảng không tồn tại")?;
             let mut patch = Map::new();
             patch.insert(a.field.clone(), a.value.clone());
-            let rec = data::update_record(&state.pool, &schema, rule.user_id, record_id, &Value::Object(patch))
-                .await
-                .map_err(|e| format!("không cập nhật được trường: {e:#}"))?;
+            let rec = data::update_record(
+                &state.pool,
+                &schema,
+                rule.user_id,
+                record_id,
+                &Value::Object(patch),
+            )
+            .await
+            .map_err(|e| format!("không cập nhật được trường: {e:#}"))?;
             let actor = owner_name(state, rule.user_id).await;
             crate::notify::record_changed(
                 state,
@@ -975,7 +994,8 @@ async fn execute_one(
             .await
             .map_err(|e| format!("không tạo được bản ghi: {e:#}"))?;
             let actor = owner_name(state, rule.user_id).await;
-            crate::notify::record_changed(state, tid, "created", rec.id, rule.user_id, &actor).await;
+            crate::notify::record_changed(state, tid, "created", rec.id, rule.user_id, &actor)
+                .await;
             Ok(())
         }
         other => Err(format!("loại hành động lạ: {other}")),
@@ -1091,14 +1111,8 @@ async fn schedule_failure(
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/v1/automation/rules",
-            get(list_api).post(create_api),
-        )
-        .route(
-            "/api/v1/automation/rules/{id}",
-            delete(delete_api),
-        )
+        .route("/api/v1/automation/rules", get(list_api).post(create_api))
+        .route("/api/v1/automation/rules/{id}", delete(delete_api))
         .route("/api/v1/automation/rules/{id}/toggle", post(toggle_api))
         .route("/api/v1/automation/rules/{id}/runs", get(runs_api))
 }
@@ -1143,7 +1157,10 @@ fn rule_json(r: &RuleRow) -> Value {
     })
 }
 
-async fn list_api(State(state): State<AppState>, current: CurrentUser) -> Result<Response, AppError> {
+async fn list_api(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
     let rules = list_of(&state.pool, current.user.id).await?;
     Ok(Json(json!({ "rules": rules.iter().map(rule_json).collect::<Vec<_>>() })).into_response())
 }
@@ -1213,7 +1230,11 @@ async fn delete_api(
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !delete_rule(&state.pool, current.user.id, id).await? {
-        return Ok((StatusCode::NOT_FOUND, Json(json!({ "error": "không có rule" }))).into_response());
+        return Ok((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "không có rule" })),
+        )
+            .into_response());
     }
     audit(
         &state.pool,
@@ -1244,17 +1265,33 @@ async fn toggle_api(
     .await?;
     match active {
         Some(v) => Ok(Json(json!({ "id": id, "is_active": v })).into_response()),
-        None => Ok((StatusCode::NOT_FOUND, Json(json!({ "error": "không có rule" }))).into_response()),
+        None => Ok((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "không có rule" })),
+        )
+            .into_response()),
     }
 }
 
 /// Nhật ký lần chạy của một rule (mới nhất trước).
+/// Một dòng nhật ký lần chạy: tên rule, trạng thái, nhịp retry, mốc giờ.
+type RunLogRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    i32,
+    i32,
+    chrono::DateTime<chrono::Utc>,
+);
+
 async fn runs_api(
     State(state): State<AppState>,
     current: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, i32, i32, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+    let rows: Vec<RunLogRow> = sqlx::query_as(
         "select r.event, r.status, coalesce(r.skip_reason, ''), r.last_error,
                 r.actions_done::text, r.chain_depth, r.attempts, r.created_at
          from automation_runs r
@@ -1268,18 +1305,20 @@ async fn runs_api(
     .await?;
     let runs: Vec<Value> = rows
         .into_iter()
-        .map(|(event, status, skip, error, done, depth, attempts, created)| {
-            json!({
-                "event": event,
-                "status": status,
-                "skip_reason": skip,
-                "last_error": error,
-                "actions_done": done,
-                "chain_depth": depth,
-                "attempts": attempts,
-                "created_at": created.to_rfc3339(),
-            })
-        })
+        .map(
+            |(event, status, skip, error, done, depth, attempts, created)| {
+                json!({
+                    "event": event,
+                    "status": status,
+                    "skip_reason": skip,
+                    "last_error": error,
+                    "actions_done": done,
+                    "chain_depth": depth,
+                    "attempts": attempts,
+                    "created_at": created.to_rfc3339(),
+                })
+            },
+        )
         .collect();
     Ok(Json(json!({ "runs": runs })).into_response())
 }
@@ -1306,7 +1345,16 @@ async fn render_page(
 ) -> Result<Response, AppError> {
     let rules = list_of(&state.pool, current.user.id).await?;
     // Nhật ký chạy gần đây của mọi rule của người dùng này.
-    let run_rows: Vec<(String, String, String, String, Option<String>, i32, i32, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+    let run_rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        i32,
+        i32,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(
         "select ru.name, r.event, r.status, coalesce(r.skip_reason, ''), r.last_error,
                 r.chain_depth, r.attempts, r.created_at
          from automation_runs r
@@ -1319,24 +1367,23 @@ async fn render_page(
     .await?;
     let runs = run_rows
         .into_iter()
-        .map(|(rule, event, status, skip, err, depth, attempts, created)| RuleRunView {
-            rule_name: rule,
-            event_label: event_label(&event).to_owned(),
-            status,
-            detail: if !skip.is_empty() {
-                skip
-            } else {
-                err.unwrap_or_default()
+        .map(
+            |(rule, event, status, skip, err, depth, attempts, created)| RuleRunView {
+                rule_name: rule,
+                event_label: event_label(&event).to_owned(),
+                status,
+                detail: if !skip.is_empty() {
+                    skip
+                } else {
+                    err.unwrap_or_default()
+                },
+                depth,
+                attempts,
+                created: created.format("%Y-%m-%d %H:%M").to_string(),
             },
-            depth,
-            attempts,
-            created: created.format("%Y-%m-%d %H:%M").to_string(),
-        })
+        )
         .collect();
-    let views = rules
-        .iter()
-        .map(rule_view)
-        .collect::<Vec<_>>();
+    let views = rules.iter().map(rule_view).collect::<Vec<_>>();
     let form_view = build_form_view(state, &form).await?;
     Ok(HtmlTemplate(AutomationTemplate {
         user: user_view(current),
@@ -1355,7 +1402,10 @@ async fn build_form_view(
     state: &AppState,
     form: &std::collections::HashMap<String, String>,
 ) -> Result<RuleFormView, AppError> {
-    let event = form.get("event").cloned().unwrap_or_else(|| "record.created".into());
+    let event = form
+        .get("event")
+        .cloned()
+        .unwrap_or_else(|| "record.created".into());
     let record_event = event.starts_with("record.");
     let table_id = form.get("table_id").cloned().unwrap_or_default();
     let name = form.get("name").cloned().unwrap_or_default();
@@ -1379,25 +1429,33 @@ async fn build_form_view(
         None
     };
     // Thành viên cho hành động thông báo (và bộ lọc user).
-    let user_rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "select id, username from users where is_active order by username",
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let user_rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, username from users where is_active order by username")
+            .fetch_all(&state.pool)
+            .await?;
 
     let mut cond_rows = Vec::new();
     if let Some(schema) = &schema {
         for i in 0..5 {
-            let field = form.get(&format!("c{i}_field")).cloned().unwrap_or_default();
+            let field = form
+                .get(&format!("c{i}_field"))
+                .cloned()
+                .unwrap_or_default();
             let op = form.get(&format!("c{i}_op")).cloned().unwrap_or_default();
-            let value = form.get(&format!("c{i}_value")).cloned().unwrap_or_default();
+            let value = form
+                .get(&format!("c{i}_value"))
+                .cloned()
+                .unwrap_or_default();
             let ft = schema
                 .field(&field)
                 .map(|f| f.field_type.clone())
                 .unwrap_or_default();
             let ops_raw = crate::views::ops_for_field(&ft);
             let selected_op = if op.is_empty() {
-                ops_raw.first().map(|(k, _)| k.to_string()).unwrap_or_default()
+                ops_raw
+                    .first()
+                    .map(|(k, _)| k.to_string())
+                    .unwrap_or_default()
             } else {
                 op
             };
@@ -1446,19 +1504,16 @@ async fn build_form_view(
             .get(&format!("a{i}_users"))
             .map(|s| s.split(',').map(str::to_owned).collect())
             .unwrap_or_default();
-        let field = form.get(&format!("a{i}_field")).cloned().unwrap_or_default();
+        let field = form
+            .get(&format!("a{i}_field"))
+            .cloned()
+            .unwrap_or_default();
         let field_options: Vec<(String, String, bool)> = schema
             .as_ref()
             .map(|s| {
                 s.fields
                     .iter()
-                    .map(|f| {
-                        (
-                            f.key.clone(),
-                            f.name.clone(),
-                            f.key == field,
-                        )
-                    })
+                    .map(|f| (f.key.clone(), f.name.clone(), f.key == field))
                     .collect()
             })
             .unwrap_or_default();
@@ -1474,19 +1529,31 @@ async fn build_form_view(
                     )
                 })
                 .collect(),
-            message: form.get(&format!("a{i}_message")).cloned().unwrap_or_default(),
+            message: form
+                .get(&format!("a{i}_message"))
+                .cloned()
+                .unwrap_or_default(),
             to: form.get(&format!("a{i}_to")).cloned().unwrap_or_default(),
-            subject: form.get(&format!("a{i}_subject")).cloned().unwrap_or_default(),
+            subject: form
+                .get(&format!("a{i}_subject"))
+                .cloned()
+                .unwrap_or_default(),
             url: form.get(&format!("a{i}_url")).cloned().unwrap_or_default(),
             field_options,
-            value: form.get(&format!("a{i}_value")).cloned().unwrap_or_default(),
+            value: form
+                .get(&format!("a{i}_value"))
+                .cloned()
+                .unwrap_or_default(),
             table_options: tables
                 .iter()
                 .map(|(id, label)| {
                     (
                         id.clone(),
                         label.clone(),
-                        id == &form.get(&format!("a{i}_table")).cloned().unwrap_or_default(),
+                        id == &form
+                            .get(&format!("a{i}_table"))
+                            .cloned()
+                            .unwrap_or_default(),
                     )
                 })
                 .collect(),
@@ -1541,10 +1608,16 @@ fn coerce_filter_value(field_type: &str, op: &str, raw: &str) -> Value {
 /// Ép giá trị hành động update_field theo kiểu trường đích.
 fn coerce_field_value(field_type: &str, raw: &str) -> Value {
     match field_type {
-        "number" | "auto_number" => raw.trim().parse::<i64>().map(Value::from).unwrap_or(Value::Null),
-        "decimal" | "currency" | "percent" | "duration" => {
-            raw.trim().parse::<f64>().map(Value::from).unwrap_or(Value::Null)
-        }
+        "number" | "auto_number" => raw
+            .trim()
+            .parse::<i64>()
+            .map(Value::from)
+            .unwrap_or(Value::Null),
+        "decimal" | "currency" | "percent" | "duration" => raw
+            .trim()
+            .parse::<f64>()
+            .map(Value::from)
+            .unwrap_or(Value::Null),
         "checkbox" => Value::Bool(raw == "true"),
         _ => Value::String(raw.to_owned()),
     }
@@ -1555,7 +1628,10 @@ fn rule_view(r: &RuleRow) -> RuleView {
     let mut conditions = Vec::new();
     if let Some(arr) = r.conditions.as_array() {
         for c in arr {
-            if let (Some(f), Some(o)) = (c.get("field").and_then(Value::as_str), c.get("op").and_then(Value::as_str)) {
+            if let (Some(f), Some(o)) = (
+                c.get("field").and_then(Value::as_str),
+                c.get("op").and_then(Value::as_str),
+            ) {
                 let v = c.get("value");
                 conditions.push(match v {
                     Some(Value::String(s)) if !s.is_empty() => format!("{f} {o} {s}"),
@@ -1613,7 +1689,11 @@ pub async fn create_submit(
     axum::extract::RawForm(raw): axum::extract::RawForm,
 ) -> Result<Response, AppError> {
     let form = crate::web_views::parse_multi_form(&raw);
-    let get1 = |k: &str| form.get(k).and_then(|v| v.first().cloned()).unwrap_or_default();
+    let get1 = |k: &str| {
+        form.get(k)
+            .and_then(|v| v.first().cloned())
+            .unwrap_or_default()
+    };
     let name = get1("name");
     let event = get1("event");
     let table_id = Uuid::parse_str(&get1("table_id")).ok();
@@ -1676,12 +1756,21 @@ pub async fn create_submit(
                     "user_ids".into(),
                     Value::Array(users.into_iter().map(Value::String).collect()),
                 );
-                act.insert("message".into(), Value::String(get1(&format!("a{i}_message"))));
+                act.insert(
+                    "message".into(),
+                    Value::String(get1(&format!("a{i}_message"))),
+                );
             }
             "email" => {
                 act.insert("to".into(), Value::String(get1(&format!("a{i}_to"))));
-                act.insert("subject".into(), Value::String(get1(&format!("a{i}_subject"))));
-                act.insert("message".into(), Value::String(get1(&format!("a{i}_message"))));
+                act.insert(
+                    "subject".into(),
+                    Value::String(get1(&format!("a{i}_subject"))),
+                );
+                act.insert(
+                    "message".into(),
+                    Value::String(get1(&format!("a{i}_message"))),
+                );
             }
             "webhook" => {
                 act.insert("url".into(), Value::String(get1(&format!("a{i}_url"))));
@@ -1730,8 +1819,16 @@ pub async fn create_submit(
         .await;
     }
 
-    match create_rule(&state, current.user.id, &name, &event, table_id, &conditions, &actions)
-        .await
+    match create_rule(
+        &state,
+        current.user.id,
+        &name,
+        &event,
+        table_id,
+        &conditions,
+        &actions,
+    )
+    .await
     {
         Ok(row) => {
             audit(

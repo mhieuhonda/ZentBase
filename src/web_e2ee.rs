@@ -105,6 +105,7 @@ pub async fn device_revoke_submit(
 
 #[derive(Deserialize)]
 pub struct BackupAckForm {
+    #[allow(dead_code)] // form gửi trường ack nhưng handler không cần đọc
     pub ack: String,
 }
 
@@ -119,6 +120,7 @@ pub async fn backup_ack_submit(
 }
 
 #[derive(Deserialize)]
+#[allow(dead_code)] // giữ dạng path cho route download backup
 pub struct BackupGetPath {
     pub _p: Option<String>,
 }

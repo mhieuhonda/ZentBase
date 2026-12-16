@@ -21,9 +21,7 @@ use crate::auth::audit;
 use crate::authz::CurrentUser;
 use crate::error::AppError;
 use crate::state::AppState;
-use crate::templates::{
-    ApprovalItemView, ApprovalsTemplate, HtmlTemplate, PolicyView, UserView,
-};
+use crate::templates::{ApprovalItemView, ApprovalsTemplate, HtmlTemplate, PolicyView, UserView};
 
 /// Ba loại thao tác nhạy cảm cần phê duyệt.
 pub const KINDS: &[&str] = &["records.bulk_trash", "structure.change", "device.revoke"];
@@ -126,18 +124,19 @@ pub async fn request(
     payload: Value,
     requested_by: Uuid,
 ) -> Result<Uuid, AppError> {
-    let policy = policy_of(&state.pool, kind)
-        .await?
-        .ok_or_else(|| AppError(anyhow::anyhow!("chưa cấu hình chính sách phê duyệt cho {kind}")))?;
+    let policy = policy_of(&state.pool, kind).await?.ok_or_else(|| {
+        AppError(anyhow::anyhow!(
+            "chưa cấu hình chính sách phê duyệt cho {kind}"
+        ))
+    })?;
     // Vắng mặt đúng lúc yêu cầu đến → người dự phòng nhận ngay.
     let away = policy
         .away_until
         .map(|t| t > chrono::Utc::now())
         .unwrap_or(false);
-    let (assigned, transferred) = if away && policy.delegate_id.is_some() {
-        (policy.delegate_id.expect("đã is_some"), true)
-    } else {
-        (policy.approver_id, false)
+    let (assigned, transferred) = match (away, policy.delegate_id) {
+        (true, Some(delegate)) => (delegate, true),
+        _ => (policy.approver_id, false),
     };
     let id = sqlx::query_scalar(
         "insert into approval_requests
@@ -231,7 +230,11 @@ pub async fn bulk_trash(
     };
     if let Some(p) = policy_of(&state.pool, "records.bulk_trash").await? {
         if p.is_enabled && ids.len() >= p.threshold as usize {
-            let summary = format!("{} xoá {} bản ghi", kind_label("records.bulk_trash"), ids.len());
+            let summary = format!(
+                "{} xoá {} bản ghi",
+                kind_label("records.bulk_trash"),
+                ids.len()
+            );
             let id = request(
                 state,
                 "records.bulk_trash",
@@ -377,14 +380,13 @@ pub async fn decide(
         )
         .await
         .ok();
-        let requester: Option<Uuid> = sqlx::query_scalar(
-            "select requested_by from approval_requests where id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await
-        .ok()
-        .flatten();
+        let requester: Option<Uuid> =
+            sqlx::query_scalar("select requested_by from approval_requests where id = $1")
+                .bind(id)
+                .fetch_optional(&state.pool)
+                .await
+                .ok()
+                .flatten();
         if let Some(req) = requester {
             let reason = if note.is_empty() {
                 String::new()
@@ -404,13 +406,12 @@ pub async fn decide(
     }
 
     // Duyệt → thực thi payload; lỗi thực thi không hoàn nguyên quyết định.
-    let requester: Uuid = sqlx::query_scalar(
-        "select requested_by from approval_requests where id = $1",
-    )
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|e| format!("không đọc được người yêu cầu: {e}"))?;
+    let requester: Uuid =
+        sqlx::query_scalar("select requested_by from approval_requests where id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|e| format!("không đọc được người yêu cầu: {e}"))?;
     let result = execute_payload(state, &kind, &payload, requester).await;
     let (new_status, error) = match &result {
         Ok(()) => ("executed", String::new()),
@@ -445,7 +446,11 @@ pub async fn decide(
     audit(
         &state.pool,
         Some(user),
-        if new_status == "executed" { "approval.executed" } else { "approval.failed" },
+        if new_status == "executed" {
+            "approval.executed"
+        } else {
+            "approval.failed"
+        },
         &summary,
         json!({ "approval_id": id, "kind": kind, "error": error }),
         None,
@@ -524,7 +529,10 @@ async fn execute_payload(
                         .map_err(|e| format!("{e:#}"))?;
                 }
                 "table.rename" => {
-                    let name = params.get("name").and_then(Value::as_str).ok_or("thiếu tên")?;
+                    let name = params
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or("thiếu tên")?;
                     crate::data::rename_table(&state.pool, table_id, name)
                         .await
                         .map_err(|e| format!("{e:#}"))?;
@@ -624,12 +632,11 @@ async fn expire_round(state: &AppState) -> Result<(), AppError> {
     .fetch_all(&state.pool)
     .await?;
     for id in &transferred {
-        let (summary, assigned): (String, Uuid) = sqlx::query_as(
-            "select summary, assigned_to from approval_requests where id = $1",
-        )
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
+        let (summary, assigned): (String, Uuid) =
+            sqlx::query_as("select summary, assigned_to from approval_requests where id = $1")
+                .bind(id)
+                .fetch_one(&state.pool)
+                .await?;
         notify_user(
             &state.pool,
             assigned,
@@ -659,12 +666,11 @@ async fn expire_round(state: &AppState) -> Result<(), AppError> {
     .fetch_all(&state.pool)
     .await?;
     for id in &expired {
-        let (summary, req): (String, Uuid) = sqlx::query_as(
-            "select summary, requested_by from approval_requests where id = $1",
-        )
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
+        let (summary, req): (String, Uuid) =
+            sqlx::query_as("select summary, requested_by from approval_requests where id = $1")
+                .bind(id)
+                .fetch_one(&state.pool)
+                .await?;
         notify_user(
             &state.pool,
             req,
@@ -694,7 +700,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/approvals/{id}/decision", post(decide_api))
 }
 
-fn item_json(id: Uuid, kind: &str, summary: &str, assigned_to: Uuid, status: &str, expires_at: chrono::DateTime<chrono::Utc>) -> Value {
+fn item_json(
+    id: Uuid,
+    kind: &str,
+    summary: &str,
+    assigned_to: Uuid,
+    status: &str,
+    expires_at: chrono::DateTime<chrono::Utc>,
+) -> Value {
     json!({
         "id": id,
         "kind": kind,
@@ -706,7 +719,10 @@ fn item_json(id: Uuid, kind: &str, summary: &str, assigned_to: Uuid, status: &st
 }
 
 /// Danh sách phê duyệt: việc đang chờ tôi + yêu cầu tôi gửi (mới nhất trước).
-async fn list_api(State(state): State<AppState>, current: CurrentUser) -> Result<Response, AppError> {
+async fn list_api(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
     let pending: Vec<(Uuid, String, String, Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "select id, kind, summary, assigned_to, expires_at
          from approval_requests
@@ -764,8 +780,13 @@ pub async fn page(
     current: CurrentUser,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, AppError> {
-    render_page(&state, &current, q.get("err").cloned().unwrap_or_default(), q.get("ok").cloned().unwrap_or_default())
-        .await
+    render_page(
+        &state,
+        &current,
+        q.get("err").cloned().unwrap_or_default(),
+        q.get("ok").cloned().unwrap_or_default(),
+    )
+    .await
 }
 
 async fn render_page(
@@ -794,7 +815,10 @@ async fn render_page(
                         threshold: p.threshold,
                         approver_id: p.approver_id.to_string(),
                         delegate_id: p.delegate_id.map(|d| d.to_string()).unwrap_or_default(),
-                        away_until: p.away_until.map(|t| t.format("%Y-%m-%dT%H:%M").to_string()).unwrap_or_default(),
+                        away_until: p
+                            .away_until
+                            .map(|t| t.format("%Y-%m-%dT%H:%M").to_string())
+                            .unwrap_or_default(),
                         ttl_hours: p.ttl_hours,
                         configured: true,
                     });
@@ -876,13 +900,31 @@ const ITEM_COLS: &str = "a.id, a.kind, a.summary, a.requested_by, a.assigned_to,
 /// Chuyển một hàng thô thành dữ liệu hiển thị; tên người dùng lấy theo lô
 /// trước rồi tra trong bộ nhớ — tránh N+1 truy vấn.
 async fn to_items(state: &AppState, rows: Vec<ItemRow>) -> Result<Vec<ApprovalItemView>, AppError> {
-    let mut name_cache: std::collections::HashMap<Uuid, String> =
-        std::collections::HashMap::new();
+    let mut name_cache: std::collections::HashMap<Uuid, String> = std::collections::HashMap::new();
     let mut out = Vec::new();
-    for (id, kind, summary, requester, assigned_to, transfers, st, note, decided_by, decided_at, expires, created, error, table_id) in rows {
-        for u in [Some(requester), Some(assigned_to), decided_by].into_iter().flatten() {
-            if !name_cache.contains_key(&u) {
-                name_cache.insert(u, user_display(&state.pool, u).await);
+    for (
+        id,
+        kind,
+        summary,
+        requester,
+        assigned_to,
+        transfers,
+        st,
+        note,
+        decided_by,
+        decided_at,
+        expires,
+        created,
+        error,
+        table_id,
+    ) in rows
+    {
+        for u in [Some(requester), Some(assigned_to), decided_by]
+            .into_iter()
+            .flatten()
+        {
+            if let std::collections::hash_map::Entry::Vacant(e) = name_cache.entry(u) {
+                e.insert(user_display(&state.pool, u).await);
             }
         }
         let link = match table_id {
@@ -942,7 +984,10 @@ async fn items_mine(state: &AppState, me: Uuid) -> Result<Vec<ApprovalItemView>,
 }
 
 /// Badge số việc đang chờ tôi (cho thanh ứng dụng, load qua HTMX).
-pub async fn badge(State(state): State<AppState>, current: CurrentUser) -> Result<Response, AppError> {
+pub async fn badge(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Response, AppError> {
     let n: i64 = sqlx::query_scalar(
         "select count(*) from approval_requests where status = 'pending' and assigned_to = $1",
     )
@@ -964,7 +1009,11 @@ pub async fn decide_submit(
     axum::extract::RawForm(raw): axum::extract::RawForm,
 ) -> Result<Response, AppError> {
     let form = crate::web_views::parse_multi_form(&raw);
-    let get1 = |k: &str| form.get(k).and_then(|v| v.first().cloned()).unwrap_or_default();
+    let get1 = |k: &str| {
+        form.get(k)
+            .and_then(|v| v.first().cloned())
+            .unwrap_or_default()
+    };
     let Ok(id) = Uuid::parse_str(&get1("id")) else {
         return Ok(Redirect::to("/app/approvals?err=invalid").into_response());
     };
@@ -977,7 +1026,9 @@ pub async fn decide_submit(
             "/app/approvals?ok=rejected"
         })
         .into_response()),
-        Err(e) => Ok(Redirect::to(&format!("/app/approvals?err={}", urlencode(&e))).into_response()),
+        Err(e) => {
+            Ok(Redirect::to(&format!("/app/approvals?err={}", urlencode(&e))).into_response())
+        }
     }
 }
 
@@ -991,7 +1042,11 @@ pub async fn policy_save_submit(
         return Ok(crate::authz::forbidden_page());
     }
     let form = crate::web_views::parse_multi_form(&raw);
-    let get1 = |k: &str| form.get(k).and_then(|v| v.first().cloned()).unwrap_or_default();
+    let get1 = |k: &str| {
+        form.get(k)
+            .and_then(|v| v.first().cloned())
+            .unwrap_or_default()
+    };
     let kind = get1("kind");
     let is_enabled = get1("is_enabled") == "1";
     let Ok(threshold) = get1("threshold").parse::<i32>() else {
@@ -1031,7 +1086,9 @@ pub async fn policy_save_submit(
             .await?;
             Ok(Redirect::to("/app/approvals?ok=policy").into_response())
         }
-        Err(e) => Ok(Redirect::to(&format!("/app/approvals?err={}", urlencode(&e))).into_response()),
+        Err(e) => {
+            Ok(Redirect::to(&format!("/app/approvals?err={}", urlencode(&e))).into_response())
+        }
     }
 }
 
@@ -1045,7 +1102,11 @@ pub async fn bulk_trash_submit(
         return Ok(crate::authz::forbidden_page());
     }
     let form = crate::web_views::parse_multi_form(&raw);
-    let get1 = |k: &str| form.get(k).and_then(|v| v.first().cloned()).unwrap_or_default();
+    let get1 = |k: &str| {
+        form.get(k)
+            .and_then(|v| v.first().cloned())
+            .unwrap_or_default()
+    };
     let Ok(table_id) = Uuid::parse_str(&get1("table_id")) else {
         return Ok(Redirect::to("/app/approvals?err=table").into_response());
     };
@@ -1067,7 +1128,11 @@ pub async fn bulk_trash_submit(
             urlencode("Yêu cầu đã gửi — chờ người duyệt xác nhận, bản ghi chưa bị xoá.")
         ))
         .into_response()),
-        Err(e) => Ok(Redirect::to(&format!("/app/approvals?err={}", urlencode(&format!("{e:#}")))).into_response()),
+        Err(e) => Ok(Redirect::to(&format!(
+            "/app/approvals?err={}",
+            urlencode(&format!("{e:#}"))
+        ))
+        .into_response()),
     }
 }
 
@@ -1081,7 +1146,11 @@ pub async fn device_revoke_submit(
         return Ok(crate::authz::forbidden_page());
     }
     let form = crate::web_views::parse_multi_form(&raw);
-    let get1 = |k: &str| form.get(k).and_then(|v| v.first().cloned()).unwrap_or_default();
+    let get1 = |k: &str| {
+        form.get(k)
+            .and_then(|v| v.first().cloned())
+            .unwrap_or_default()
+    };
     let Ok(device_id) = Uuid::parse_str(&get1("device_id")) else {
         return Ok(Redirect::to("/app/approvals?err=device").into_response());
     };

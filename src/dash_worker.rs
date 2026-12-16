@@ -249,6 +249,7 @@ pub fn strip_diacritics(s: &str) -> String {
 
 /// Gửi báo cáo dashboard: body multipart (thư giới thiệu + ảnh PNG) qua đúng
 /// phiên SMTP dùng chung ở dưới. Trả Err với chuỗi lỗi hiển thị được.
+#[allow(clippy::too_many_arguments)] // tham số SMTP rõ nghĩa hơn struct một lần dùng
 pub fn smtp_send(
     host: &str,
     port: u16,
@@ -407,11 +408,7 @@ pub fn smtp_session(
         .copied()
         .scan(true, |bol, b| {
             let at_bol = *bol;
-            if b == b'\n' {
-                *bol = true;
-            } else {
-                *bol = false;
-            }
+            *bol = b == b'\n';
             Some(if at_bol && b == b'.' {
                 vec![b'.', b'.']
             } else {

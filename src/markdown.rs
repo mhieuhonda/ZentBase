@@ -160,7 +160,7 @@ fn fence_marker(t: &str) -> Option<char> {
 /// (mức + 1, nội dung) nếu là tiêu đề.
 fn heading_of(t: &str) -> Option<(usize, &str)> {
     let hashes = t.chars().take_while(|c| *c == '#').count();
-    if hashes >= 1 && hashes <= 6 && t[hashes..].starts_with(' ') {
+    if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
         Some((hashes, t[hashes..].trim()))
     } else {
         None
@@ -411,8 +411,8 @@ fn find_single(bytes: &[char], from: usize) -> Option<usize> {
 fn match_link(bytes: &[char], open: usize) -> Option<(String, String, usize)> {
     let mut depth = 0;
     let mut close = None;
-    for j in open..bytes.len() {
-        match bytes[j] {
+    for (j, b) in bytes.iter().enumerate().skip(open) {
+        match b {
             '[' => depth += 1,
             ']' if depth == 1 => {
                 close = Some(j);
@@ -428,8 +428,8 @@ fn match_link(bytes: &[char], open: usize) -> Option<(String, String, usize)> {
     }
     let mut paren = 0;
     let mut end = None;
-    for j in close + 1..bytes.len() {
-        match bytes[j] {
+    for (j, b) in bytes.iter().enumerate().skip(close + 1) {
+        match b {
             '(' => paren += 1,
             ')' if paren == 1 => {
                 end = Some(j);

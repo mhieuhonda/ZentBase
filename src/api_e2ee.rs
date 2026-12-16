@@ -51,7 +51,6 @@ pub async fn e2ee_state(
 ) -> Result<Response, AppError> {
     let (enabled, backup_acked) = e2ee::user_state(&state.pool, current.user.id)
         .await?
-        .map(|(e, a)| (e, a))
         .unwrap_or((false, false));
     let devices = e2ee::devices_of(&state.pool, current.user.id).await?;
     let out: Vec<_> = devices
@@ -146,6 +145,7 @@ pub async fn device_register(
 pub struct RevokeBody {
     /// Thời điểm sau đó thiết bị không còn đọc được nội dung mới.
     #[serde(default)]
+    #[allow(dead_code)] // nhận để API không bỏ qua body, chưa lưu
     pub note: String,
 }
 
@@ -519,7 +519,6 @@ pub async fn upload_e2ee_file(
     current: CurrentUser,
     mut multipart: Multipart,
 ) -> Result<Response, AppError> {
-    use futures_util::StreamExt;
     let mut space_id: Option<Uuid> = None;
     let mut name_enc = String::new();
     let mut folder_id: Option<Uuid> = None;
@@ -593,7 +592,7 @@ pub async fn upload_e2ee_file(
                 files_quota_check(&state, current.user.id, size).await?;
                 state
                     .files
-                    .put(&tmp_key, bytes::Bytes::from(buf))
+                    .put(&tmp_key, buf)
                     .await
                     .map_err(|e| AppError(anyhow::anyhow!(e)))?;
                 crate::files::finalize_blob(&state.files, &tmp_key, &checksum)
