@@ -248,6 +248,18 @@ pub async fn rename_table(
         )
             .into_response());
     }
+    // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
+    if let Some(resp) = crate::approvals::guard_structure(
+        &state,
+        &current,
+        "table.rename",
+        table_id,
+        json!({ "name": name }),
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     data::rename_table(&state.pool, table_id, name).await?;
     // Cấu trúc đã đổi: huỷ cache schema của bảng (G10).
     state.meta.invalidate_schema(table_id);
@@ -281,6 +293,18 @@ pub async fn drop_table(
             Json(json!({ "error": "không có quyền xoá bảng" })),
         )
             .into_response());
+    }
+    // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
+    if let Some(resp) = crate::approvals::guard_structure(
+        &state,
+        &current,
+        "table.drop",
+        table_id,
+        json!({}),
+    )
+    .await?
+    {
+        return Ok(resp);
     }
     data::drop_table(&state.pool, table_id).await?;
     // Bảng đã xoá: cache schema nếu còn sẽ phục vụ dữ liệu cũ — huỷ ngay (G10).
@@ -345,6 +369,18 @@ pub async fn add_field(
         )
             .into_response());
     }
+    // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
+    if let Some(resp) = crate::approvals::guard_structure(
+        &state,
+        &current,
+        "field.add",
+        table_id,
+        serde_json::to_value(&body).unwrap_or(json!({})),
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let id = match data::add_field(&state.pool, table_id, &body).await {
         Ok(id) => id,
         Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
@@ -386,6 +422,18 @@ pub async fn remove_field(
             Json(json!({ "error": "không có quyền xoá trường" })),
         )
             .into_response());
+    }
+    // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
+    if let Some(resp) = crate::approvals::guard_structure(
+        &state,
+        &current,
+        "field.remove",
+        table_id,
+        json!({ "field_id": field_id }),
+    )
+    .await?
+    {
+        return Ok(resp);
     }
     match data::remove_field(&state.pool, table_id, field_id).await {
         Ok(()) => {
@@ -733,6 +781,54 @@ pub async fn update_record(
 }
 
 // ---------- thùng rác / khôi phục / prefs ----------
+
+#[derive(Deserialize)]
+pub struct BulkTrashBody {
+    pub ids: Vec<Uuid>,
+}
+
+/// G17 — xoá nhiều bản ghi một lệnh: dưới ngưỡng (hoặc chính sách tắt) thì
+/// chạy thẳng; đạt ngưỡng thì trả 202 kèm id yêu cầu phê duyệt, dữ liệu
+/// chưa bị đụng tới.
+pub async fn bulk_trash_records(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(table_id): Path<Uuid>,
+    Json(body): Json<BulkTrashBody>,
+) -> Result<Response, AppError> {
+    if !current.can(crate::authz::RECORD_EDIT) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "không có quyền xoá bản ghi" })),
+        )
+            .into_response());
+    }
+    if body.ids.is_empty() {
+        return Ok(bad_request("danh sách id bản ghi rỗng"));
+    }
+    match crate::approvals::bulk_trash(&state, current.user.id, table_id, &body.ids).await? {
+        crate::approvals::BulkOutcome::Executed(n) => {
+            audit_data(
+                &state,
+                Some(current.user.id),
+                "record.bulk_trashed",
+                "",
+                json!({ "table_id": table_id, "count": n, "via": "api" }),
+            )
+            .await?;
+            Ok(ok_json(json!({ "trashed": n })))
+        }
+        crate::approvals::BulkOutcome::AwaitingApproval(id) => Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "approval_id": id,
+                "status": "awaiting_approval",
+                "message": "Số bản ghi vượt ngưỡng — chờ phê duyệt, chưa xoá bản ghi nào.",
+            })),
+        )
+            .into_response()),
+    }
+}
 
 pub async fn trash_record(
     State(state): State<AppState>,

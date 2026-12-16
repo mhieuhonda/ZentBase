@@ -25,6 +25,7 @@ use crate::api_chat;
 use crate::api_e2ee;
 use crate::api_files;
 use crate::api_tokens;
+use crate::approvals;
 use crate::auth::{self};
 use crate::authz::{
     self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
@@ -34,6 +35,7 @@ use crate::comments;
 use crate::csrf;
 use crate::error::AppError;
 use crate::export;
+use crate::automation;
 use crate::i18n;
 use crate::imports;
 use crate::metrics;
@@ -118,6 +120,24 @@ pub fn router(state: AppState) -> Router {
         .route("/app/webhooks/{id}/toggle", post(webhooks::toggle_submit))
         .route("/app/webhooks/{id}/delete", post(webhooks::delete_submit))
         .route("/app/webhooks/{id}/test", post(webhooks::test_submit))
+        // G17 — rule tự động hoá theo sự kiện.
+        .route("/app/automation", get(automation::page))
+        .route("/app/automation/create", post(automation::create_submit))
+        .route("/app/automation/{id}/toggle", post(automation::toggle_submit))
+        .route("/app/automation/{id}/delete", post(automation::delete_submit))
+        // G17 — luồng phê duyệt: việc chờ tôi, chính sách, thao tác nhạy cảm.
+        .route("/app/approvals", get(approvals::page))
+        .route("/app/approvals/decide", post(approvals::decide_submit))
+        .route("/app/approvals/policy", post(approvals::policy_save_submit))
+        .route(
+            "/app/approvals/bulk-trash",
+            post(approvals::bulk_trash_submit),
+        )
+        .route(
+            "/app/approvals/device-revoke",
+            post(approvals::device_revoke_submit),
+        )
+        .route("/app/approvals/badge", get(approvals::badge))
         // G2 — quản trị thành viên và audit log, được chặn qua extractor Access<P>.
         .route("/app/admin/members", get(members_page).post(invite_submit))
         .route("/app/admin/members/role", post(role_submit))
@@ -214,6 +234,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/app/views/{view_id}/records/{record_id}/trash",
             post(web_views::trash_record),
+        )
+        // G17 — xoá nhiều bản ghi chọn trong lưới (qua phê duyệt nếu vượt ngưỡng).
+        .route(
+            "/app/views/{view_id}/records/bulk-trash",
+            post(web_views::bulk_trash_submit),
         )
         .route(
             "/app/views/{view_id}/records/{record_id}/restore",
@@ -606,6 +631,11 @@ fn api_routes(state: AppState) -> Router<AppState> {
             "/api/v1/tables/{table_id}/records/batch",
             post(api::create_records_batch),
         )
+        // G17 — xoá nhiều bản ghi (qua phê duyệt khi vượt ngưỡng).
+        .route(
+            "/api/v1/tables/{table_id}/records/bulk-trash",
+            post(api::bulk_trash_records),
+        )
         .route(
             "/api/v1/tables/{table_id}/records/{record_id}",
             get(api::get_record_api)
@@ -664,6 +694,9 @@ fn api_routes(state: AppState) -> Router<AppState> {
         .merge(webhooks::router())
         .merge(imports::router())
         .merge(export::router())
+        // G17 — rule tự động hoá + phê duyệt.
+        .merge(automation::router())
+        .merge(approvals::router())
         // G9 — Notes / Calendar / Photos.
         .merge(api_apps::router())
         // G10 — tìm kiếm toàn cục: bản ghi, tệp, ghi chú, sự kiện.

@@ -592,6 +592,56 @@ pub const ENDPOINTS: &[Ep] = &[
         tag: "webhook",
         summary: "Gửi sự kiện thử",
     },
+    // G17 — rule tự động hoá
+    Ep {
+        method: "get",
+        path: "/api/v1/automation/rules",
+        tag: "automation",
+        summary: "Danh sách rule tự động hoá",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/automation/rules",
+        tag: "automation",
+        summary: "Tạo rule theo sự kiện (điều kiện = bộ lọc dạng xem)",
+    },
+    Ep {
+        method: "delete",
+        path: "/api/v1/automation/rules/{id}",
+        tag: "automation",
+        summary: "Xoá rule",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/automation/rules/{id}/toggle",
+        tag: "automation",
+        summary: "Bật / tắt rule",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/automation/rules/{id}/runs",
+        tag: "automation",
+        summary: "Nhật ký lần chạy của rule",
+    },
+    // G17 — xoá nhiều bản ghi + phê duyệt
+    Ep {
+        method: "post",
+        path: "/api/v1/tables/{table_id}/records/bulk-trash",
+        tag: "approval",
+        summary: "Xoá nhiều bản ghi (202 khi chờ phê duyệt)",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/approvals",
+        tag: "approval",
+        summary: "Việc chờ tôi duyệt + yêu cầu tôi gửi",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/approvals/{id}/decision",
+        tag: "approval",
+        summary: "Duyệt / từ chối kèm lý do",
+    },
     // G8 — import
     Ep {
         method: "post",

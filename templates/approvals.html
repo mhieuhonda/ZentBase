@@ -1,0 +1,173 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ "Phê duyệt"|tr }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Phê duyệt"|tr }}</h1>
+    <p class="muted">{{ "Việc nhạy cảm có người duyệt thứ hai: xoá nhiều bản ghi, đổi cấu trúc bảng, thu hồi khoá thiết bị — tất cả ở một nơi."|tr }}</p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if !ok.is_empty() %}
+<p class="note">{{ ok }}</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>{{ "Việc chờ tôi"|tr }}</h2>
+    {% if pending.is_empty() %}
+    <p class="muted">{{ "Không có việc gì chờ bạn duyệt."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Yêu cầu"|tr }}</th><th>{{ "Người gửi"|tr }}</th><th>{{ "Hạn"|tr }}</th><th>{{ "Quyết định"|tr }}</th></tr>
+            </thead>
+            <tbody>
+                {% for a in pending %}
+                <tr>
+                    <td>
+                        <span class="badge">{{ a.kind_label }}</span> {{ a.summary }}<br>
+                        <span class="muted">{{ a.created }}</span>
+                        {% if a.transferred %}<span class="badge" title="{{ "Đã chuyển từ người duyệt chính vì vắng mặt hoặc hết hạn"|tr }}">{{ "đã ủy quyền"|tr }}</span>{% endif %}
+                        {% if !a.link.is_empty() %}· <a class="linklike" href="{{ a.link }}">{{ "xem bảng"|tr }}</a>{% endif %}
+                    </td>
+                    <td>{{ a.requester }}</td>
+                    <td>{{ a.expires }}</td>
+                    <td>
+                        <form method="post" action="/app/approvals/decide" class="form">
+                            <input type="hidden" name="id" value="{{ a.id }}">
+                            <input type="text" name="note" maxlength="500" placeholder="{{ "Lý do (tuỳ chọn)"|tr }}">
+                            <div class="row-actions">
+                                <button type="submit" name="decision" value="approve" class="btn-primary">{{ "Duyệt"|tr }}</button>
+                                <button type="submit" name="decision" value="reject" class="btn-danger">{{ "Từ chối"|tr }}</button>
+                            </div>
+                        {% include "csrf_field.html" %}</form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Yêu cầu của tôi"|tr }}</h2>
+    {% if mine.is_empty() %}
+    <p class="muted">{{ "Bạn chưa gửi yêu cầu nào cần phê duyệt."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Thời điểm"|tr }}</th><th>{{ "Yêu cầu"|tr }}</th><th>{{ "Người duyệt"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Kết quả"|tr }}</th></tr>
+            </thead>
+            <tbody>
+                {% for a in mine %}
+                <tr>
+                    <td>{{ a.created }}</td>
+                    <td><span class="badge">{{ a.kind_label }}</span> {{ a.summary }}</td>
+                    <td>{{ a.assigned_name }}{% if a.transferred %} <span class="badge" title="{{ "Chuyển từ người duyệt chính"|tr }}">{{ "dự phòng"|tr }}</span>{% endif %}</td>
+                    <td>
+                        {% if a.status == "pending" %}
+                        <span class="badge badge-accent">{{ "đang chờ"|tr }}</span>
+                        {% else if a.status == "executed" %}
+                        <span class="badge badge-accent">{{ "đã thực thi"|tr }}</span>
+                        {% else if a.status == "rejected" %}
+                        <span class="badge">{{ "bị từ chối"|tr }}</span>
+                        {% else if a.status == "expired" %}
+                        <span class="badge">{{ "hết hạn"|tr }}</span>
+                        {% else %}
+                        <span class="badge">{{ "thất bại"|tr }}</span>
+                        {% endif %}
+                    </td>
+                    <td class="muted">
+                        {% if !a.decided_by.is_empty() %}{{ a.decided_by }}: {% endif %}{% if !a.note.is_empty() %}{{ a.note }}{% endif %}
+                        {% if !a.error.is_empty() %}· {{ a.error }}{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+
+{% if can_manage %}
+<section class="card pad">
+    <h2>{{ "Chính sách phê duyệt"|tr }}</h2>
+    <p class="muted">{{ "Bật cho loại nào thì thao tác thuộc loại đó phải chờ người duyệt; tắt hoặc chưa cấu hình thì chạy thẳng như trước."|tr }}</p>
+    {% for p in policies %}
+    <form method="post" action="/app/approvals/policy" class="form config-form">
+        <h3>{{ p.kind_label }} <code>{{ p.kind }}</code></h3>
+        <label class="check-row"><input type="checkbox" name="is_enabled" value="1" {% if p.is_enabled %}checked{% endif %} {% if !p.configured %}disabled{% endif %}> {{ "Yêu cầu phê duyệt"|tr }}</label>
+        <div class="row-form">
+            <label>{{ "Người duyệt"|tr }}
+                <select name="approver_id" required>
+                    <option value="">—</option>
+                    {% for u in users %}<option value="{{ u.0 }}" {% if p.approver_id == u.0 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>{{ "Người dự phòng"|tr }}
+                <select name="delegate_id">
+                    <option value="">{{ "— không có —"|tr }}</option>
+                    {% for u in users %}<option value="{{ u.0 }}" {% if p.delegate_id == u.0 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+                </select>
+            </label>
+        </div>
+        <div class="row-form">
+            {% if p.kind == "records.bulk_trash" %}
+            <label>{{ "Ngưỡng số bản ghi"|tr }}
+                <input type="number" name="threshold" min="1" max="100000" value="{{ p.threshold }}" required>
+            </label>
+            {% else %}
+            <input type="hidden" name="threshold" value="1">
+            {% endif %}
+            <label>{{ "Thời hạn một lượt duyệt (giờ)"|tr }}
+                <input type="number" name="ttl_hours" min="1" max="720" value="{{ p.ttl_hours }}" required>
+            </label>
+            <label>{{ "Vắng mặt đến (UTC, để trống nếu có mặt)"|tr }}
+                <input type="datetime-local" name="away_until" value="{{ p.away_until }}">
+            </label>
+        </div>
+        <p class="hint muted">{{ "Người duyệt vắng mặt thì yêu cầu mới chuyển thẳng cho người dự phòng; hết hạn chưa duyệt thì tự chuyển người dự phòng đúng một lần."|tr }}</p>
+        <input type="hidden" name="kind" value="{{ p.kind }}">
+        <button type="submit" class="btn-primary">{{ "Lưu chính sách"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+    {% endfor %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Gửi yêu cầu thao tác nhạy cảm"|tr }}</h2>
+    <form method="post" action="/app/approvals/bulk-trash" class="form config-form"
+          data-confirm="{{ "Chạy xoá nhiều bản ghi?"|tr }}" x-data="zbConfirm" @submit="guard">
+        <h3>{{ "Xoá nhiều bản ghi"|tr }}</h3>
+        <label>{{ "Bảng"|tr }}
+            <select name="table_id" required>
+                <option value="">—</option>
+                {% for t in tables %}<option value="{{ t.0 }}">{{ t.1 }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>{{ "Danh sách id bản ghi (phân tách dấu phẩy hoặc xuống dòng)"|tr }}
+            <textarea name="ids" rows="3" required placeholder="…"></textarea>
+        </label>
+        <p class="hint muted">{{ "Dưới ngưỡng cấu hình thì xoá thẳng vào thùng rác; đạt ngưỡng thì chờ phê duyệt — chưa đụng bản ghi nào."|tr }}</p>
+        <button type="submit" class="btn-danger">{{ "Gửi"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+
+    <form method="post" action="/app/approvals/device-revoke" class="form config-form">
+        <h3>{{ "Thu hồi khoá thiết bị của người khác"|tr }}</h3>
+        <label>{{ "Thiết bị"|tr }}
+            <select name="device_id" required>
+                <option value="">—</option>
+                {% for d in devices %}<option value="{{ d.0 }}">{{ d.1 }}</option>{% endfor %}
+            </select>
+        </label>
+        <p class="hint muted">{{ "Thiết bị của chính bạn thu hồi trực tiếp trên trang Khóa. Thiết bị của người khác luôn cần phê duyệt."|tr }}</p>
+        <button type="submit" class="btn-danger">{{ "Gửi yêu cầu"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+</section>
+{% endif %}
+{% endblock %}

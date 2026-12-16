@@ -4,10 +4,29 @@
 {% if v.grid_frag.g.rows.is_empty() %}
 <p class="muted">{% if v.trashed %}Thùng rác trống.{% else %}Chưa có bản ghi nào khớp bộ lọc.{% endif %}</p>
 {% endif %}
+{# G17 — chọn nhiều bản ghi để xoá hàng loạt (qua phê duyệt khi vượt ngưỡng).
+   Checkbox nằm trong bảng nhưng gắn form qua attribute form="zb-bulk-form"
+   để vẫn hoạt động sau khi tải thêm bản ghi bằng HTMX. #}
+{% if v.grid_frag.can_edit && !v.grid_frag.trashed && !v.grid_frag.read_only %}
+<div class="grid-wrap zb-bulk-scope" x-data="zbBulk" @change="sync">
+<form method="post" id="zb-bulk-form"
+      action="/app/views/{{ v.grid_frag.view_id }}/records/bulk-trash"
+      data-confirm="{{ "Xoá các bản ghi đang chọn? Vượt ngưỡng sẽ chờ phê duyệt."|tr }}"
+      @submit="submitBulk">
+    <input type="hidden" name="ids" value="">
+    <div class="bulk-bar" x-show="n > 0" x-cloak>
+        <span x-text="n"></span>&nbsp;{{ "bản ghi được chọn"|tr }}
+        <button type="submit" class="btn-danger">{{ "Xoá đã chọn"|tr }}</button>
+    </div>
+    <input type="hidden" name="zb_csrf" value="{{ v.grid_frag.csrf }}">
+</form>
+{% else %}
 <div class="grid-wrap">
+{% endif %}
     <table class="table grid-table {% if v.grid_frag.g.row_height == "compact" %}row-compact{% endif %}{% if v.grid_frag.g.row_height == "tall" %}row-tall{% endif %}">
         <thead>
             <tr>
+                {% if v.grid_frag.can_edit && !v.grid_frag.trashed && !v.grid_frag.read_only %}<th class="cell-bulk"></th>{% endif %}
                 {% for f in v.grid_frag.g.fields %}<th {% if f.width > 0 %}style="width:{{ f.width }}px"{% endif %}>{{ f.name }}</th>{% endfor %}
                 {% if !v.read_only %}<th></th>{% endif %}
             </tr>

@@ -8,6 +8,7 @@ mod api_e2ee;
 mod api_files;
 mod api_tokens;
 mod apps;
+mod approvals;
 mod auth;
 mod authz;
 mod cache;
@@ -24,6 +25,7 @@ mod data;
 mod e2ee;
 mod error;
 mod export;
+mod automation;
 mod fields;
 mod files;
 mod i18n;
@@ -128,6 +130,9 @@ async fn main() -> anyhow::Result<()> {
     // G16: worker tổng hợp tính sẵn cho bảng lớn + gửi báo cáo định kỳ.
     tokio::spawn(dash_worker::aggregate_loop(state.clone()));
     tokio::spawn(dash_worker::report_loop(state.clone()));
+    // G17: worker chạy rule tự động hoá + worker xử lý phê duyệt hết hạn.
+    tokio::spawn(automation::automation_loop(state.clone()));
+    tokio::spawn(approvals::expiry_loop(state.clone()));
     // G11: dọn bảng hash rate limit mỗi 10 phút — khoá IP / phiên cũ không ở lại.
     {
         let limiter = state.rate_limiter.clone();

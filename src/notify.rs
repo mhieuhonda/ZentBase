@@ -1,8 +1,10 @@
 //! G8 — điểm phát sự kiện tập trung: một thay đổi dữ liệu đẩy cả kênh realtime
-//! (SSE của G7) lẫn hàng đợi webhook, để handler nghiệp vụ chỉ gọi một chỗ.
+//! (SSE của G7), hàng đợi webhook lẫn hàng đợi rule G17, để handler nghiệp
+//! vụ chỉ gọi một chỗ.
 //!
 //! Sự kiện webhook đi qua bảng outbox `webhook_deliveries`; việc giao hàng
-//! thật (HTTP + HMAC + retry) thuộc về worker của `webhooks.rs`.
+//! thật (HTTP + HMAC + retry) thuộc về worker của `webhooks.rs`. Rule G17 đi
+//! qua `automation_runs` và worker của `automation.rs`.
 
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -10,8 +12,8 @@ use uuid::Uuid;
 use crate::data;
 use crate::state::AppState;
 
-/// Một bản ghi vừa thay đổi: đẩy realtime và xếp hàng webhook cho mọi
-/// webhook đăng ký sự kiện `record.<kind>` của bảng này.
+/// Một bản ghi vừa thay đổi: đẩy realtime và xếp hàng webhook + rule cho mọi
+/// đăng ký sự kiện `record.<kind>` của bảng này.
 pub async fn record_changed(
     state: &AppState,
     table_id: Uuid,
@@ -25,7 +27,9 @@ pub async fn record_changed(
         .publish_record(table_id, kind, Some(record_id), actor_id, actor);
 
     let payload = record_payload(state, table_id, record_id, kind, actor).await;
-    crate::webhooks::enqueue_for_table(state, table_id, &format!("record.{kind}"), payload).await;
+    let event = format!("record.{kind}");
+    crate::webhooks::enqueue_for_table(state, table_id, &event, payload.clone()).await;
+    crate::automation::enqueue_record(state, table_id, &event, record_id, payload).await;
 }
 
 /// Cấu trúc bảng đổi: đẩy realtime + webhook `structure.<kind>`.
@@ -59,7 +63,8 @@ pub async fn file_uploaded(state: &AppState, owner: Uuid, file_id: Uuid, name: &
         "owner_id": owner,
         "at": chrono::Utc::now().to_rfc3339(),
     });
-    crate::webhooks::enqueue_for_owner(state, owner, "file.uploaded", payload).await;
+    crate::webhooks::enqueue_for_owner(state, owner, "file.uploaded", payload.clone()).await;
+    crate::automation::enqueue_for_owner(state, owner, payload).await;
 }
 
 /// Payload đầy đủ của sự kiện bản ghi: kèm dữ liệu mới nhất để người nhận

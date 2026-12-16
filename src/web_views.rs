@@ -745,7 +745,8 @@ async fn build_grid(
     Ok(crate::templates::GridFrag {
         csrf: csrf.to_owned(),
         g: GridCtx {
-            col_span: fields.len() + 1,
+            // +1 cột hành động, +1 cột chọn hàng loạt (G17) khi chỉnh sửa được.
+            col_span: fields.len() + 1 + usize::from(can_edit && !trashed),
             fields,
             rows,
             row_height: if prefs.row_height.is_empty() {
@@ -1984,8 +1985,8 @@ pub async fn record_panel_get(
 /// Form HTML gửi mỗi tên một hoặc nhiều giá trị (checkbox attachment lặp
 /// tên). Đọc qua RawForm rồi gộp tay: serde_urlencoded không dựng được Vec từ
 /// một giá trị duy nhất, nên Form<HashMap<String, Vec<String>>> vỡ với mọi
-/// form một-giá-trị của trình duyệt.
-fn parse_multi_form(raw: &axum::body::Bytes) -> HashMap<String, Vec<String>> {
+/// form một-giá-trị của trình duyệt. G17 (automation) dùng lại cho form rule.
+pub fn parse_multi_form(raw: &axum::body::Bytes) -> HashMap<String, Vec<String>> {
     form_urlencoded::parse(raw.as_ref())
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .fold(HashMap::new(), |mut acc, (k, v)| {
@@ -2435,6 +2436,49 @@ pub async fn trash_record(
     )
     .await;
     Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response())
+}
+
+/// G17 — xoá nhiều bản ghi chọn trong lưới: dưới ngưỡng thì chạy thẳng, đạt
+/// ngưỡng thì dựng yêu cầu phê duyệt (dữ liệu chưa đụng tới).
+pub async fn bulk_trash_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(view_id): Path<Uuid>,
+    axum::extract::RawForm(raw): axum::extract::RawForm,
+) -> Result<Response, AppError> {
+    if !current.can(authz::RECORD_EDIT) {
+        return Ok(authz::forbidden_page());
+    }
+    let Some(view) = views::load_view(&state.pool, view_id).await? else {
+        return Ok(not_found_page());
+    };
+    let form = parse_multi_form(&raw);
+    let ids: Vec<Uuid> = form
+        .get("ids")
+        .and_then(|v| v.first())
+        .map(|s| s.split(',').filter_map(|p| Uuid::parse_str(p.trim()).ok()).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response());
+    }
+    match crate::approvals::bulk_trash(&state, current.user.id, view.table_id, &ids).await? {
+        crate::approvals::BulkOutcome::Executed(n) => {
+            audit(
+                &state.pool,
+                Some(current.user.id),
+                "record.bulk_trashed",
+                "",
+                json!({ "table_id": view.table_id, "count": n, "via": "view" }),
+                None,
+            )
+            .await?;
+            Ok(Redirect::to(&format!("/app/views/{view_id}?ok=bulk")).into_response())
+        }
+        crate::approvals::BulkOutcome::AwaitingApproval(_) => Ok(Redirect::to(&format!(
+            "/app/views/{view_id}?ok=pending_approval"
+        ))
+        .into_response()),
+    }
 }
 
 pub async fn restore_record(

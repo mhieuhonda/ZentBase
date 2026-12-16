@@ -754,6 +754,23 @@ pub async fn send_message(
         .await?;
     }
 
+    // G17 — rule theo mention trong chat: payload chỉ mang room / tác giả /
+    // người được nhắc, không có nội dung (phòng riêng tư là ciphertext).
+    crate::automation::enqueue_mention(
+        state,
+        serde_json::json!({
+            "event": "chat.mention",
+            "room_id": room.id,
+            "author_id": author,
+            "author": author_name,
+            "mentioned": mention_ids,
+            "link": link,
+            "e2ee": enc,
+            "at": created_at.to_rfc3339(),
+        }),
+    )
+    .await;
+
     state
         .hub
         .publish_chat(room.id, "created", id, author, author_name);

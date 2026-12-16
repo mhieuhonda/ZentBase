@@ -1,0 +1,254 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ "Tự động hoá"|tr }} · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Tự động hoá"|tr }}</h1>
+    <p class="muted">{{ "Việc lặp lại do rule lo: sự kiện → điều kiện lọc quen thuộc → hành động, chạy trên worker với retry và nhật ký từng lần chạy."|tr }}</p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>{{ "Tạo rule"|tr }}</h2>
+    <form method="get" action="/app/automation" class="form">
+        <label>{{ "Tên"|tr }}
+            <input type="text" name="name" maxlength="60" required value="{{ form.name }}" placeholder="{{ "Đơn hàng mới → báo nhóm vận hành"|tr }}">
+        </label>
+        <div class="row-form">
+            <label>{{ "Sự kiện kích hoạt"|tr }}
+                <select name="event" hx-get="/app/automation" hx-include="closest form" hx-target="body" hx-swap="outerHTML" hx-trigger="change">
+                    <option value="record.created" {% if form.event == "record.created" %}selected{% endif %}>record.created</option>
+                    <option value="record.updated" {% if form.event == "record.updated" %}selected{% endif %}>record.updated</option>
+                    <option value="record.trashed" {% if form.event == "record.trashed" %}selected{% endif %}>record.trashed</option>
+                    <option value="record.restored" {% if form.event == "record.restored" %}selected{% endif %}>record.restored</option>
+                    <option value="file.uploaded" {% if form.event == "file.uploaded" %}selected{% endif %}>file.uploaded</option>
+                    <option value="chat.mention" {% if form.event == "chat.mention" %}selected{% endif %}>chat.mention</option>
+                </select>
+            </label>
+            {% if form.record_event %}
+            <label>{{ "Bảng"|tr }}
+                <select name="table_id" hx-get="/app/automation" hx-include="closest form" hx-target="body" hx-swap="outerHTML" hx-trigger="change">
+                    <option value="">{{ "— chọn bảng —"|tr }}</option>
+                    {% for t in form.tables %}<option value="{{ t.0 }}" {% if form.table_id == t.0 %}selected{% endif %}>{{ t.1 }}</option>{% endfor %}
+                </select>
+            </label>
+            {% endif %}
+        </div>
+
+        {% if form.record_event %}
+        <h3>{{ "Điều kiện — bộ lọc quen thuộc của dạng xem, bỏ trống = mọi bản ghi"|tr }}</h3>
+        <p class="hint muted">{{ "Chỉ bản ghi khớp mọi điều kiện mới kích hoạt rule."|tr }}</p>
+        <div class="table-wrap">
+            <table class="table">
+                <thead><tr><th>{{ "Trường"|tr }}</th><th>{{ "Điều kiện"|tr }}</th><th>{{ "Giá trị"|tr }}</th></tr></thead>
+                <tbody>
+                    {% for r in form.cond_rows %}
+                    <tr>
+                        <td>
+                            <select name="c{{ loop.index0 }}_field"
+                                    hx-get="/app/automation" hx-include="closest form" hx-target="body" hx-swap="outerHTML" hx-trigger="change">
+                                <option value="">{{ "— mọi bản ghi —"|tr }}</option>
+                                {% for o in r.field_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                            </select>
+                        </td>
+                        <td>
+                            <select name="c{{ loop.index0 }}_op">
+                                {% for o in r.ops %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                            </select>
+                        </td>
+                        <td>
+                            {% if r.needs_value %}
+                            {% if r.value_is_user %}
+                            <select name="c{{ loop.index0 }}_value">
+                                <option value="">—</option>
+                                {% for u in r.user_options %}<option value="{{ u.0 }}" {% if u.2 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+                            </select>
+                            {% else if r.input_kind == "select" || r.input_kind == "multi" %}
+                            <select name="c{{ loop.index0 }}_value">
+                                <option value="">—</option>
+                                {% for o in r.options %}<option value="{{ o.0 }}" {% if o.1 %}selected{% endif %}>{{ o.0 }}</option>{% endfor %}
+                            </select>
+                            {% else if r.input_kind == "date" %}
+                            <input type="date" name="c{{ loop.index0 }}_value" value="{{ r.value }}">
+                            {% else if r.input_kind == "number" || r.input_kind == "decimal" %}
+                            <input type="number" step="any" name="c{{ loop.index0 }}_value" value="{{ r.value }}">
+                            {% else %}
+                            <input type="text" name="c{{ loop.index0 }}_value" value="{{ r.value }}">
+                            {% endif %}
+                            {% else %}
+                            <span class="muted">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+
+        <h3>{{ "Hành động — chạy theo thứ tự, lỗi thì thử lại theo lịch 15 giây → 1 phút → 5 phút → 15 phút → 1 giờ"|tr }}</h3>
+        {% for a in form.action_rows %}
+        {% set ai = loop.index0 %}
+        <fieldset class="config-form" x-data="zbRuleAction('{{ a.kind }}')">
+            <legend>{{ "Hành động"|tr }} #{{ loop.index }}</legend>
+            <label>{{ "Loại"|tr }}
+                <select name="a{{ ai }}_type" x-model="type">
+                    <option value="notify" {% if a.kind == "notify" %}selected{% endif %}>{{ "Gửi thông báo"|tr }}</option>
+                    <option value="email" {% if a.kind == "email" %}selected{% endif %}>{{ "Gửi email"|tr }}</option>
+                    <option value="webhook" {% if a.kind == "webhook" %}selected{% endif %}>{{ "Gọi webhook"|tr }}</option>
+                    <option value="update_field" {% if a.kind == "update_field" %}selected{% endif %}>{{ "Cập nhật trường"|tr }}</option>
+                    <option value="create_record" {% if a.kind == "create_record" %}selected{% endif %}>{{ "Tạo bản ghi"|tr }}</option>
+                </select>
+            </label>
+            <div x-show="type === 'notify'">
+                <fieldset class="form-picks">
+                    <legend>{{ "Người nhận"|tr }}</legend>
+                    {% for u in a.users %}
+                    <label class="check-row"><input type="checkbox" name="a{{ ai }}_users" value="{{ u.0 }}" {% if u.2 %}checked{% endif %}> {{ u.1 }}</label>
+                    {% endfor %}
+                </fieldset>
+                <label>{{ "Nội dung"|tr }}
+                    <input type="text" name="a{{ ai }}_message" maxlength="500" value="{{ a.message }}" placeholder="{{ "Có đơn hàng mới cần xử lý"|tr }}">
+                </label>
+            </div>
+            <div x-show="type === 'email'" x-cloak>
+                <label>{{ "Người nhận (email, phân tách dấu phẩy)"|tr }}
+                    <input type="text" name="a{{ ai }}_to" maxlength="500" value="{{ a.to }}" placeholder="vanhanh@congty.vn, kho@congty.vn">
+                </label>
+                <label>{{ "Chủ đề"|tr }}
+                    <input type="text" name="a{{ ai }}_subject" maxlength="120" value="{{ a.subject }}">
+                </label>
+                <label>{{ "Nội dung"|tr }}
+                    <textarea name="a{{ ai }}_message" rows="3" maxlength="2000">{{ a.message }}</textarea>
+                </label>
+            </div>
+            <div x-show="type === 'webhook'" x-cloak>
+                <label>{{ "URL nhận sự kiện"|tr }}
+                    <input type="url" name="a{{ ai }}_url" maxlength="500" value="{{ a.url }}" placeholder="https://example.com/hook">
+                </label>
+            </div>
+            <div x-show="type === 'update_field'" x-cloak>
+                {% if !a.field_options.is_empty() %}
+                <label>{{ "Trường cần đổi trên bản ghi gây sự kiện"|tr }}
+                    <select name="a{{ ai }}_field">
+                        <option value="">—</option>
+                        {% for o in a.field_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>{{ "Giá trị mới"|tr }}
+                    <input type="text" name="a{{ ai }}_value" value="{{ a.value }}" placeholder="{{ "đúng kiểu của trường (số, ngày YYYY-MM-DD, lựa chọn…)"|tr }}">
+                </label>
+                {% else %}
+                <p class="muted">{{ "Chọn bảng có bản ghi trước đã."|tr }}</p>
+                {% endif %}
+            </div>
+            <div x-show="type === 'create_record'" x-cloak>
+                <label>{{ "Bảng đích"|tr }}
+                    <select name="a{{ ai }}_table">
+                        <option value="">—</option>
+                        {% for o in a.table_options %}<option value="{{ o.0 }}" {% if o.2 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>{{ "Dữ liệu bản ghi (JSON theo khoá trường)"|tr }}
+                    <textarea name="a{{ ai }}_data" rows="3" placeholder='{"trang_thai": "can_xu_ly"}'>{{ a.record_data }}</textarea>
+                </label>
+            </div>
+        </fieldset>
+        {% endfor %}
+
+        <p><button type="submit" formmethod="post" formaction="/app/automation/create" class="btn-primary">{{ "Tạo rule"|tr }}</button></p>
+    </form>
+</section>
+
+<section class="card pad">
+    <h2>{{ "Rule của bạn"|tr }}</h2>
+    {% if rules.is_empty() %}
+    <p class="muted">{{ "Chưa có rule nào."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Tên"|tr }}</th><th>{{ "Sự kiện"|tr }}</th><th>{{ "Điều kiện"|tr }}</th><th>{{ "Hành động"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Chạy"|tr }}</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for r in rules %}
+                <tr>
+                    <td>{{ r.name }}</td>
+                    <td>{{ r.event_label }}{% if r.scope == "một bảng" %} <span class="badge">{{ r.scope }}</span>{% endif %}</td>
+                    <td>
+                        {% if r.conditions.is_empty() %}
+                        <span class="muted">{{ "mọi bản ghi"|tr }}</span>
+                        {% else %}
+                        {% for c in r.conditions %}<span class="chip">{{ c }}</span>{% endfor %}
+                        {% endif %}
+                    </td>
+                    <td>{% for l in r.action_labels %}<span class="chip">{{ l }}</span>{% endfor %}</td>
+                    <td>
+                        {% if r.is_active %}
+                        <span class="badge badge-accent">{{ "Đang chạy"|tr }}</span>
+                        {% else %}
+                        <span class="badge" title="{{ r.disabled_note }}">{{ "Tắt tạm"|tr }}</span>
+                        {% endif %}
+                        {% if r.consecutive_failures > 0 %} <span class="badge" title="{{ "Số lần chạy chết liền nhau chưa được xoá"|tr }}">{{ r.consecutive_failures }} chết</span>{% endif %}
+                    </td>
+                    <td>{{ r.run_count }} · {{ r.last_run }}</td>
+                    <td class="row-actions">
+                        <form method="post" action="/app/automation/{{ r.id }}/toggle" class="inline-form">
+                            <button type="submit" class="linklike">{% if r.is_active %}{{ "Tắt"|tr }}{% else %}{{ "Bật"|tr }}{% endif %}</button>
+                        {% include "csrf_field.html" %}</form>
+                        <form method="post" action="/app/automation/{{ r.id }}/delete" class="inline-form"
+                              data-confirm="{{ "Xoá rule này?"|tr }}" x-data="zbConfirm" @submit="guard">
+                            <button type="submit" class="linklike danger">{{ "Xoá"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="hint muted">{{ "Rule chết liên tiếp 5 lần chạy sẽ tự tắt tạm; hệ thống gửi thông báo để bạn biết. Hai rule móc nhau bị chặn bằng giới hạn độ sâu chuỗi."|tr }}</p>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Nhật ký lần chạy gần đây"|tr }}</h2>
+    {% if runs.is_empty() %}
+    <p class="muted">{{ "Chưa có lần chạy nào."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Thời điểm"|tr }}</th><th>{{ "Rule"|tr }}</th><th>{{ "Sự kiện"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Chi tiết"|tr }}</th></tr>
+            </thead>
+            <tbody>
+                {% for r in runs %}
+                <tr>
+                    <td>{{ r.created }}</td>
+                    <td>{{ r.rule_name }}</td>
+                    <td>{{ r.event_label }}</td>
+                    <td>
+                        {% if r.status == "done" %}
+                        <span class="badge badge-accent">{{ "xong"|tr }}</span>
+                        {% else if r.status == "skipped" %}
+                        <span class="badge">{{ "bỏ qua"|tr }}</span>
+                        {% else if r.status == "dead" %}
+                        <span class="badge">{{ "chết"|tr }}</span>
+                        {% else %}
+                        <span class="badge">{{ "đang chờ"|tr }}</span>
+                        {% endif %}
+                        {% if r.depth > 0 %} <span class="badge" title="{{ "Chuỗi rule → rule"|tr }}">d{{ r.depth }}</span>{% endif %}
+                        {% if r.attempts > 1 %} <span class="badge" title="{{ "Số lần thử của lần chạy này"|tr }}">thử {{ r.attempts }}</span>{% endif %}
+                    </td>
+                    <td class="muted">{{ r.detail }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

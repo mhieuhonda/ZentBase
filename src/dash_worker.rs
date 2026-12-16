@@ -242,13 +242,13 @@ fn wrap76(s: &str) -> String {
     out
 }
 
-fn strip_diacritics(s: &str) -> String {
+pub fn strip_diacritics(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     s.nfd().filter(|c| c.is_ascii()).collect()
 }
 
-/// Một phiên SMTP plaintext: EHLO → (AUTH PLAIN) → MAIL/RCTP/DATA → QUIT.
-/// Trả Err với chuỗi lỗi hiển thị được trong `last_error`.
+/// Gửi báo cáo dashboard: body multipart (thư giới thiệu + ảnh PNG) qua đúng
+/// phiên SMTP dùng chung ở dưới. Trả Err với chuỗi lỗi hiển thị được.
 pub fn smtp_send(
     host: &str,
     port: u16,
@@ -259,6 +259,48 @@ pub fn smtp_send(
     subject: &str,
     dash_name: &str,
     png: &[u8],
+) -> Result<(), String> {
+    let boundary = "zb16-report";
+    let subject_ascii = strip_diacritics(subject);
+    let date = Utc::now().to_rfc2822();
+    let mut body = String::new();
+    body.push_str(&format!("From: ZentBase <{from}>\r\n"));
+    body.push_str(&format!("To: {}\r\n", to.join(", ")));
+    body.push_str(&format!("Subject: {subject_ascii}\r\n"));
+    body.push_str(&format!("Date: {date}\r\n"));
+    body.push_str("MIME-Version: 1.0\r\n");
+    body.push_str(&format!(
+        "Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
+    ));
+    body.push_str(&format!(
+        "--{boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+    ));
+    body.push_str(&format!(
+        "Báo cáo dashboard \"{dash_name}\" với số liệu tại thời điểm gửi ({date}).\r\n\
+         Ảnh đính kèm là toàn bộ widget ở thời điểm đó.\r\n\
+         Bảng riêng tư (E2EE) không kèm số liệu ở server.\r\n\r\n"
+    ));
+    body.push_str(&format!(
+        "--{boundary}\r\nContent-Type: image/png; name=\"dashboard.png\"\r\n"
+    ));
+    body.push_str("Content-Transfer-Encoding: base64\r\n");
+    body.push_str("Content-Disposition: attachment; filename=\"dashboard.png\"\r\n\r\n");
+    body.push_str(&wrap76(&b64(png)));
+    body.push_str(&format!("\r\n\r\n--{boundary}--\r\n"));
+    smtp_session(host, port, user, pass, from, to, &body)
+}
+
+/// Một phiên SMTP plaintext: EHLO → (AUTH PLAIN) → MAIL/RCTP/DATA → QUIT.
+/// G17 dùng chung cho thư báo cáo và thư của hành động rule; `body` là nội
+/// dung DATA đã dựng sẵn (header + thân thư).
+pub fn smtp_session(
+    host: &str,
+    port: u16,
+    user: &str,
+    pass: &str,
+    from: &str,
+    to: &[String],
+    body: &str,
 ) -> Result<(), String> {
     if host.is_empty() {
         return Err("SMTP chưa cấu hình (ZB_SMTP_HOST trống)".into());
@@ -357,33 +399,6 @@ pub fn smtp_send(
     if d != 354 {
         return Err(format!("DATA mã {d}"));
     }
-    let boundary = "zb16-report";
-    let subject_ascii = strip_diacritics(subject);
-    let date = Utc::now().to_rfc2822();
-    let mut body = String::new();
-    body.push_str(&format!("From: ZentBase <{from}>\r\n"));
-    body.push_str(&format!("To: {}\r\n", to.join(", ")));
-    body.push_str(&format!("Subject: {subject_ascii}\r\n"));
-    body.push_str(&format!("Date: {date}\r\n"));
-    body.push_str("MIME-Version: 1.0\r\n");
-    body.push_str(&format!(
-        "Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
-    ));
-    body.push_str(&format!(
-        "--{boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
-    ));
-    body.push_str(&format!(
-        "Báo cáo dashboard \"{dash_name}\" với số liệu tại thời điểm gửi ({date}).\r\n\
-         Ảnh đính kèm là toàn bộ widget ở thời điểm đó.\r\n\
-         Bảng riêng tư (E2EE) không kèm số liệu ở server.\r\n\r\n"
-    ));
-    body.push_str(&format!(
-        "--{boundary}\r\nContent-Type: image/png; name=\"dashboard.png\"\r\n"
-    ));
-    body.push_str("Content-Transfer-Encoding: base64\r\n");
-    body.push_str("Content-Disposition: attachment; filename=\"dashboard.png\"\r\n\r\n");
-    body.push_str(&wrap76(&b64(png)));
-    body.push_str(&format!("\r\n\r\n--{boundary}--\r\n"));
     // SMTP dot-stuffing: dòng bắt đầu bằng '.' phải nhân đôi thành '..' để
     // server không nhầm là kết thúc DATA (base64 có thể rơi đúng chỗ đó).
     let stuffed: Vec<u8> = body

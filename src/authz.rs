@@ -417,6 +417,18 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("dashboard.exported", "Xuất dashboard"),
     ("dashboard.report_created", "Tạo báo cáo định kỳ"),
     ("dashboard.report_removed", "Xoá báo cáo định kỳ"),
+    ("rule.created", "Tạo rule tự động hoá"),
+    ("rule.deleted", "Xoá rule tự động hoá"),
+    ("rule.auto_disabled", "Tự tắt rule lỗi liên tiếp"),
+    ("record.bulk_trashed", "Xoá nhiều bản ghi"),
+    ("approval.requested", "Gửi yêu cầu phê duyệt"),
+    ("approval.approved", "Duyệt yêu cầu"),
+    ("approval.rejected", "Từ chối yêu cầu"),
+    ("approval.executed", "Thực thi sau phê duyệt"),
+    ("approval.failed", "Thực thi sau duyệt thất bại"),
+    ("approval.delegated", "Chuyển người duyệt dự phòng"),
+    ("approval.expired", "Hết hạn phê duyệt"),
+    ("approval.policy_saved", "Lưu chính sách phê duyệt"),
 ];
 
 #[cfg(test)]

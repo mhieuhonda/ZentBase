@@ -103,6 +103,143 @@ pub struct WebhookView {
     pub disabled_note: String,
 }
 
+// ---------- G17 — tự động hoá & phê duyệt ----------
+
+/// Trang rule tự động hoá (G17).
+#[derive(Template)]
+#[template(path = "automation.html")]
+pub struct AutomationTemplate {
+    pub user: UserView,
+    pub rules: Vec<RuleView>,
+    pub runs: Vec<RuleRunView>,
+    pub form: RuleFormView,
+    pub error: String,
+}
+
+/// Một rule trong danh sách.
+pub struct RuleView {
+    pub id: String,
+    pub name: String,
+    pub event_label: String,
+    /// "một bảng" / "toàn hệ thống".
+    pub scope: String,
+    /// Tóm tắt điều kiện lọc dạng người đọc được.
+    pub conditions: Vec<String>,
+    pub action_labels: Vec<String>,
+    pub is_active: bool,
+    /// Ghi chú thời điểm bị tắt tạm, rỗng nếu đang chạy.
+    pub disabled_note: String,
+    pub run_count: i64,
+    pub consecutive_failures: i32,
+    pub last_run: String,
+}
+
+/// Một dòng nhật ký lần chạy rule.
+pub struct RuleRunView {
+    pub rule_name: String,
+    pub event_label: String,
+    /// done / skipped / dead / pending.
+    pub status: String,
+    /// Lý do bỏ qua hoặc lỗi cuối (rỗng nếu xong).
+    pub detail: String,
+    pub depth: i32,
+    pub attempts: i32,
+    pub created: String,
+}
+
+/// Trạng thái biểu mẫu tạo rule (để vẽ lại nguyên trạng qua hx-get).
+pub struct RuleFormView {
+    pub name: String,
+    pub event: String,
+    pub table_id: String,
+    pub record_event: bool,
+    /// Chỉ render khi sự kiện gắn bảng (đã chọn bảng hợp lệ).
+    pub cond_rows: Vec<RuleCondRowView>,
+    pub action_rows: Vec<RuleActionRowView>,
+    /// Toàn bộ bảng hệ thống — cho bước chọn và hành động tạo bản ghi.
+    pub tables: Vec<(String, String)>,
+}
+
+/// Một hàng điều kiện lọc của form rule.
+pub struct RuleCondRowView {
+    pub field_options: Vec<(String, String, bool)>,
+    pub ops: Vec<(String, String, bool)>,
+    pub input_kind: String,
+    pub options: Vec<(String, bool)>,
+    pub user_options: Vec<(String, String, bool)>,
+    pub value: String,
+    pub value_is_user: bool,
+    pub needs_value: bool,
+}
+
+/// Một hàng hành động của form rule (Alpine đổi hiển thị theo loại).
+pub struct RuleActionRowView {
+    /// notify / email / webhook / update_field / create_record.
+    pub kind: String,
+    /// (id, tên, đang chọn) cho người nhận thông báo.
+    pub users: Vec<(String, String, bool)>,
+    pub message: String,
+    pub to: String,
+    pub subject: String,
+    pub url: String,
+    pub field_options: Vec<(String, String, bool)>,
+    pub value: String,
+    pub table_options: Vec<(String, String, bool)>,
+    /// JSON dữ liệu bản ghi đích (textarea).
+    pub record_data: String,
+}
+
+/// Trang phê duyệt — "việc chờ tôi" (G17).
+#[derive(Template)]
+#[template(path = "approvals.html")]
+pub struct ApprovalsTemplate {
+    pub user: UserView,
+    pub pending: Vec<ApprovalItemView>,
+    pub mine: Vec<ApprovalItemView>,
+    pub can_manage: bool,
+    pub policies: Vec<PolicyView>,
+    pub users: Vec<(String, String)>,
+    pub tables: Vec<(String, String)>,
+    pub devices: Vec<(String, String)>,
+    pub error: String,
+    pub ok: String,
+}
+
+/// Một yêu cầu phê duyệt hiển thị trên trang.
+pub struct ApprovalItemView {
+    pub id: String,
+    pub kind_label: String,
+    pub summary: String,
+    /// Tên người yêu cầu.
+    pub requester: String,
+    /// Người đang giữ lượt duyệt.
+    pub assigned_name: String,
+    /// Chưa chuyển / đã chuyển cho người dự phòng.
+    pub transferred: bool,
+    pub status: String,
+    pub note: String,
+    pub expires: String,
+    pub created: String,
+    /// Link xem chi tiết đối tượng (bảng / chat) khi có.
+    pub link: String,
+    pub decided_by: String,
+    pub error: String,
+}
+
+/// Một chính sách phê duyệt (dùng cho form cấu hình quản trị).
+pub struct PolicyView {
+    /// records.bulk_trash / structure.change / device.revoke.
+    pub kind: String,
+    pub kind_label: String,
+    pub is_enabled: bool,
+    pub threshold: i32,
+    pub approver_id: String,
+    pub delegate_id: String,
+    pub away_until: String,
+    pub ttl_hours: i32,
+    pub configured: bool,
+}
+
 /// Trang import của một bảng (G8).
 #[derive(Template)]
 #[template(path = "import_page.html")]

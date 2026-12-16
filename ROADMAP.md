@@ -441,10 +441,10 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Rule mẫu (tạo bản ghi → gửi thông báo + webhook) chạy đúng không cần ai can thiệp; rule lỗi liên tục tự tắt sau đủ số lần retry.
-- [ ] Phê duyệt: hành động chỉ chạy khi đúng người có quyền xác nhận; ủy quyền vắng mặt chuyển đúng người dự phòng.
-- [ ] Hai rule móc nhau không chạy vô hạn.
-- [ ] Smoke test 2.0-G17.
+- [x] Rule mẫu (tạo bản ghi → gửi thông báo + webhook) chạy đúng không cần ai can thiệp; rule lỗi liên tục tự tắt sau đủ số lần retry.
+- [x] Phê duyệt: hành động chỉ chạy khi đúng người có quyền xác nhận; ủy quyền vắng mặt chuyển đúng người dự phòng.
+- [x] Hai rule móc nhau không chạy vô hạn.
+- [x] Smoke test 2.0-G17.
 
 ### G18 — Chia sẻ liên máy chủ (federation)
 

@@ -5,6 +5,9 @@
 {% when None %}
 {% endmatch %}
 <tr data-record-id="{{ r.id }}" :class="editingMap['{{ r.id }}'] ? 'being-edited' : ''" :title="editingMap['{{ r.id }}'] || ''">
+    {% if v.grid_frag.can_edit && !v.grid_frag.trashed && !v.grid_frag.read_only %}
+    <td class="cell-bulk"><input type="checkbox" class="bulk-check" form="zb-bulk-form" value="{{ r.id }}" aria-label="{{ "Chọn bản ghi này"|tr }}"></td>
+    {% endif %}
     {% for c in r.cells %}
     {% if c.editable %}
     <td class="cell editable" tabindex="0" title="{{ "Nhấn để sửa"|tr }}"

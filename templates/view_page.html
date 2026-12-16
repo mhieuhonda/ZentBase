@@ -31,6 +31,12 @@
 {% if v.ok == "created" %}
 <p class="note">{{ "Đã ghi bản ghi mới."|tr }}</p>
 {% endif %}
+{% if v.ok == "bulk" %}
+<p class="note">{{ "Đã xoá các bản ghi đang chọn vào thùng rác."|tr }}</p>
+{% endif %}
+{% if v.ok == "pending_approval" %}
+<p class="note">{{ "Số bản ghi vượt ngưỡng phê duyệt — yêu cầu đã gửi, chờ người duyệt xác nhận, dữ liệu chưa đổi."|tr }}</p>
+{% endif %}
 {% match v.share_link %}
 {% when Some with (l) %}
 <p class="note">{{ "Link chia sẻ chỉ hiển thị một lần — hãy lưu lại:"|tr }} <code>{{ l }}</code></p>

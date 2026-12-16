@@ -11,6 +11,10 @@
 //
 // Thành phần:
 //   zbConfirm — xác nhận trước khi submit form nguy hiểm (data-confirm).
+//   zbRuleAction — hàng hành động của form rule G17: hiện phần nhập theo
+//                  loại hành động đang chọn (x-model "type" + x-show).
+//   zbBulk — chọn nhiều bản ghi trong lưới (G17): checkbox hàng loạt và
+//            nút "Xoá đã chọn" đi qua phê duyệt khi vượt ngưỡng.
 (function () {
     "use strict";
 
@@ -22,6 +26,43 @@
             return {
                 guard: function (ev) {
                     var form = ev.target;
+                    var msg = form.getAttribute("data-confirm");
+                    if (msg && !window.confirm(msg)) {
+                        ev.preventDefault();
+                    }
+                }
+            };
+        });
+
+        // Một hàng hành động của form rule; init nhận loại đang chọn để sau
+        // lần vẽ lại (hx-get) vẫn giữ đúng khối hiển thị.
+        window.Alpine.data("zbRuleAction", function (initial) {
+            return {
+                type: initial || "notify"
+            };
+        });
+
+        // Chọn nhiều bản ghi trong lưới (G17): checkbox hàng loạt nằm ngoài
+        // form nhưng gắn qua attribute form="zb-bulk-form"; bộ đếm đồng bộ
+        // lại khi sự kiện change nổi lên từ bảng.
+        window.Alpine.data("zbBulk", function () {
+            return {
+                n: 0,
+                sync: function () {
+                    this.n = document.querySelectorAll(".bulk-check:checked").length;
+                },
+                submitBulk: function (ev) {
+                    var form = ev.target;
+                    var ids = [];
+                    var boxes = document.querySelectorAll(".bulk-check:checked");
+                    for (var i = 0; i < boxes.length; i++) {
+                        ids.push(boxes[i].value);
+                    }
+                    if (ids.length === 0) {
+                        ev.preventDefault();
+                        return;
+                    }
+                    form.querySelector("input[name=ids]").value = ids.join(",");
                     var msg = form.getAttribute("data-confirm");
                     if (msg && !window.confirm(msg)) {
                         ev.preventDefault();
