@@ -2456,7 +2456,11 @@ pub async fn bulk_trash_submit(
     let ids: Vec<Uuid> = form
         .get("ids")
         .and_then(|v| v.first())
-        .map(|s| s.split(',').filter_map(|p| Uuid::parse_str(p.trim()).ok()).collect())
+        .map(|s| {
+            s.split(',')
+                .filter_map(|p| Uuid::parse_str(p.trim()).ok())
+                .collect()
+        })
         .unwrap_or_default();
     if ids.is_empty() {
         return Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response());
@@ -2474,10 +2478,9 @@ pub async fn bulk_trash_submit(
             .await?;
             Ok(Redirect::to(&format!("/app/views/{view_id}?ok=bulk")).into_response())
         }
-        crate::approvals::BulkOutcome::AwaitingApproval(_) => Ok(Redirect::to(&format!(
-            "/app/views/{view_id}?ok=pending_approval"
-        ))
-        .into_response()),
+        crate::approvals::BulkOutcome::AwaitingApproval(_) => {
+            Ok(Redirect::to(&format!("/app/views/{view_id}?ok=pending_approval")).into_response())
+        }
     }
 }
 

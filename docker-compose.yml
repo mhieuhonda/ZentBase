@@ -29,6 +29,10 @@ services:
       # gõ từ container khác (đổi giá trị khi chạy thật).
       ZB_LOG_FORMAT: json
       ZB_METRICS_TOKEN: zentbase-metrics-đổi-khi-triển-khai
+      # G18: tên + URL công bố trong metadata federation /.well-known/zentbase.
+      ZB_SERVER_NAME: ZentBase
+      # Đổi theo tên miền thật nếu bật chia sẻ liên máy chủ:
+      # ZB_PUBLIC_URL: https://zentbase.example
     volumes:
       - file-data:/app/data/storage
     depends_on:

@@ -526,6 +526,11 @@ pub async fn set_locked(pool: &PgPool, view: &ViewRow, locked: bool) -> Result<(
 
 /// Bật chia sẻ: sinh token ngẫu nhiên, chỉ lưu SHA-256 trong DB.
 pub async fn enable_share(pool: &PgPool, view: &ViewRow) -> Result<String, String> {
+    // G18: bảng mirror federation không bật link chia sẻ công khai — nội dung
+    // chỉ dành cho máy chủ được bên gốc tin tưởng, không xuất bản lại ra ngoài.
+    if let Err(e) = crate::federation::ensure_table_writable(pool, view.table_id).await {
+        return Err(format!("{:#}", e.0));
+    }
     let token = crate::auth::new_session_token();
     sqlx::query(
         "update db_views set share_token_hash = $2, shared_at = now(), updated_at = now() where id = $1",

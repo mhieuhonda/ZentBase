@@ -71,4 +71,13 @@
             };
         });
     });
+    // G18 — chọn toàn bộ mã mời federation khi bấm vào ô mã (bên ngoài
+    // Alpine: listener ủy quyền một dòng, không cần component).
+    document.addEventListener("click", function (ev) {
+        var el = ev.target.closest("[data-select-all]");
+        if (el) {
+            el.focus();
+            el.select();
+        }
+    });
 })();

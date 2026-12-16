@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Lời mời liên máy chủ · ZentBase{% endblock %}
+
+{% block content %}
+<main class="login">
+    <section class="card login-card">
+        {% if valid %}
+        <h1>{{ "Lời mời chia sẻ liên máy chủ"|tr }}</h1>
+        <p class="muted">{{ "Máy chủ ZentBase"|tr }} <strong>{{ origin_name }}</strong>
+            {% if kind == "table" %}{{ "mời nhận bảng chỉ đọc"|tr }}{% else %}{{ "mời nhận tệp chỉ đọc"|tr }}{% endif %}
+            “<strong>{{ name }}</strong>”. {{ "Mã mời còn hiệu lực đến"|tr }} {{ expires }}.</p>
+        <p class="muted">{{ "Quản trị viên của máy chủ ZentBase khác: đăng nhập máy chủ của bạn, mở trang Liên máy chủ và dán mã dưới đây."|tr }}</p>
+        <textarea rows="4" readonly data-select-all>{{ code }}</textarea>
+        {% else %}
+        <h1>{{ "Lời mời không hợp lệ"|tr }}</h1>
+        <p class="muted">{{ "Đường link mời không tồn tại, đã hết hạn hoặc chữ ký không khớp. Hãy liên hệ quản trị máy chủ phát sinh để nhận mã mời mới."|tr }}</p>
+        {% endif %}
+        <a class="btn-ghost" href="/">{{ "Về trang chủ"|tr }}</a>
+    </section>
+</main>
+{% endblock %}

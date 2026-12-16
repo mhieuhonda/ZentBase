@@ -810,6 +810,67 @@ pub const ENDPOINTS: &[Ep] = &[
         tag: "tìm kiếm",
         summary: "Tìm toàn cục: bản ghi, tệp, ghi chú, sự kiện",
     },
+    // G18 — federation: peer whitelist, share đi / nhận.
+    Ep {
+        method: "get",
+        path: "/api/v1/federation/peers",
+        tag: "federation",
+        summary: "Danh sách máy chủ federation đã khai báo",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/federation/peers",
+        tag: "federation",
+        summary: "Khai báo máy chủ federation (ghim khoá công khai)",
+    },
+    Ep {
+        method: "delete",
+        path: "/api/v1/federation/peers/{id}",
+        tag: "federation",
+        summary: "Xoá máy chủ federation khỏi whitelist",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/federation/peers/{id}/ping",
+        tag: "federation",
+        summary: "Bắt tay hai chiều với máy chủ federation",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/federation/shares",
+        tag: "federation",
+        summary: "Danh sách chia sẻ đi kèm mã mời",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/federation/shares",
+        tag: "federation",
+        summary: "Tạo chia sẻ chỉ đọc (bảng / tệp) cho một peer",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/federation/shares/{id}/revoke",
+        tag: "federation",
+        summary: "Thu hồi chia sẻ đi",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/federation/inbound",
+        tag: "federation",
+        summary: "Danh sách chia sẻ đã nhận",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/federation/inbound",
+        tag: "federation",
+        summary: "Chấp nhận mã mời federation",
+    },
+    Ep {
+        method: "delete",
+        path: "/api/v1/federation/inbound/{id}",
+        tag: "federation",
+        summary: "Gỡ chia sẻ đã nhận",
+    },
 ];
 
 /// Tham số đường dẫn của một endpoint: các đoạn `{x}`.

@@ -460,9 +460,9 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Hai instance thật chia sẻ bảng chỉ đọc hoạt động đúng quyền đã cấu hình.
-- [ ] Thu hồi chia sẻ bên phát sinh có hiệu lực bên nhận trong ~1 phút.
-- [ ] Smoke test 2.0-G18 dựng hai server thật.
+- [x] Hai instance thật chia sẻ bảng chỉ đọc hoạt động đúng quyền đã cấu hình.
+- [x] Thu hồi chia sẻ bên phát sinh có hiệu lực bên nhận trong ~1 phút.
+- [x] Smoke test 2.0-G18 dựng hai server thật.
 
 ### G19 — Hệ plugin
 

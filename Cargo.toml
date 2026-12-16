@@ -15,6 +15,8 @@ calamine = { version = "0.40", default-features = false }
 csv = "1.3.2"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
+# G18: cặp khoá Ed25519 định danh máy chủ cho chia sẻ liên máy chủ.
+ed25519-dalek = { version = "2", default-features = false, features = ["fast", "std", "zeroize"] }
 form_urlencoded = "1"
 futures-util = { version = "0.3.34", default-features = false }
 hmac = "0.12"

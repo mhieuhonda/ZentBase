@@ -20,9 +20,14 @@ pub async fn trash_record(
     schema: &TableSchema,
     id: Uuid,
 ) -> Result<bool, AppError> {
+    // G18: bảng mirror federation chỉ đọc.
+    crate::federation::ensure_table_writable(pool, schema.table.id).await?;
     let physical = &schema.table.physical_name;
+    // modified_at đi kèm deleted_at: federation đồng bộ theo con trỏ
+    // (modified_at, id) nên thùng rác / khôi phục phải thành một thay đổi.
     let result = sqlx::query(AssertSqlSafe(format!(
-        "update {physical} set deleted_at = now() where id = $1::uuid and deleted_at is null"
+        "update {physical} set deleted_at = now(), modified_at = now()
+         where id = $1::uuid and deleted_at is null"
     )))
     .bind(id)
     .execute(pool)
@@ -49,9 +54,12 @@ pub async fn restore_record(
     schema: &TableSchema,
     id: Uuid,
 ) -> Result<bool, AppError> {
+    // G18: bảng mirror federation chỉ đọc.
+    crate::federation::ensure_table_writable(pool, schema.table.id).await?;
     let physical = &schema.table.physical_name;
     let result = sqlx::query(AssertSqlSafe(format!(
-        "update {physical} set deleted_at = null where id = $1::uuid and deleted_at is not null"
+        "update {physical} set deleted_at = null, modified_at = now()
+         where id = $1::uuid and deleted_at is not null"
     )))
     .bind(id)
     .execute(pool)

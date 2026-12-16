@@ -298,6 +298,8 @@ pub async fn list_tables(pool: &PgPool, base_id: Uuid) -> Result<Vec<TableRow>, 
 }
 
 pub async fn rename_table(pool: &PgPool, table_id: Uuid, new_name: &str) -> Result<(), AppError> {
+    // G18: bảng mirror federation giữ nguyên cấu trúc gốc.
+    crate::federation::ensure_table_writable(pool, table_id).await?;
     sqlx::query("update db_tables set name = $2 where id = $1")
         .bind(table_id)
         .bind(new_name)
@@ -308,6 +310,8 @@ pub async fn rename_table(pool: &PgPool, table_id: Uuid, new_name: &str) -> Resu
 
 /// Xoá hẳn bảng: DROP bảng vật lý, dọn link nối, rồi xoá metadata.
 pub async fn drop_table(pool: &PgPool, table_id: Uuid) -> Result<(), AppError> {
+    // G18: bảng mirror federation gỡ qua federation, không xoá tay.
+    crate::federation::ensure_table_writable(pool, table_id).await?;
     let schema = load_schema(pool, table_id)
         .await?
         .ok_or_else(|| AppError(anyhow::anyhow!("bảng không tồn tại")))?;
@@ -339,6 +343,8 @@ pub async fn drop_table(pool: &PgPool, table_id: Uuid) -> Result<(), AppError> {
 // ---------- API: field ----------
 
 pub async fn add_field(pool: &PgPool, table_id: Uuid, def: &FieldDef) -> Result<Uuid, AppError> {
+    // G18: bảng mirror federation đổi cấu trúc theo máy chủ gốc.
+    crate::federation::ensure_table_writable(pool, table_id).await?;
     check_field_def(def)?;
     let schema = load_schema(pool, table_id)
         .await?
@@ -385,6 +391,8 @@ pub async fn add_field(pool: &PgPool, table_id: Uuid, def: &FieldDef) -> Result<
 }
 
 pub async fn remove_field(pool: &PgPool, table_id: Uuid, field_id: Uuid) -> Result<(), AppError> {
+    // G18: bảng mirror federation đổi cấu trúc theo máy chủ gốc.
+    crate::federation::ensure_table_writable(pool, table_id).await?;
     let schema = load_schema(pool, table_id)
         .await?
         .ok_or_else(|| AppError(anyhow::anyhow!("bảng không tồn tại")))?;
@@ -1024,6 +1032,8 @@ pub async fn insert_record(
     user: Uuid,
     data: &Value,
 ) -> Result<RecordOut, AppError> {
+    // G18: bảng mirror federation chỉ đọc — chặn trước khi validate.
+    crate::federation::ensure_table_writable(pool, schema.table.id).await?;
     let clean = validate_write(schema, data)?;
     check_attachments(pool, user, schema, &clean).await?;
     let id = Uuid::new_v4();
@@ -1108,6 +1118,8 @@ pub async fn update_record(
     id: Uuid,
     data: &Value,
 ) -> Result<RecordOut, AppError> {
+    // G18: bảng mirror federation chỉ đọc.
+    crate::federation::ensure_table_writable(pool, schema.table.id).await?;
     // G4: bản vá một phần — chỉ các trường gửi lên mới được đổi.
     let clean = validate_patch(schema, data)?;
     check_attachments(pool, user, schema, &clean).await?;

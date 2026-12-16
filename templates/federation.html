@@ -1,0 +1,176 @@
+{% extends "shell.html" %}
+
+{% block title %}Liên máy chủ · ZentBase{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Liên máy chủ"|tr }}</h1>
+    <p class="muted">{{ "Chia sẻ bảng và tệp chỉ đọc với các ZentBase khác qua liên kết có chữ ký — không qua dịch vụ trung gian nào."|tr }}</p>
+</div>
+
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>{{ "Máy chủ đã khai báo"|tr }}</h2>
+    <p class="hint muted">{{ "Chỉ máy chủ đã khai báo lẫn nhau mới chia sẻ được. Khoá công khai được ghim ngay khi khai báo."|tr }}</p>
+    <form method="post" action="/app/federation/peers" class="form">
+        <label>{{ "URL máy chủ đối tác"|tr }}
+            <input type="url" name="url" maxlength="300" required placeholder="https://zentbase.doi-tac.com">
+        </label>
+        <button type="submit" class="btn-primary">{{ "Khai báo"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+    {% if peers.is_empty() %}
+    <p class="muted">{{ "Chưa khai báo máy chủ nào."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Tên"|tr }}</th><th>URL</th><th>{{ "Phiên bản"|tr }}</th><th>{{ "Khoá ghim"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for p in peers %}
+                <tr>
+                    <td>{{ p.name }}</td>
+                    <td><code>{{ p.base_url }}</code></td>
+                    <td>{{ p.version }}</td>
+                    <td><code title="Khoá công khai đã ghim">{{ p.key }}…</code></td>
+                    <td>{% if p.status == "đã kết nối" %}<span class="badge badge-accent">{{ "đã kết nối"|tr }}</span>{% else %}<span class="badge" title="{{ p.status }}">{{ "chưa khớp"|tr }}</span>{% endif %}</td>
+                    <td class="row-actions">
+                        <form method="post" action="/app/federation/peers/{{ p.id }}/ping" class="inline-form">
+                            <button type="submit" class="linklike">{{ "Thử"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                        <form method="post" action="/app/federation/peers/{{ p.id }}/remove" class="inline-form">
+                            <button type="submit" class="linklike danger">{{ "Xoá"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="hint muted">{{ "Trạng thái cập nhật mỗi 20 giây qua worker; “chưa khớp” nghĩa là một chiều, đối tác chưa khai báo bạn."|tr }}</p>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Chia sẻ đi"|tr }}</h2>
+    <p class="hint muted">{{ "Bảng và tệp trong không gian E2EE không chia sẻ được. Chế độ chia sẻ luôn là chỉ đọc."|tr }}</p>
+    {% if peers.is_empty() %}
+    <p class="muted">{{ "Khai báo một máy chủ đối tác trước khi chia sẻ."|tr }}</p>
+    {% else %}
+    <form method="post" action="/app/federation/shares" class="form">
+        <label>{{ "Loại"|tr }}
+            <select name="kind">
+                <option value="table">{{ "Bảng"|tr }}</option>
+                <option value="file">{{ "Tệp"|tr }}</option>
+            </select>
+        </label>
+        <label>{{ "Bảng (khi chia sẻ bảng)"|tr }}
+            <select name="table_id">
+                <option value="00000000-0000-0000-0000-000000000000">—</option>
+                {% for t in tables %}<option value="{{ t.0 }}">{{ t.1 }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>{{ "Tệp (khi chia sẻ tệp)"|tr }}
+            <select name="file_id">
+                <option value="00000000-0000-0000-0000-000000000000">—</option>
+                {% for f in files %}<option value="{{ f.0 }}">{{ f.1 }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>{{ "Máy chủ nhận"|tr }}
+            <select name="peer_id" required>
+                {% for p in peers %}<option value="{{ p.id }}">{{ p.name }} · {{ p.base_url }}</option>{% endfor %}
+            </select>
+        </label>
+        <button type="submit" class="btn-primary">{{ "Tạo chia sẻ"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+    {% endif %}
+    {% if !outbound.is_empty() %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Loại"|tr }}</th><th>{{ "Nội dung"|tr }}</th><th>{{ "Máy chủ nhận"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Mã mời (gửi cho quản trị bên nhận)"|tr }}</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for s in outbound %}
+                <tr>
+                    <td>{% if s.kind == "table" %}{{ "Bảng"|tr }}{% else %}{{ "Tệp"|tr }}{% endif %}</td>
+                    <td>{{ s.name }}</td>
+                    <td>{{ s.peer }}</td>
+                    <td>
+                        {% if s.status == "pending" %}<span class="badge">{{ "chờ nhận"|tr }}</span>
+                        {% else if s.status == "accepted" %}<span class="badge badge-accent">{{ "đang chia sẻ"|tr }}</span>
+                        {% else if s.status == "revoked" %}<span class="badge">{{ "đã thu hồi"|tr }}</span>
+                        {% else %}<span class="badge">{{ "bên nhận đã gỡ"|tr }}</span>{% endif %}
+                    </td>
+                    <td>
+                        {% if s.status == "revoked" || s.status == "closed" %}—
+                        {% else %}<input type="text" readonly value="{{ s.invite }}" class="invite-code" data-select-all>
+                        {% endif %}
+                    </td>
+                    <td class="row-actions">
+                        {% if s.status == "pending" || s.status == "accepted" %}
+                        <form method="post" action="/app/federation/shares/{{ s.id }}/revoke" class="inline-form">
+                            <button type="submit" class="linklike danger">{{ "Thu hồi"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="hint muted">{{ "Thu hồi có hiệu lực ở máy chủ nhận trong khoảng một phút."|tr }}</p>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Chia sẻ nhận"|tr }}</h2>
+    <p class="hint muted">{{ "Dán mã mời nhận từ máy chủ đối tác đã khai báo. Bảng / tệp nhận về là bản sao chỉ đọc."|tr }}</p>
+    <form method="post" action="/app/federation/inbound" class="form">
+        <label>{{ "Mã mời"|tr }}
+            <textarea name="code" rows="3" required placeholder="eyJ... .<chữ ký>"></textarea>
+        </label>
+        <button type="submit" class="btn-primary">{{ "Nhận chia sẻ"|tr }}</button>
+    {% include "csrf_field.html" %}</form>
+    {% if !inbound.is_empty() %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Nguồn"|tr }}</th><th>{{ "Nội dung"|tr }}</th><th>{{ "Loại"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th>{{ "Đồng bộ cuối"|tr }}</th><th>{{ "Bản sao"|tr }}</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for s in inbound %}
+                <tr>
+                    <td>{{ s.origin }}</td>
+                    <td>{{ s.name }}</td>
+                    <td>{% if s.kind == "table" %}{{ "Bảng"|tr }}{% else %}{{ "Tệp"|tr }}{% endif %}</td>
+                    <td>
+                        {% if s.status == "active" %}<span class="badge badge-accent">{{ "đang đồng bộ"|tr }}</span>
+                        {% else if s.status == "suspended" %}<span class="badge" title="Khác phiên bản lớn với máy chủ nguồn">{{ "tạm ngừng"|tr }}</span>
+                        {% else if s.status == "revoked" %}<span class="badge">{{ "đã bị thu hồi"|tr }}</span>
+                        {% else %}<span class="badge">{{ "đã gỡ"|tr }}</span>{% endif %}
+                    </td>
+                    <td>{{ s.last_sync }}</td>
+                    <td>
+                        {% if s.status == "active" || s.status == "suspended" %}
+                        <a href="{{ s.mirror_link }}">{{ "Mở"|tr }}</a>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td class="row-actions">
+                        {% if s.status == "active" || s.status == "suspended" %}
+                        <form method="post" action="/app/federation/inbound/{{ s.id }}/remove" class="inline-form">
+                            <button type="submit" class="linklike danger">{{ "Gỡ"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

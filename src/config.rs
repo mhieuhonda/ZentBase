@@ -49,6 +49,11 @@ pub struct Config {
     pub smtp_pass: String,
     /// Địa chỉ người gửi trong thư.
     pub smtp_from: String,
+    // ---- G18: federation ----
+    /// Tên hiển thị máy chủ trong metadata well-known và lời mời federation.
+    pub server_name: String,
+    /// URL gốc máy chủ này (đứng sau proxy HTTPS) — ghi trong mã mời.
+    pub public_url: String,
 }
 
 /// Các vai hợp lệ cho `ZB_DEFAULT_ROLE`; khớp với seed trong migration 0003.
@@ -124,6 +129,11 @@ impl Config {
             smtp_user: get("ZB_SMTP_USER").unwrap_or_default(),
             smtp_pass: get("ZB_SMTP_PASS").unwrap_or_default(),
             smtp_from: get("ZB_SMTP_FROM").unwrap_or_else(|| "zentbase@localhost".into()),
+            server_name: get("ZB_SERVER_NAME").unwrap_or_else(|| "ZentBase".into()),
+            public_url: get("ZB_PUBLIC_URL")
+                .unwrap_or_else(|| "http://127.0.0.1:8080".into())
+                .trim_end_matches('/')
+                .to_owned(),
         })
     }
 }

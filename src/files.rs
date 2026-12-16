@@ -1110,6 +1110,7 @@ pub enum StoreOutcome {
 /// client mã hoá; `name` hiển thị ở DB là placeholder không đọc được, tên
 /// thật nằm ở `e2ee_name_enc` (AES-GCM của DEK không gian). Không đánh chỉ
 /// mục tìm kiếm nội dung — server không thể trích được gì từ ciphertext.
+#[allow(clippy::too_many_arguments)] // cột tệp E2EE, đủ tham số tự mô tả
 pub async fn store_e2ee_content(
     pool: &PgPool,
     owner: Uuid,
@@ -1416,6 +1417,10 @@ pub async fn rename_file(
     is_admin: bool,
 ) -> Result<(), String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
+    // G18: tệp mirror federation chỉ đọc.
+    crate::federation::ensure_file_writable(pool, f.id)
+        .await
+        .map_err(|e| format!("{:#}", e.0))?;
     let name = sanitize_name(name)?;
     sqlx::query("update files set name = $2, updated_at = now() where id = $1")
         .bind(f.id)
@@ -1442,6 +1447,10 @@ pub async fn move_file(
     is_admin: bool,
 ) -> Result<(), String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
+    // G18: tệp mirror federation chỉ đọc.
+    crate::federation::ensure_file_writable(pool, f.id)
+        .await
+        .map_err(|e| format!("{:#}", e.0))?;
     if f.deleted_at.is_some() {
         return Err("tệp đang ở trong thùng rác".into());
     }
@@ -1532,6 +1541,10 @@ pub async fn trash_file(
     is_admin: bool,
 ) -> Result<(), String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
+    // G18: tệp mirror federation chỉ đọc — gỡ qua federation thay vì thùng rác.
+    crate::federation::ensure_file_writable(pool, f.id)
+        .await
+        .map_err(|e| format!("{:#}", e.0))?;
     if f.deleted_at.is_some() {
         return Err("tệp đã ở trong thùng rác".into());
     }
@@ -1553,6 +1566,10 @@ pub async fn restore_file(
     is_admin: bool,
 ) -> Result<(), String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
+    // G18: tệp mirror federation chỉ đọc.
+    crate::federation::ensure_file_writable(pool, f.id)
+        .await
+        .map_err(|e| format!("{:#}", e.0))?;
     if f.deleted_at.is_none() {
         return Err("tệp không ở trong thùng rác".into());
     }
@@ -1612,6 +1629,10 @@ pub async fn purge_file(
     is_admin: bool,
 ) -> Result<(), String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
+    // G18: tệp mirror federation chỉ đọc.
+    crate::federation::ensure_file_writable(pool, f.id)
+        .await
+        .map_err(|e| format!("{:#}", e.0))?;
     if f.deleted_at.is_none() {
         return Err("hãy đưa tệp vào thùng rác trước khi xoá vĩnh viễn".into());
     }
@@ -1664,6 +1685,10 @@ pub async fn restore_version(
     keep_versions: i32,
 ) -> Result<FileRow, String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
+    // G18: tệp mirror federation chỉ đọc.
+    crate::federation::ensure_file_writable(pool, f.id)
+        .await
+        .map_err(|e| format!("{:#}", e.0))?;
     let old: Option<(String, i64, String)> = sqlx::query_as(
         "select checksum, size, content_type from file_versions
          where file_id = $1 and version = $2",

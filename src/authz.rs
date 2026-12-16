@@ -429,6 +429,15 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("approval.delegated", "Chuyển người duyệt dự phòng"),
     ("approval.expired", "Hết hạn phê duyệt"),
     ("approval.policy_saved", "Lưu chính sách phê duyệt"),
+    ("fed.peer_added", "Khai báo máy chủ federation"),
+    ("fed.peer_removed", "Xoá máy chủ federation"),
+    ("fed.share_created", "Tạo chia sẻ liên máy chủ"),
+    ("fed.share_revoked", "Thu hồi chia sẻ liên máy chủ"),
+    ("fed.share_accepted", "Chấp nhận chia sẻ liên máy chủ"),
+    ("fed.share_closed", "Đóng chia sẻ liên máy chủ"),
+    ("fed.inbound_removed", "Gỡ chia sẻ đã nhận"),
+    ("fed.inbound_revoked", "Chia sẻ nhận bị thu hồi"),
+    ("fed.sync_suspended", "Tạm ngừng đồng bộ liên máy chủ"),
 ];
 
 #[cfg(test)]

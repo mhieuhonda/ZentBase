@@ -260,7 +260,9 @@ pub async fn rename_table(
     {
         return Ok(resp);
     }
-    data::rename_table(&state.pool, table_id, name).await?;
+    if let Err(e) = data::rename_table(&state.pool, table_id, name).await {
+        return Ok(bad_request(format!("{:#}", e.0)));
+    }
     // Cấu trúc đã đổi: huỷ cache schema của bảng (G10).
     state.meta.invalidate_schema(table_id);
     audit_data(
@@ -295,18 +297,17 @@ pub async fn drop_table(
             .into_response());
     }
     // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
-    if let Some(resp) = crate::approvals::guard_structure(
-        &state,
-        &current,
-        "table.drop",
-        table_id,
-        json!({}),
-    )
-    .await?
+    if let Some(resp) =
+        crate::approvals::guard_structure(&state, &current, "table.drop", table_id, json!({}))
+            .await?
     {
         return Ok(resp);
     }
-    data::drop_table(&state.pool, table_id).await?;
+    // G18: lỗi nghiệp vụ (bảng mirror federation chỉ đọc, bảng không tồn
+    // tại…) trả 422 kèm thông điệp, không phải lỗi máy chủ.
+    if let Err(e) = data::drop_table(&state.pool, table_id).await {
+        return Ok(bad_request(format!("{:#}", e.0)));
+    }
     // Bảng đã xoá: cache schema nếu còn sẽ phục vụ dữ liệu cũ — huỷ ngay (G10).
     state.meta.invalidate_schema(table_id);
     audit_data(
@@ -996,6 +997,8 @@ pub async fn recompute_table(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    // G18: bảng mirror federation chỉ đọc — không tính lại trường.
+    crate::federation::ensure_table_writable(&state.pool, table_id).await?;
     // (key, expression) của từng trường formula — đủ dữ liệu để tính lại.
     let formulas: Vec<(String, String)> = schema
         .fields

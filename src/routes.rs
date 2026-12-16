@@ -31,11 +31,12 @@ use crate::authz::{
     self, Access, CurrentUser, DenyReason, ManageMembers, ReadAudit, AUDIT_ACTIONS, MEMBER_MANAGE,
     ROLE_OWNER,
 };
+use crate::automation;
 use crate::comments;
 use crate::csrf;
 use crate::error::AppError;
 use crate::export;
-use crate::automation;
+use crate::federation;
 use crate::i18n;
 use crate::imports;
 use crate::metrics;
@@ -77,6 +78,10 @@ pub fn router(state: AppState) -> Router {
         // G11: metrics Prometheus — loopback hoặc Bearer ZB_METRICS_TOKEN.
         .route("/metrics", get(metrics::serve))
         .route("/", get(root))
+        // G18 — federation: metadata công khai theo chuẩn well-known.
+        .route("/.well-known/zentbase", get(federation::well_known))
+        // G18 — trang mời federation (liên kết có chữ ký, công khai).
+        .route("/fed/invite/{code}", get(federation::invite_page))
         .route("/login", get(login_page).post(login_submit))
         // G12 — trang so sánh ngắn cho người mới (công khai).
         .route("/compare", get(compare_page))
@@ -138,6 +143,33 @@ pub fn router(state: AppState) -> Router {
             post(approvals::device_revoke_submit),
         )
         .route("/app/approvals/badge", get(approvals::badge))
+        // G18 — chia sẻ liên máy chủ: khai báo peer, share đi / nhận.
+        .route("/app/federation", get(federation::page))
+        .route("/app/federation/peers", post(federation::peer_add_submit))
+        .route(
+            "/app/federation/peers/{id}/remove",
+            post(federation::peer_remove_submit),
+        )
+        .route(
+            "/app/federation/peers/{id}/ping",
+            post(federation::peer_ping_submit),
+        )
+        .route(
+            "/app/federation/shares",
+            post(federation::share_create_submit),
+        )
+        .route(
+            "/app/federation/shares/{id}/revoke",
+            post(federation::share_revoke_submit),
+        )
+        .route(
+            "/app/federation/inbound",
+            post(federation::inbound_accept_submit),
+        )
+        .route(
+            "/app/federation/inbound/{id}/remove",
+            post(federation::inbound_remove_submit),
+        )
         // G2 — quản trị thành viên và audit log, được chặn qua extractor Access<P>.
         .route("/app/admin/members", get(members_page).post(invite_submit))
         .route("/app/admin/members/role", post(role_submit))
@@ -446,6 +478,8 @@ pub fn router(state: AppState) -> Router {
             get(web_files::share_page).post(web_files::share_password_submit),
         )
         .route("/f/{token}/download", get(web_files::share_download))
+        // G18 — wire API liên máy chủ /fed/v1 (chữ ký Ed25519, không cookie).
+        .merge(federation::fed_router())
         // G8 — toàn bộ REST /api/v1 (có guard scope cho API token).
         .merge(api_routes(state.clone()))
         // G8 — đặc tả OpenAPI sinh từ code (công khai cho công cụ tích hợp).
@@ -697,6 +731,8 @@ fn api_routes(state: AppState) -> Router<AppState> {
         // G17 — rule tự động hoá + phê duyệt.
         .merge(automation::router())
         .merge(approvals::router())
+        // G18 — quản trị federation (peer, share, nhận mời).
+        .merge(federation::api_router())
         // G9 — Notes / Calendar / Photos.
         .merge(api_apps::router())
         // G10 — tìm kiếm toàn cục: bản ghi, tệp, ghi chú, sự kiện.
@@ -730,7 +766,7 @@ async fn rate_limit_tier(
     let identity = auth::bearer_token(req.headers())
         .or_else(|| auth::cookie_token(req.headers(), auth::SESSION_COOKIE));
     let window = Duration::from_secs(60);
-    let (action, per_min) = if path.starts_with("/api/") {
+    let (action, per_min) = if path.starts_with("/api/") || path.starts_with("/fed/") {
         ("api", state.config.rate_api_per_min as usize)
     } else if path.starts_with("/app/") && is_unsafe {
         ("web", state.config.rate_web_per_min as usize)

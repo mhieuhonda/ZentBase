@@ -103,6 +103,66 @@ pub struct WebhookView {
     pub disabled_note: String,
 }
 
+// ---------- G18 — chia sẻ liên máy chủ ----------
+
+/// Trang quản trị federation (G18).
+#[derive(Template)]
+#[template(path = "federation.html")]
+pub struct FederationTemplate {
+    pub user: UserView,
+    pub peers: Vec<FedPeerView>,
+    pub outbound: Vec<FedShareView>,
+    pub inbound: Vec<FedInboundView>,
+    pub tables: Vec<(String, String)>,
+    pub files: Vec<(String, String)>,
+    pub error: String,
+}
+
+/// Một máy chủ đã khai báo (peer) trong whitelist.
+pub struct FedPeerView {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub version: String,
+    /// 12 ký tự đầu khoá công khai đã ghim — để đối chiếu bằng mắt.
+    pub key: String,
+    pub status: String,
+}
+
+/// Một share phát sinh (bảng / tệp cho một peer).
+pub struct FedShareView {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub peer: String,
+    pub status: String,
+    /// Mã mời dựng lại từ dữ liệu hiện tại (deterministic).
+    pub invite: String,
+}
+
+/// Một share đã nhận (mirror chỉ đọc).
+pub struct FedInboundView {
+    pub id: String,
+    pub origin: String,
+    pub name: String,
+    pub kind: String,
+    pub status: String,
+    pub last_sync: String,
+    pub mirror_link: String,
+}
+
+/// Trang mời federation công khai (/fed/invite/<code>).
+#[derive(Template)]
+#[template(path = "fed_invite.html")]
+pub struct FedInviteTemplate {
+    pub valid: bool,
+    pub origin_name: String,
+    pub kind: String,
+    pub name: String,
+    pub expires: String,
+    pub code: String,
+}
+
 // ---------- G17 — tự động hoá & phê duyệt ----------
 
 /// Trang rule tự động hoá (G17).
