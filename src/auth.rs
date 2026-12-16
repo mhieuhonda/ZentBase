@@ -397,6 +397,10 @@ pub fn valid_username(s: &str) -> Result<(), &'static str> {
     {
         return Err("Tên người dùng chỉ gồm chữ, số, dấu chấm, gạch dưới và gạch ngang.");
     }
+    // G19: tiền tố plugin- dành cho tài khoản service của plugin backend.
+    if s.starts_with("plugin-") {
+        return Err("Tiền tố \"plugin-\" dành cho tài khoản kỹ thuật của hệ plugin.");
+    }
     Ok(())
 }
 
@@ -515,6 +519,8 @@ mod tests {
         assert!(valid_username(".batdau").is_err());
         assert!(valid_username("co khoang trang").is_err());
         assert!(valid_username("honda.99-x").is_ok());
+        // G19: tiền tố plugin- là của tài khoản service.
+        assert!(valid_username("plugin-do-vs").is_err());
     }
 
     #[test]

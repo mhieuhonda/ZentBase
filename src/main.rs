@@ -12,6 +12,7 @@ mod apps;
 mod auth;
 mod authz;
 mod automation;
+mod brand;
 mod cache;
 mod chat;
 mod comments;
@@ -35,6 +36,7 @@ mod markdown;
 mod metrics;
 mod notify;
 mod openapi;
+mod plugins;
 mod ratelimit;
 mod realtime;
 mod records_extra;
@@ -136,6 +138,17 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(approvals::expiry_loop(state.clone()));
     // G18: worker đồng bộ federation — kéo delta bản ghi, lan thu hồi trong ~1 phút.
     tokio::spawn(federation::sync_loop(state.clone()));
+    // G19: nhãn hiệu cho filter template của plugin giao diện — trước khi
+    // router nhận request đầu tiên.
+    brand::init(&state.config.ui);
+    // G19: dựng tài khoản + token cho từng plugin backend khai báo, tắt hàng
+    // không còn trong cấu hình, dọn lần chạy đứt giữa chừng. Lỗi khai báo
+    // (tên trùng người thật, tệp cấu hình hỏng) phải chặn khởi động.
+    plugins::provision(&state)
+        .await
+        .context("provision plugin backend thất bại")?;
+    // G19: worker chạy plugin theo chu kỳ — chậm hay treo cũng chỉ việc của worker.
+    tokio::spawn(plugins::plugin_loop(state.clone()));
     // G11: dọn bảng hash rate limit mỗi 10 phút — khoá IP / phiên cũ không ở lại.
     {
         let limiter = state.rate_limiter.clone();

@@ -871,6 +871,31 @@ pub const ENDPOINTS: &[Ep] = &[
         tag: "federation",
         summary: "Gỡ chia sẻ đã nhận",
     },
+    // G19 — hệ plugin: trạng thái + điều khiển runtime của plugin backend.
+    Ep {
+        method: "get",
+        path: "/api/v1/plugins",
+        tag: "plugin",
+        summary: "Danh sách plugin backend và lần chạy cuối",
+    },
+    Ep {
+        method: "patch",
+        path: "/api/v1/plugins/{name}",
+        tag: "plugin",
+        summary: "Bật/tắt hoặc cấp lại quyền cho plugin",
+    },
+    Ep {
+        method: "get",
+        path: "/api/v1/plugins/{name}/runs",
+        tag: "plugin",
+        summary: "Nhật ký chạy gần nhất của một plugin",
+    },
+    Ep {
+        method: "post",
+        path: "/api/v1/plugins/{name}/run",
+        tag: "plugin",
+        summary: "Hẹn plugin chạy ngay trong ~5 giây",
+    },
 ];
 
 /// Tham số đường dẫn của một endpoint: các đoạn `{x}`.

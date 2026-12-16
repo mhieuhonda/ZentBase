@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}{{ v.table_name }} · ZentBase{% endblock %}
+{% block title %}{{ v.table_name }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <div class="share-banner">
-    <span class="brand-mini" aria-hidden="true">Z</span>
+    <img class="brand-mini" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true">
     {{ "Chỉ đọc — được chia sẻ qua link công khai từ ZentBase"|tr }}
 </div>
 <main class="container">

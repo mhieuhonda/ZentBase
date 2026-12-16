@@ -3,9 +3,10 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}ZentBase{% endblock %}</title>
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <title>{% block title %}{{ "ZentBase"|brand_name }}{% endblock %}</title>
+    <link rel="icon" href="{{ "/static/favicon.svg"|brand_logo }}">
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/brand/theme.css">
     <script src="/static/js/theme.js"></script>
     {% block scripts %}{% endblock %}
     <script src="/static/js/app.js"></script>

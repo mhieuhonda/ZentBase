@@ -477,9 +477,9 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Tiêu chí nghiệm thu:**
 
-- [ ] Plugin giao diện đổi chủ đề màu + logo, CSP giữ nguyên như trước.
-- [ ] Plugin backend bị chậm / treo không làm nghẽn trang web.
-- [ ] Smoke test 2.0-G19.
+- [x] Plugin giao diện đổi chủ đề màu + logo, CSP giữ nguyên như trước.
+- [x] Plugin backend bị chậm / treo không làm nghẽn trang web.
+- [x] Smoke test 2.0-G19.
 
 ### G20 — Hoàn thiện & phát hành 2.0
 

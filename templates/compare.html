@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{{ "So sánh cho người mới"|tr }} · ZentBase{% endblock %}
+{% block title %}{{ "So sánh cho người mới"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 {% block content %}
 <main class="login">
-  <div class="login-brand"><span class="logo" aria-hidden="true">Z</span><span class="wordmark">ZentBase</span></div>
+  <div class="login-brand"><img class="logo" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true"><span class="wordmark">{{ "ZentBase"|brand_name }}</span></div>
   <section class="card login-card">
     <h1>{{ "So sánh cho người mới"|tr }}</h1>
     <p class="muted">{{ "ZentBase hợp nhất hai nhu cầu thường phải chạy hai hệ thống riêng."|tr }}</p>

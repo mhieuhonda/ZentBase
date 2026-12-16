@@ -374,6 +374,60 @@ pub struct InviteAcceptTemplate {
 #[template(path = "invite_invalid.html")]
 pub struct InviteInvalidTemplate;
 
+// ---------- G19 — hệ plugin ----------
+
+/// Trang quản trị plugin (G19): trạng thái hai tầng + nhật ký chạy.
+#[derive(Template)]
+#[template(path = "plugins.html")]
+pub struct PluginsTemplate {
+    pub user: UserView,
+    /// Plugin giao diện đã được khai báo qua ZB_UI_* hay chưa.
+    pub ui_custom: bool,
+    pub plugins: Vec<PluginView>,
+    pub runs: Vec<PluginRunsView>,
+    pub error: String,
+    pub ok: String,
+}
+
+/// Một plugin backend trên trang quản trị.
+pub struct PluginView {
+    pub name: String,
+    pub command: String,
+    pub interval_secs: i32,
+    pub timeout_secs: i32,
+    /// "chỉ đọc" / "đọc + ghi".
+    pub scope_label: String,
+    /// Token có phạm vi ghi không (bản gốc của scope_label).
+    pub write: bool,
+    pub is_active: bool,
+    /// Tài khoản API riêng của plugin.
+    pub account: String,
+    /// Quyền đã cấp cho vai plugin:<tên>.
+    pub permissions: Vec<String>,
+    /// Toàn bộ permission key — render các ô tích.
+    pub all_permissions: Vec<&'static str>,
+    pub last_status: String,
+    pub last_exit: String,
+    pub last_run: String,
+}
+
+impl PluginView {
+    /// Plugin đang giữ permission key này không — render ô tích.
+    pub fn has_perm(&self, key: &str) -> bool {
+        self.permissions.iter().any(|p| p == key)
+    }
+}
+
+/// Một dòng nhật ký chạy plugin.
+pub struct PluginRunsView {
+    pub name: String,
+    pub status: String,
+    pub exit_code: String,
+    pub started: String,
+    /// Thời lượng chạy (ms).
+    pub dur_ms: String,
+}
+
 #[derive(Template)]
 #[template(path = "forbidden.html")]
 pub struct ForbiddenTemplate;

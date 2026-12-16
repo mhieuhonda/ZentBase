@@ -838,7 +838,7 @@ async fn render_page(
         }
         users = sqlx::query_scalar(
             "select username || case when display_name <> '' then ' (' || display_name || ')' else '' end
-             from users where is_active order by username",
+             from users where is_active and not is_service order by username",
         )
         .fetch_all(&state.pool)
         .await?;

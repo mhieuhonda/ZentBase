@@ -1,0 +1,143 @@
+{% extends "shell.html" %}
+
+{% block title %}{{ "Hệ plugin"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1>{{ "Hệ plugin"|tr }}</h1>
+    <p class="muted">{{ "Hai tầng tách bạch: giao diện đổi màu, logo, bo góc qua cấu hình; backend chạy binary khai báo sẵn trên máy chủ trong worker. Không marketplace, không tải động từ mạng."|tr }}</p>
+</div>
+
+{% if ok == "saved" %}
+<p class="note">{{ "Đã lưu thay đổi."|tr }}</p>
+{% endif %}
+{% if ok == "queued" %}
+<p class="note">{{ "Đã hẹn chạy ngay — worker nhận trong ~5 giây."|tr }}</p>
+{% endif %}
+{% if ok == "err_name" %}
+<p class="error">{{ "Không có plugin nào mang tên này."|tr }}</p>
+{% endif %}
+{% if ok == "err_perm" %}
+<p class="error">{{ "Danh sách quyền có mục không tồn tại."|tr }}</p>
+{% endif %}
+{% if !error.is_empty() %}
+<p class="error">{{ error }}</p>
+{% endif %}
+
+<section class="card pad">
+    <h2>{{ "Plugin giao diện"|tr }}</h2>
+    {% if ui_custom %}
+    <p class="muted">{{ "Chủ đề đang áp dụng khai báo từ nhóm biến ZB_UI_*: màu và bo góc phục vụ tại /brand/theme.css, logo tại /brand/logo — cùng nguồn với trang, CSP giữ nguyên như trước G19, không nạp JavaScript ngoài."|tr }}</p>
+    <p><a href="/brand/theme.css">/brand/theme.css</a> · <a href="/brand/logo">/brand/logo</a></p>
+    {% else %}
+    <p class="muted">{{ "Chưa khai báo — giao diện dùng bảng màu mặc định. Đặt ZB_UI_ACCENT, ZB_UI_NAME, ZB_UI_LOGO… trong .env rồi khởi động lại, không cần đổi gì thêm."|tr }}</p>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Plugin backend"|tr }}</h2>
+    {% if plugins.is_empty() %}
+    <p class="muted">{{ "Chưa có plugin nào. Chủ hệ thống khai báo trong tệp JSON trỏ bởi ZB_PLUGINS_FILE — cách viết xem docs/plugins.md."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>{{ "Plugin"|tr }}</th>
+                    <th>{{ "Lệnh"|tr }}</th>
+                    <th>{{ "Chu kỳ"|tr }}</th>
+                    <th>{{ "Trần chạy"|tr }}</th>
+                    <th>{{ "Token"|tr }}</th>
+                    <th>{{ "Lần chạy cuối"|tr }}</th>
+                    <th>{{ "Trạng thái"|tr }}</th>
+                    <th>{{ "Thao tác"|tr }}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for p in plugins %}
+                <tr>
+                    <td><strong>{{ p.name }}</strong><br><span class="muted">{{ p.account }}</span></td>
+                    <td><code>{{ p.command }}</code></td>
+                    <td>{{ p.interval_secs }}s</td>
+                    <td>{{ p.timeout_secs }}s</td>
+                    <td>{{ p.scope_label }}</td>
+                    <td>
+                        {% if !p.last_status.is_empty() %}
+                        {{ p.last_status }}{% if !p.last_exit.is_empty() %} (exit {{ p.last_exit }}){% endif %}<br>
+                        <span class="muted">{{ p.last_run }}</span>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td>{% if p.is_active %}{{ "Đang bật"|tr }}{% else %}{{ "Đang tắt"|tr }}{% endif %}</td>
+                    <td>
+                        <form method="post" action="/app/plugins/{{ p.name }}/toggle" class="inline-form">
+                            <label class="check-inline"><input type="checkbox" name="active" {% if p.is_active %}checked{% endif %}> {{ "Bật"|tr }}</label>
+                            <button type="submit" class="btn-ghost">{{ "Lưu"|tr }}</button>
+                            {% include "csrf_field.html" %}
+                        </form>
+                        <form method="post" action="/app/plugins/{{ p.name }}/run" class="inline-form">
+                            <button type="submit" class="btn-ghost">{{ "Chạy ngay"|tr }}</button>
+                            {% include "csrf_field.html" %}
+                        </form>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="8">
+                        <details>
+                            <summary>{{ "Quyền của plugin — cấp đúng việc nó làm, mặc định không có gì"|tr }}</summary>
+                            <form method="post" action="/app/plugins/{{ p.name }}/permissions" class="form">
+                                <div class="row-form">
+                                    {% for key in p.all_permissions %}
+                                    <label class="check-inline"><input type="checkbox" name="perms" value="{{ key }}" {% if p.has_perm(key) %}checked{% endif %}> {{ key }}</label>
+                                    {% endfor %}
+                                </div>
+                                <button type="submit" class="btn-primary">{{ "Lưu quyền"|tr }}</button>
+                                {% include "csrf_field.html" %}
+                            </form>
+                            <p class="muted">{{ "Nội dung E2EE luôn nằm ngoài tầm với của token API — kể cả khi cấp đủ quyền."|tr }}</p>
+                        </details>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+
+<section class="card pad">
+    <h2>{{ "Nhật ký chạy gần đây"|tr }}</h2>
+    {% if runs.is_empty() %}
+    <p class="muted">{{ "Chưa lần chạy nào."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>{{ "Plugin"|tr }}</th>
+                    <th>{{ "Kết quả"|tr }}</th>
+                    <th>exit</th>
+                    <th>{{ "Bắt đầu"|tr }}</th>
+                    <th>{{ "Thời lượng"|tr }}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in runs %}
+                <tr>
+                    <td>{{ r.name }}</td>
+                    <td>
+                        {% if r.status == "done" %}{{ "xong"|tr }}
+                        {% else if r.status == "timeout" %}{{ "vượt trần thời gian"|tr }}
+                        {% else if r.status == "running" %}{{ "đang chạy"|tr }}
+                        {% else %}{{ "thất bại"|tr }}{% endif %}
+                    </td>
+                    <td>{% if !r.exit_code.is_empty() %}{{ r.exit_code }}{% else %}—{% endif %}</td>
+                    <td>{{ r.started }}</td>
+                    <td>{{ r.dur_ms }} ms</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

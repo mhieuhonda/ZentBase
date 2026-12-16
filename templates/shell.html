@@ -3,9 +3,10 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}ZentBase{% endblock %}</title>
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <title>{% block title %}{{ "ZentBase"|brand_name }}{% endblock %}</title>
+    <link rel="icon" href="{{ "/static/favicon.svg"|brand_logo }}">
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/brand/theme.css">
     <script src="/static/js/theme.js"></script>
     {% block scripts %}{% endblock %}
     <script src="/static/js/app.js"></script>
@@ -14,10 +15,10 @@
 </head>
 <body>
     <header class="topbar">
-        <a class="brand" href="/app">
-            <span class="logo logo-sm" aria-hidden="true">Z</span>
-            <span class="wordmark-sm">ZentBase</span>
-        </a>
+    <a class="brand" href="/app">
+        <img class="logo logo-sm" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true">
+        <span class="wordmark-sm">{{ "ZentBase"|brand_name }}</span>
+    </a>
         <div class="topbar-actions">
             <form method="get" action="/app/search" class="topbar-search" role="search">
                 <input type="search" name="q" placeholder="{{ "Tìm mọi thứ…"|tr }}" aria-label="{{ "Tìm toàn cục"|tr }}">
@@ -39,7 +40,7 @@
             <span class="badge role-chip" title="{{ "Vai hiện tại của bạn"|tr }}">{{ user.role_key|rolename }}</span>
             {% if user.can_manage_members || user.can_read_audit %}
             <nav class="topbar-nav" aria-label="{{ "Quản trị"|tr }}">
-                {% if user.can_manage_members %}<a href="/app/admin/members">{{ "Thành viên"|tr }}</a> <a href="/app/federation">{{ "Liên máy chủ"|tr }}</a>{% endif %}
+                {% if user.can_manage_members %}<a href="/app/admin/members">{{ "Thành viên"|tr }}</a> <a href="/app/federation">{{ "Liên máy chủ"|tr }}</a> <a href="/app/plugins">{{ "Plugin"|tr }}</a>{% endif %}
                 {% if user.can_read_audit %}<a href="/app/admin/audit">{{ "Nhật ký"|tr }}</a>{% endif %}
             </nav>
             {% endif %}

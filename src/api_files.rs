@@ -739,11 +739,15 @@ pub async fn download_file(
     current: CurrentUser,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
+    resolved: Option<axum::extract::Extension<crate::auth::ResolvedAuth>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     let Some(f) = files::file_of(&state.pool, id).await? else {
         return Ok(not_found());
     };
+    if let Some(err) = e2ee_file_guard(&state, &current, &resolved, &f).await {
+        return Ok(err);
+    }
     if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
         return Ok(forbidden("tệp không thuộc về bạn"));
     }
@@ -756,14 +760,44 @@ pub async fn raw_file(
     current: CurrentUser,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
+    resolved: Option<axum::extract::Extension<crate::auth::ResolvedAuth>>,
 ) -> Result<Response, AppError> {
     let Some(f) = files::file_of(&state.pool, id).await? else {
         return Ok(not_found());
     };
+    if let Some(err) = e2ee_file_guard(&state, &current, &resolved, &f).await {
+        return Ok(err);
+    }
     if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
         return Ok(forbidden("tệp không thuộc về bạn"));
     }
     blob_response(&state, &headers, &f, None, false).await
+}
+
+/// G19: tệp trong không gian E2EE không qua tay token API — kể cả ciphertext,
+/// vì mọi thứ truy cập được bằng token đều coi như phía máy chủ. Trả về
+/// phản hồi 403 kèm audit khi chặn; None khi cho qua.
+async fn e2ee_file_guard(
+    state: &AppState,
+    current: &CurrentUser,
+    resolved: &Option<axum::extract::Extension<crate::auth::ResolvedAuth>>,
+    f: &FileRow,
+) -> Option<Response> {
+    if f.e2ee_space.is_none() || resolved.is_none() {
+        return None;
+    }
+    let _ = audit(
+        &state.pool,
+        Some(current.user.id),
+        "e2ee.token_denied",
+        &format!("/api/v1/files/{}", f.id),
+        json!({ "reason": "tệp E2EE chỉ truy cập qua phiên trình duyệt" }),
+        None,
+    )
+    .await;
+    Some(forbidden(
+        "tệp E2EE chỉ truy cập qua phiên trình duyệt, không qua API token",
+    ))
 }
 
 pub async fn thumbnail(

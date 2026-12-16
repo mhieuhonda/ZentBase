@@ -1429,10 +1429,11 @@ async fn build_form_view(
         None
     };
     // Thành viên cho hành động thông báo (và bộ lọc user).
-    let user_rows: Vec<(Uuid, String)> =
-        sqlx::query_as("select id, username from users where is_active order by username")
-            .fetch_all(&state.pool)
-            .await?;
+    let user_rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, username from users where is_active and not is_service order by username",
+    )
+    .fetch_all(&state.pool)
+    .await?;
 
     let mut cond_rows = Vec::new();
     if let Some(schema) = &schema {

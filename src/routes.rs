@@ -32,6 +32,7 @@ use crate::authz::{
     ROLE_OWNER,
 };
 use crate::automation;
+use crate::brand;
 use crate::comments;
 use crate::csrf;
 use crate::error::AppError;
@@ -41,6 +42,7 @@ use crate::i18n;
 use crate::imports;
 use crate::metrics;
 use crate::openapi;
+use crate::plugins;
 use crate::ratelimit;
 use crate::search;
 use crate::security;
@@ -176,6 +178,17 @@ pub fn router(state: AppState) -> Router {
         .route("/app/admin/members/activate", post(activate_submit))
         .route("/app/admin/members/deactivate", post(deactivate_submit))
         .route("/app/admin/audit", get(audit_page))
+        // G19 — hệ plugin: trang quản trị hai tầng + thao tác web.
+        .route("/app/plugins", get(plugins::page))
+        .route(
+            "/app/plugins/{name}/toggle",
+            post(plugins::toggle_submit),
+        )
+        .route(
+            "/app/plugins/{name}/permissions",
+            post(plugins::permissions_submit),
+        )
+        .route("/app/plugins/{name}/run", post(plugins::run_now_submit))
         // G2 — luồng nhận lời mời (công khai qua đường link an toàn).
         .route(
             "/invite/{token}",
@@ -480,6 +493,8 @@ pub fn router(state: AppState) -> Router {
         .route("/f/{token}/download", get(web_files::share_download))
         // G18 — wire API liên máy chủ /fed/v1 (chữ ký Ed25519, không cookie).
         .merge(federation::fed_router())
+        // G19 — plugin giao diện: chủ đề màu + logo cùng nguồn, công khai.
+        .merge(brand::router())
         // G8 — toàn bộ REST /api/v1 (có guard scope cho API token).
         .merge(api_routes(state.clone()))
         // G8 — đặc tả OpenAPI sinh từ code (công khai cho công cụ tích hợp).
@@ -737,6 +752,8 @@ fn api_routes(state: AppState) -> Router<AppState> {
         .merge(api_apps::router())
         // G10 — tìm kiếm toàn cục: bản ghi, tệp, ghi chú, sự kiện.
         .merge(search::router())
+        // G19 — REST quản trị hệ plugin.
+        .merge(plugins::router())
         .route_layer(axum::middleware::from_fn_with_state(state, api_token_guard))
 }
 
@@ -821,6 +838,31 @@ async fn api_token_guard(
     if let Some(token) = auth::bearer_token(req.headers()) {
         match auth::resolve_api_token(&state.pool, &token).await {
             Ok(Some(resolved)) => {
+                // G19: token là chứng cứ phía máy chủ (token người dùng lẫn token
+                // plugin) nên không được chạm nội dung E2EE — khoá, DEK bọc,
+                // bản sao lưu, tệp riêng tư, trao đổi khoá phòng chat. Nội dung
+                // E2EE chỉ đi qua phiên trình duyệt, nơi khoá chỉ sống trong client.
+                let path = req.uri().path();
+                let e2ee = path.starts_with("/api/v1/e2ee")
+                    || (path.starts_with("/api/v1/chat/rooms/") && path.ends_with("/devices"));
+                if e2ee {
+                    let _ = auth::audit(
+                        &state.pool,
+                        Some(resolved.user.id),
+                        "e2ee.token_denied",
+                        path,
+                        json!({ "reason": "e2ee chỉ truy cập qua phiên trình duyệt" }),
+                        None,
+                    )
+                    .await;
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({
+                            "error": "nội dung E2EE chỉ truy cập qua phiên trình duyệt, không qua API token"
+                        })),
+                    )
+                        .into_response();
+                }
                 let write = resolved.scopes.iter().any(|s| s == "write");
                 if !write && !matches!(*req.method(), Method::GET | Method::HEAD) {
                     return (
@@ -1554,7 +1596,8 @@ const MEMBERS_SQL: &str = "select u.id, u.username, u.email, u.display_name, u.i
      order by case ro.key
          when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end
      limit 1
- ) r on true";
+ ) r on true
+ where not u.is_service";
 
 async fn members_page(
     State(state): State<AppState>,
@@ -1920,7 +1963,7 @@ async fn audit_page(
         .collect();
 
     let user_rows: Vec<(Uuid, String)> =
-        sqlx::query_as("select id, username from users order by username")
+        sqlx::query_as("select id, username from users where not is_service order by username")
             .fetch_all(&state.pool)
             .await?;
     let users = user_rows
@@ -2371,7 +2414,7 @@ fn status_page<T: askama::Template>(status: StatusCode, template: T) -> Response
     res
 }
 
-fn user_view(current: &CurrentUser) -> UserView {
+pub(crate) fn user_view(current: &CurrentUser) -> UserView {
     let u = &current.user;
     UserView {
         username: u.username.clone(),

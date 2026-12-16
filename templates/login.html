@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
-{% block title %}Đăng nhập · ZentBase{% endblock %}
+{% block title %}Đăng nhập · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <main class="login">
     <div class="login-brand">
-        <span class="logo" aria-hidden="true">Z</span>
-        <span class="wordmark">ZentBase</span>
+        <img class="logo" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true">
+        <span class="wordmark">{{ "ZentBase"|brand_name }}</span>
     </div>
 
     <section class="card login-card">

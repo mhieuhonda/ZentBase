@@ -184,7 +184,7 @@ pub async fn create_comment(
     } else {
         sqlx::query_as(
             "select id, username from users
-             where is_active and lower(username) = any($1)
+             where is_active and not is_service and lower(username) = any($1)
              order by username",
         )
         .bind(&lower)

@@ -54,6 +54,274 @@ pub struct Config {
     pub server_name: String,
     /// URL gốc máy chủ này (đứng sau proxy HTTPS) — ghi trong mã mời.
     pub public_url: String,
+    // ---- G19: hệ plugin ----
+    /// Plugin giao diện: chủ đề màu, logo, tên hiển thị — khai báo qua `ZB_UI_*`.
+    pub ui: UiTheme,
+    /// Plugin backend: những gì chủ hệ thống khai báo trong tệp `ZB_PLUGINS_FILE`.
+    pub plugins: Vec<PluginDecl>,
+}
+
+// ---------- G19: plugin giao diện ----------
+
+/// Một màu hợp lệ đã chuẩn hoá về dạng `#rrggbb` viết thường.
+fn norm_hex(raw: &str) -> Option<String> {
+    let s = raw.trim().to_ascii_lowercase();
+    let hex = s.strip_prefix('#')?;
+    let (r, g, b) = match hex.len() {
+        3 => {
+            let b3 = hex.as_bytes();
+            // Mở rộng #abc thành #aabbcc.
+            ([b3[0], b3[0]], [b3[1], b3[1]], [b3[2], b3[2]])
+        }
+        6 => {
+            let b6 = hex.as_bytes();
+            ([b6[0], b6[1]], [b6[2], b6[3]], [b6[4], b6[5]])
+        }
+        _ => return None,
+    };
+    let bytes = [r, g, b].concat();
+    if !bytes.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    Some(format!("#{}", String::from_utf8(bytes).ok()?))
+}
+
+/// Trộn hai màu theo tỉ lệ `t` của `b` (0–255; CSP chỉ nhận hex đã kiểm tra).
+fn mix(a: &str, b: &str, t: u8) -> String {
+    let pa = norm_hex(a).expect("màu đầu đã chuẩn hoá");
+    let pb = norm_hex(b).expect("màu trộn đã chuẩn hoá");
+    let mut out = String::from("#");
+    for i in 0..3 {
+        let va = u8::from_str_radix(&pa[1 + i * 2..3 + i * 2], 16).expect("hex hợp lệ");
+        let vb = u8::from_str_radix(&pb[1 + i * 2..3 + i * 2], 16).expect("hex hợp lệ");
+        let t = i32::from(t);
+        let v = ((i32::from(va) * (255 - t) + i32::from(vb) * t) / 255) as u8;
+        out.push_str(&format!("{v:02x}"));
+    }
+    out
+}
+
+/// Logo đọc sẵn vào bộ nhớ lúc khởi động: đường dẫn khai báo trỏ tệp có sẵn
+/// trên máy chủ (svg / png / jpg / webp / gif), tối đa 1 MB.
+#[derive(Debug, Clone)]
+pub struct Logo {
+    pub bytes: Vec<u8>,
+    pub content_type: &'static str,
+    /// ETag ngắn theo nội dung — dùng cho cả /brand/theme.css lẫn /brand/logo.
+    pub etag: String,
+}
+
+/// Chủ đề giao diện khai báo qua biến `ZB_UI_*` (G19). Mọi giá trị đã qua kiểm
+/// tra (hex chuẩn hoá, số nguyên) trước khi vào cấu hình — tệp theme.css sinh
+/// ra từ đây không có đường chèn CSS từ ngoài.
+#[derive(Debug, Clone, Default)]
+pub struct UiTheme {
+    /// Tên hiển thị thay cho wordmark "ZentBase".
+    pub brand_name: Option<String>,
+    /// Logo thay ô vuông chữ Z.
+    pub logo: Option<Logo>,
+    pub accent: Option<String>,
+    /// Đối trọng tối của màu nhấn (chủ đề sáng); tự suy ra nếu chỉ khai báo accent.
+    pub accent_strong: Option<String>,
+    /// Nền nhạt của màu nhấn (chủ đề sáng); tự suy ra nếu chỉ khai báo accent.
+    pub accent_soft: Option<String>,
+    /// Các màu nền / chữ của chủ đề sáng — chủ đề tối giữ bảng màu sẵn.
+    pub bg: Option<String>,
+    pub surface: Option<String>,
+    pub ink: Option<String>,
+    pub muted: Option<String>,
+    pub line: Option<String>,
+    pub danger: Option<String>,
+    /// Bo góc (px), 0–24 — nút điều chỉnh bố cục không cần đụng JS.
+    pub radius: Option<u8>,
+}
+
+impl UiTheme {
+    /// Có gì đó để ghi đè lên giao diện mặc định không?
+    pub fn is_custom(&self) -> bool {
+        self.brand_name.is_some()
+            || self.logo.is_some()
+            || self.accent.is_some()
+            || self.accent_strong.is_some()
+            || self.accent_soft.is_some()
+            || self.bg.is_some()
+            || self.surface.is_some()
+            || self.ink.is_some()
+            || self.muted.is_some()
+            || self.line.is_some()
+            || self.danger.is_some()
+            || self.radius.is_some()
+    }
+
+    /// Đối trọng tối của màu nhấn theo chủ đề sáng: tối hơn màu gốc một nấc.
+    pub fn strong_light(&self) -> Option<String> {
+        self.accent_strong
+            .clone()
+            .or_else(|| self.accent.as_ref().map(|c| mix(c, "#000000", 46)))
+    }
+
+    /// Nền nhạt của màu nhấn theo chủ đề sáng: trộn trắng.
+    pub fn soft_light(&self) -> Option<String> {
+        self.accent_soft
+            .clone()
+            .or_else(|| self.accent.as_ref().map(|c| mix(c, "#ffffff", 224)))
+    }
+
+    /// Đối trọng của màu nhấn theo chủ đề tối: sáng hơn màu gốc một nấc.
+    pub fn strong_dark(&self) -> Option<String> {
+        self.accent_strong
+            .clone()
+            .or_else(|| self.accent.as_ref().map(|c| mix(c, "#ffffff", 30)))
+    }
+
+    /// Nền nhạt của màu nhấn theo chủ đề tối: trộn về đen.
+    pub fn soft_dark(&self) -> Option<String> {
+        self.accent_soft
+            .clone()
+            .or_else(|| self.accent.as_ref().map(|c| mix(c, "#000000", 148)))
+    }
+
+    fn color(get: &impl Fn(&str) -> Option<String>, key: &str) -> Result<Option<String>> {
+        match get(key).map(|v| norm_hex(&v)) {
+            None => Ok(None),
+            Some(None) => anyhow::bail!("{key} không đúng dạng màu #rgb hoặc #rrggbb"),
+            Some(Some(c)) => Ok(Some(c)),
+        }
+    }
+}
+
+fn load_ui(get: &impl Fn(&str) -> Option<String>) -> Result<UiTheme> {
+    let mut ui = UiTheme {
+        brand_name: get("ZB_UI_NAME")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty() && v.chars().count() <= 40),
+        logo: None,
+        accent: UiTheme::color(get, "ZB_UI_ACCENT")?,
+        accent_strong: UiTheme::color(get, "ZB_UI_ACCENT_STRONG")?,
+        accent_soft: UiTheme::color(get, "ZB_UI_ACCENT_SOFT")?,
+        bg: UiTheme::color(get, "ZB_UI_BG")?,
+        surface: UiTheme::color(get, "ZB_UI_SURFACE")?,
+        ink: UiTheme::color(get, "ZB_UI_INK")?,
+        muted: UiTheme::color(get, "ZB_UI_MUTED")?,
+        line: UiTheme::color(get, "ZB_UI_LINE")?,
+        danger: UiTheme::color(get, "ZB_UI_DANGER")?,
+        radius: get("ZB_UI_RADIUS")
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|v| *v <= 24),
+    };
+    if let Some(path) = get("ZB_UI_LOGO")
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+    {
+        ui.logo = Some(load_logo(&path).with_context(|| format!("ZB_UI_LOGO={path}"))?);
+    }
+    Ok(ui)
+}
+
+/// Đọc tệp logo từ đĩa: chỉ nhận vài đuôi ảnh an toàn, chặn tệp quá lớn.
+fn load_logo(path: &str) -> Result<Logo> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let content_type = match ext.as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => anyhow::bail!("logo cần là tệp .svg / .png / .jpg / .webp / .gif"),
+    };
+    let bytes = std::fs::read(path).context("không đọc được tệp logo")?;
+    if bytes.is_empty() {
+        anyhow::bail!("tệp logo rỗng");
+    }
+    if bytes.len() > 1_048_576 {
+        anyhow::bail!("logo tối đa 1 MB");
+    }
+    use sha2::{Digest, Sha256};
+    let etag = Sha256::digest(&bytes)
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    Ok(Logo {
+        bytes,
+        content_type,
+        etag,
+    })
+}
+
+// ---------- G19: plugin backend ----------
+
+/// Một plugin backend trong `ZB_PLUGINS_FILE`: entry trỏ binary / script có
+/// sẵn trên máy chủ, chạy trong worker, token API riêng theo phạm vi khai báo.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PluginDecl {
+    /// Tên ngắn `[a-z0-9-]`, dùng làm khoá mọi nơi (tài khoản, vai, nhật ký).
+    pub name: String,
+    /// Lệnh chạy — đường dẫn tuyệt đối tới binary/script có sẵn trên máy chủ.
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Chu kỳ chạy (giây), tối thiểu 30.
+    #[serde(default = "default_plugin_interval")]
+    pub interval_secs: i64,
+    /// Trần thời gian một lần chạy (giây), 5–3600.
+    #[serde(default = "default_plugin_timeout")]
+    pub timeout_secs: i64,
+    /// Token API của plugin có phạm vi ghi không, hay chỉ đọc.
+    #[serde(default)]
+    pub write: bool,
+}
+
+fn default_plugin_interval() -> i64 {
+    300
+}
+
+fn default_plugin_timeout() -> i64 {
+    120
+}
+
+fn load_plugins(get: &impl Fn(&str) -> Option<String>) -> Result<Vec<PluginDecl>> {
+    let Some(path) = get("ZB_PLUGINS_FILE")
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(vec![]);
+    };
+    let raw = std::fs::read_to_string(&path)
+        .with_context(|| format!("không đọc được ZB_PLUGINS_FILE={path}"))?;
+    let decls: Vec<PluginDecl> =
+        serde_json::from_str(&raw).context("ZB_PLUGINS_FILE không đúng dạng JSON")?;
+    let mut seen = std::collections::HashSet::new();
+    for d in &decls {
+        let n = d.name.chars().count();
+        let ok_shape = (2..=28).contains(&n)
+            && d.name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !ok_shape {
+            anyhow::bail!(
+                "tên plugin \"{}\" cần 2–28 ký tự thường, số và gạch ngang",
+                d.name
+            );
+        }
+        if !seen.insert(d.name.clone()) {
+            anyhow::bail!("tên plugin khai báo trùng nhau: {}", d.name);
+        }
+        if !d.command.starts_with('/') {
+            anyhow::bail!("lệnh plugin {} cần đường dẫn tuyệt đối", d.name);
+        }
+        if !(30..=86_400).contains(&d.interval_secs) {
+            anyhow::bail!("plugin {} cần chu kỳ 30–86400 giây", d.name);
+        }
+        if !(5..=3600).contains(&d.timeout_secs) {
+            anyhow::bail!("plugin {} cần trần thời gian 5–3600 giây", d.name);
+        }
+    }
+    Ok(decls)
 }
 
 /// Các vai hợp lệ cho `ZB_DEFAULT_ROLE`; khớp với seed trong migration 0003.
@@ -134,6 +402,8 @@ impl Config {
                 .unwrap_or_else(|| "http://127.0.0.1:8080".into())
                 .trim_end_matches('/')
                 .to_owned(),
+            ui: load_ui(&get)?,
+            plugins: load_plugins(&get)?,
         })
     }
 }
@@ -224,5 +494,116 @@ mod tests {
         assert_eq!(cfg.session_idle_secs, 1800);
         assert_eq!(cfg.rate_api_per_min, 600);
         assert_eq!(cfg.metrics_token.as_deref(), Some("op-secret"));
+    }
+
+    #[test]
+    fn g19_ui_mac_dinh_khi_khong_khai_bao() {
+        let cfg = Config::from_lookup(|k| (k == "DATABASE_URL").then(|| "postgres://t".into()))
+            .expect("cấu hình phải hợp lệ");
+        assert!(!cfg.ui.is_custom());
+        assert!(cfg.plugins.is_empty());
+    }
+
+    #[test]
+    fn g19_ui_mau_duoc_chuan_hoa() {
+        let cfg = Config::from_lookup(|k| match k {
+            "DATABASE_URL" => Some("postgres://t".into()),
+            "ZB_UI_ACCENT" => Some("#B3402F".into()),
+            _ => None,
+        })
+        .expect("cấu hình phải hợp lệ");
+        let ui = &cfg.ui;
+        assert_eq!(ui.accent.as_deref(), Some("#b3402f"));
+        assert_eq!(
+            ui.strong_light().as_deref(),
+            Some(mix("#b3402f", "#000000", 46)).as_deref()
+        );
+        assert_eq!(
+            ui.strong_dark().as_deref(),
+            Some(mix("#b3402f", "#ffffff", 30)).as_deref()
+        );
+        // Chỉ accent cũng đủ sinh toàn bộ ba biến màu của cả hai chủ đề.
+        assert!(ui.soft_light().is_some() && ui.soft_dark().is_some());
+    }
+
+    #[test]
+    fn g19_ui_mau_sai_dinh_dang_bi_chan() {
+        let cfg = Config::from_lookup(|k| match k {
+            "DATABASE_URL" => Some("postgres://t".into()),
+            "ZB_UI_ACCENT" => Some("red".into()),
+            _ => None,
+        });
+        assert!(cfg.is_err(), "màu lạ phải bị chặn ngay khi khởi động");
+    }
+
+    #[test]
+    fn g19_hex_ba_chu_so_mo_rong() {
+        assert_eq!(norm_hex("#abc").as_deref(), Some("#aabbcc"));
+        assert_eq!(norm_hex(" #0D7A5C ").as_deref(), Some("#0d7a5c"));
+        assert_eq!(norm_hex("#12345"), None);
+        assert_eq!(norm_hex("blue"), None);
+    }
+
+    #[test]
+    fn g19_tron_mau_dung_duong_thang() {
+        // Trộn trắng hoàn toàn ra trắng, trộn đen hoàn toàn ra đen.
+        assert_eq!(mix("#336699", "#ffffff", 255), "#ffffff");
+        assert_eq!(mix("#336699", "#000000", 255), "#000000");
+        // T = 0 giữ nguyên màu gốc.
+        assert_eq!(mix("#336699", "#ffffff", 0), "#336699");
+    }
+
+    #[test]
+    fn g19_plugins_file_trong_thu_muc_tmp_hop_le() {
+        let dir = std::env::temp_dir().join(format!("zb-cfg-g19-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plugins.json");
+        std::fs::write(
+            &path,
+            r#"[{"name":"do-vs","command":"/usr/local/bin/do-vs.sh","args":["--dem"],"interval_secs":60,"timeout_secs":30,"write":true}]"#,
+        )
+        .unwrap();
+        let p = path.to_str().unwrap().to_owned();
+        let cfg = Config::from_lookup(move |k| match k {
+            "DATABASE_URL" => Some("postgres://t".into()),
+            "ZB_PLUGINS_FILE" => Some(p.clone()),
+            _ => None,
+        })
+        .expect("khai báo plugin hợp lệ");
+        assert_eq!(cfg.plugins.len(), 1);
+        assert_eq!(cfg.plugins[0].name, "do-vs");
+        assert!(cfg.plugins[0].write);
+        assert_eq!(cfg.plugins[0].args, vec!["--dem"]);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn g19_plugins_ten_va_lenh_sai_bi_chan() {
+        let dir = std::env::temp_dir().join(format!("zb-cfg-g19-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (body, why) in [
+            (r#"[{"name":"Viết Hoa","command":"/bin/x"}]"#, "tên hoa"),
+            (r#"[{"name":"ok","command":"rel/ative"}]"#, "lệnh tương đối"),
+            (
+                r#"[{"name":"ok","command":"/bin/x","interval_secs":5}]"#,
+                "chu kỳ quá ngắn",
+            ),
+            (
+                r#"[{"name":"ok","command":"/bin/x","timeout_secs":99999}]"#,
+                "trần quá dài",
+            ),
+        ] {
+            let path = dir.join(format!("bad-{}.json", why.len() + body.len()));
+            std::fs::write(&path, body).unwrap();
+            let p = path.to_str().unwrap().to_owned();
+            let cfg = Config::from_lookup(move |k| match k {
+                "DATABASE_URL" => Some("postgres://t".into()),
+                "ZB_PLUGINS_FILE" => Some(p.clone()),
+                _ => None,
+            });
+            assert!(cfg.is_err(), "khai báo sai ({why}) phải bị chặn");
+            std::fs::remove_file(&path).ok();
+        }
+        std::fs::remove_dir(&dir).ok();
     }
 }

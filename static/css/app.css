@@ -108,6 +108,14 @@ h1 {
     font-weight: 700;
 }
 
+/* G19: logo dạng ảnh (plugin giao diện) — bo theo --radius, không méo. */
+img.logo,
+img.logo-sm,
+img.brand-mini {
+    object-fit: cover;
+    padding: 0;
+}
+
 .wordmark {
     font-family: var(--font-serif);
     font-size: clamp(1.3rem, 4.5vw, 1.6rem);

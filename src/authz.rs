@@ -43,6 +43,8 @@ pub const FILE_MANAGE: &str = "file.manage";
 pub const SHARE_CREATE: &str = "share.create";
 #[allow(dead_code)]
 pub const APP_USE: &str = "app.use";
+#[allow(dead_code)]
+pub const PLUGIN_MANAGE: &str = "plugin.manage";
 
 /// Toàn bộ permission key của hệ thống — dùng để kiểm tra chéo trong unit test.
 #[allow(dead_code)]
@@ -57,6 +59,7 @@ pub const ALL_PERMISSIONS: &[&str] = &[
     FILE_MANAGE,
     SHARE_CREATE,
     APP_USE,
+    PLUGIN_MANAGE,
 ];
 
 #[allow(dead_code)]
@@ -189,6 +192,11 @@ impl PermKey for BaseAdmin {
 pub struct AppUse;
 impl PermKey for AppUse {
     const KEY: &'static str = APP_USE;
+}
+
+pub struct PluginManage;
+impl PermKey for PluginManage {
+    const KEY: &'static str = PLUGIN_MANAGE;
 }
 
 impl<P: PermKey> FromRequestParts<AppState> for Access<P> {
@@ -438,6 +446,12 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("fed.inbound_removed", "Gỡ chia sẻ đã nhận"),
     ("fed.inbound_revoked", "Chia sẻ nhận bị thu hồi"),
     ("fed.sync_suspended", "Tạm ngừng đồng bộ liên máy chủ"),
+    ("plugin.provision", "Dựng tài khoản plugin"),
+    ("plugin.run", "Plugin chạy"),
+    ("plugin.run_now", "Hẹn plugin chạy ngay"),
+    ("plugin.toggle", "Bật / tắt plugin"),
+    ("plugin.permissions", "Đổi quyền plugin"),
+    ("e2ee.token_denied", "Token bị chặn khỏi nội dung E2EE"),
 ];
 
 #[cfg(test)]
@@ -451,13 +465,14 @@ mod tests {
             assert!(!key.is_empty(), "permission key không được rỗng");
             assert!(seen.insert(*key), "permission key trùng nhau: {key}");
         }
-        assert_eq!(ALL_PERMISSIONS.len(), 10);
+        assert_eq!(ALL_PERMISSIONS.len(), 11);
     }
 
     #[test]
     fn permkey_markers_map_to_their_keys() {
         assert_eq!(<ManageMembers as PermKey>::KEY, MEMBER_MANAGE);
         assert_eq!(<ReadAudit as PermKey>::KEY, AUDIT_READ);
+        assert_eq!(<PluginManage as PermKey>::KEY, PLUGIN_MANAGE);
     }
 
     #[test]
