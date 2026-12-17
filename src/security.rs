@@ -58,6 +58,39 @@ pub fn security_headers_response(mut res: Response) -> Response {
     res
 }
 
+/// URL quay về an toàn cho redirect sau một form: chỉ nhận đường dẫn nội bộ
+/// (bắt đầu bằng `/`, không phải `//host` hay `/\host`, không ký tự điều khiển),
+/// ngoài ra dùng `fallback` — chặn open redirect qua trường `back` của form.
+pub fn safe_back(raw: &str, fallback: &str) -> String {
+    let internal = raw.starts_with('/')
+        && !raw[1..].starts_with(['/', '\\'])
+        && !raw.bytes().any(|b| b <= 0x20 || b == 0x7f);
+    if internal {
+        raw.to_owned()
+    } else {
+        fallback.to_owned()
+    }
+}
+
+/// Ô dữ liệu ghi ra CSV / bảng tính mà máy khách có thể mở bằng Excel hoặc
+/// LibreOffice Calc: ô bắt đầu bằng `=`, `+`, `-`, `@` bị bảng tính chạy
+/// như công thức (gọi DDE, truy URL ngoài…). Chèn nháy đơn để Excel coi là
+/// văn bản. Số âm, số dương có dấu vẫn giữ nguyên để còn tính toán được.
+pub fn csv_safe(s: &str) -> String {
+    let t = s.trim_start_matches([' ', '\t', '\r', '\n']);
+    let dangerous = match t.as_bytes().first() {
+        Some(b'=') | Some(b'@') => true,
+        Some(b'+') | Some(b'-') => t.trim_start_matches(['+', '-']).is_empty()
+            || t.parse::<f64>().is_err(),
+        _ => false,
+    };
+    if dangerous {
+        format!("'{s}")
+    } else {
+        s.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::CSP;
@@ -85,5 +118,30 @@ mod tests {
             .find(|d| d.starts_with("default-src"))
             .unwrap();
         assert_eq!(default_src, "default-src 'self'");
+    }
+
+    #[test]
+    fn safe_back_chi_nhan_duong_dan_noi_bo() {
+        use super::safe_back;
+        assert_eq!(safe_back("/app/files?folder=1", "/app"), "/app/files?folder=1");
+        assert_eq!(safe_back("", "/app"), "/app");
+        assert_eq!(safe_back("https://evil.example/", "/app"), "/app");
+        assert_eq!(safe_back("//evil.example/", "/app"), "/app");
+        assert_eq!(safe_back("/\\evil.example/", "/app"), "/app");
+        assert_eq!(safe_back("/app\r\nLocation: x", "/app"), "/app");
+        assert_eq!(safe_back("evil.example/", "/app"), "/app");
+    }
+
+    #[test]
+    fn csv_safe_vo_hieu_cong_thuc() {
+        use super::csv_safe;
+        assert_eq!(csv_safe("=HYPERLINK(\"http://x\")"), "'=HYPERLINK(\"http://x\")");
+        assert_eq!(csv_safe("@SUM(1)"), "'@SUM(1)");
+        assert_eq!(csv_safe("-2+3+cmd|' /C calc'!A0"), "'-2+3+cmd|' /C calc'!A0");
+        assert_eq!(csv_safe("  =1+1"), "'  =1+1");
+        assert_eq!(csv_safe("-12.5"), "-12.5");
+        assert_eq!(csv_safe("+5"), "+5");
+        assert_eq!(csv_safe("Nguyễn Văn A"), "Nguyễn Văn A");
+        assert_eq!(csv_safe(""), "");
     }
 }

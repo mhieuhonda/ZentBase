@@ -351,6 +351,18 @@ pub async fn decide(
     if status != "pending" {
         return Err(format!("yêu cầu đã được xử lý ({status})"));
     }
+    // Người tạo yêu cầu không được tự duyệt yêu cầu của mình.
+    let self_requested = sqlx::query_scalar::<_, bool>(
+        "select exists (select 1 from approval_requests where id = $1 and requested_by = $2)",
+    )
+    .bind(approval_id)
+    .bind(user)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|e| format!("không đọc được yêu cầu: {e}"))?;
+    if self_requested {
+        return Err("không thể tự duyệt yêu cầu do mình tạo".into());
+    }
     if assigned_to != user {
         return Err("chỉ người đang giữ lượt duyệt được xác nhận".into());
     }

@@ -51,7 +51,7 @@ impl<K: Eq + std::hash::Hash + Clone, T> TtlCache<K, T> {
 
     /// Giá trị còn hạn của `key`, hoặc `None` nếu chưa có / đã hết hạn.
     pub fn get(&self, key: &K) -> Option<Arc<T>> {
-        let mut guard = self.inner.lock().expect("khóa cache metadata");
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match guard.get(key) {
             Some((at, value)) if at.elapsed() < self.ttl => Some(Arc::clone(value)),
             _ => {
@@ -67,7 +67,9 @@ impl<K: Eq + std::hash::Hash + Clone, T> TtlCache<K, T> {
         let arc = Arc::new(value);
         self.inner
             .lock()
-            .expect("khóa cache metadata")
+            // Mutex chỉ bị poison khi một luồng khác panic giữa chừng; dữ liệu
+            // cache vẫn dùng được nên lấy lại guard thay vì lan panic.
+            .unwrap_or_else(|e| e.into_inner())
             .insert(key, (Instant::now(), Arc::clone(&arc)));
         arc
     }

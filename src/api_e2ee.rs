@@ -160,26 +160,19 @@ pub async fn device_revoke(
     body: Option<Json<RevokeBody>>,
 ) -> Result<Response, AppError> {
     let _ = body; // note chỉ để khớp hình thức các API khác; không log nội dung.
-    let mut spaces = e2ee::revoke_device(&state.pool, current.user.id, id).await?;
-    if spaces.is_empty() {
-        // Không space nào quay: hoặc thiết bị không tồn tại / đã bị thu hồi.
-        // Phân biệt bằng chính dấu hiệu revoke thành công: thiếu hàng thiết bị
-        // sống đồng nghĩa không tìm thấy.
-        let still_alive = sqlx::query_scalar::<_, bool>(
-            "select exists (select 1 from e2ee_devices where id = $1 and user_id = $2 and revoked_at is null)",
-        )
-        .bind(id)
-        .bind(current.user.id)
-        .fetch_one(&state.pool)
-        .await?;
-        if still_alive {
-            // Thiết bị thật nhưng chưa từng có DEK — thu hồi dọn sau (đã chạy
-            // trong revoke_device), trả danh sách rỗng.
-            spaces.clear();
-        } else {
-            return Ok(not_found());
-        }
+    // Soát sự tồn tại TRƯỚC khi thu hồi: sau khi đặt revoked_at, thiết bị vừa
+    // thu hồi không còn "đang sống" và lần kiểm sau đó trả 404 dù đã thành công.
+    let alive = sqlx::query_scalar::<_, bool>(
+        "select exists (select 1 from e2ee_devices where id = $1 and user_id = $2 and revoked_at is null)",
+    )
+    .bind(id)
+    .bind(current.user.id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !alive {
+        return Ok(not_found());
     }
+    let spaces = e2ee::revoke_device(&state.pool, current.user.id, id).await?;
     audit(
         &state.pool,
         Some(current.user.id),
@@ -725,7 +718,11 @@ pub fn router() -> Router<AppState> {
             post(wrapped_dek_put).get(wrapped_deks_list),
         )
         .route("/api/v1/e2ee/backup", post(backup_put).get(backup_get))
-        .route("/api/v1/e2ee/files", post(upload_e2ee_file))
+        // Ciphertext của tệp riêng tư lớn hơn trần 2MB mặc định của axum.
+        .route(
+            "/api/v1/e2ee/files",
+            post(upload_e2ee_file).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/api/v1/e2ee/files/{id}", get(get_e2ee_file))
         .route("/api/v1/e2ee/files/{id}/download", get(download_e2ee_file))
 }

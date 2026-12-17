@@ -239,7 +239,16 @@ pub async fn upload_single(
                     .text()
                     .await
                     .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
-                folder_id = Uuid::parse_str(raw.trim()).ok();
+                // folder_id sai không được lặng lẽ về gốc: tệp rơi nhầm thư mục.
+                let raw = raw.trim().to_owned();
+                folder_id = if raw.is_empty() {
+                    None
+                } else {
+                    Some(
+                        Uuid::parse_str(&raw)
+                            .map_err(|_| AppError(anyhow::anyhow!("folder_id không hợp lệ")))?,
+                    )
+                };
             }
             "file" => {
                 match ingest_multipart_field(&state, current.current.user.id, folder_id, field)
@@ -680,11 +689,15 @@ async fn blob_response(
         Some(_) => {
             // tải phiên bản cụ thể
             let versions = files::versions_of(&state.pool, f.id).await?;
-            versions
-                .iter()
-                .find(|v| Some(v.version) == version)
-                .map(|v| v.checksum.clone())
-                .ok_or_else(|| AppError(anyhow::anyhow!("không có phiên bản này")))?
+            // Phiên bản không tồn tại là lỗi của client, không phải 500.
+            match versions.iter().find(|v| Some(v.version) == version) {
+                Some(v) => v.checksum.clone(),
+                None => {
+                    return Ok(axum::response::IntoResponse::into_response(
+                        axum::http::StatusCode::NOT_FOUND,
+                    ))
+                }
+            }
         }
         None => f.checksum.clone(),
     };

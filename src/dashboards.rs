@@ -209,12 +209,29 @@ pub async fn save_widget(
     Ok(id)
 }
 
-pub async fn delete_widget(pool: &PgPool, id: Uuid) -> Result<bool, AppError> {
-    let res = sqlx::query("delete from dash_widgets where id = $1")
+pub async fn delete_widget(pool: &PgPool, id: Uuid, dashboard_id: Uuid) -> Result<bool, AppError> {
+    let res = sqlx::query("delete from dash_widgets where id = $1 and dashboard_id = $2")
         .bind(id)
+        .bind(dashboard_id)
         .execute(pool)
         .await?;
     Ok(res.rows_affected() > 0)
+}
+
+/// Một báo cáo của dashboard — `None` khi id không thuộc dashboard.
+pub async fn report_of(
+    pool: &PgPool,
+    dashboard_id: Uuid,
+    report_id: Uuid,
+) -> Result<Option<ReportRow>, AppError> {
+    let row = sqlx::query_as::<_, ReportRow>(
+        "select * from dash_reports where id = $1 and dashboard_id = $2",
+    )
+    .bind(report_id)
+    .bind(dashboard_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
 }
 
 // ---------- bố cục theo người ----------
@@ -364,10 +381,24 @@ async fn fetch_points(
     order: String,
     limit: i64,
 ) -> Result<Vec<Point>, AppError> {
+    fetch_points_grouped(pool, schema, filters, select, "1", order, limit).await
+}
+
+/// Như `fetch_points` nhưng nhóm theo biểu thức `group`; `order` phải là một
+/// biểu thức đã nằm trong GROUP BY, nếu không Postgres báo 42803.
+async fn fetch_points_grouped(
+    pool: &PgPool,
+    schema: &TableSchema,
+    filters: &[FilterCond],
+    select: String,
+    group: &str,
+    order: String,
+    limit: i64,
+) -> Result<Vec<Point>, AppError> {
     let physical = &schema.table.physical_name;
     let (conds, binds) = data::filter_where(schema, filters).map_err(|e| AppError(anyhow!(e)))?;
     let sql = format!(
-        "select {select} from {physical} where {} group by 1 {order} limit {limit}",
+        "select {select} from {physical} where {} group by {group} {order} limit {limit}",
         where_clause(&conds)
     );
     let mut q = sqlx::query(AssertSqlSafe(sql));
@@ -437,19 +468,26 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
         ..Default::default()
     };
 
-    // count không cần trường; sum/avg/min/max cần trường (default id).
-    let value_col = |key: &str| -> Result<(String, &'static str), AppError> {
-        if key.is_empty() {
-            Ok(("id".into(), "uuid"))
-        } else {
-            data::aggregate_col_typed(&schema, key).map_err(|e| AppError(anyhow!(e)))
-        }
-    };
+    // count không cần trường; sum/avg/min/max phải có trường số — trước đây
+    // trường rỗng rơi về id::uuid và sum(id::uuid) làm hỏng cả truy vấn.
     let func_of = || {
         if wc.func.is_empty() {
             "count"
         } else {
             wc.func.as_str()
+        }
+    };
+    let value_col = |key: &str| -> Result<(String, &'static str), AppError> {
+        if key.is_empty() {
+            if func_of() == "count" {
+                Ok(("id".into(), "uuid"))
+            } else {
+                Err(AppError(anyhow!(
+                    "sum/avg/min/max cần chọn trường giá trị cho widget"
+                )))
+            }
+        } else {
+            data::aggregate_col_typed(&schema, key).map_err(|e| AppError(anyhow!(e)))
         }
     };
 
@@ -466,8 +504,12 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
             let (vcol, vtype) = value_col(&wc.field)?;
             let expr = agg_expr(func_of(), &vcol, vtype).map_err(|e| AppError(anyhow!(e)))?;
             let sel = format!("{}::text as label, ({expr})::float8 as value", gcol);
+            // Nhãn là text nhưng vẫn sắp theo giá trị gốc: đưa cả hai biểu thức
+            // vào GROUP BY để ORDER BY không bị báo 42803.
+            let group = format!("{gcol}::text, {gcol}::{gtype}");
             let ord = format!("order by {}::{}", gcol, gtype);
-            wd.points = fetch_points(pool, &schema, &filters, sel, ord, MAX_BUCKETS).await?;
+            wd.points =
+                fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, MAX_BUCKETS).await?;
             wd.stat = wd.points.iter().map(|p| p.value).sum();
         }
         "time" => {
@@ -491,9 +533,12 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
         "pie" => {
             let (gcol, gtype) =
                 data::aggregate_col_typed(&schema, &wc.group).map_err(|e| AppError(anyhow!(e)))?;
+            let group = format!("{gcol}::text, {gcol}::{gtype}");
             let sel = format!("{}::text as label, count(*)::float8 as value", gcol);
             let ord = format!("order by {}::{}", gcol, gtype);
-            wd.points = fetch_points(pool, &schema, &filters, sel, ord, MAX_BUCKETS).await?;
+            wd.points =
+                fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, MAX_BUCKETS)
+                    .await?;
             wd.stat = wd.points.iter().map(|p| p.value).sum();
         }
         "table" => {
@@ -503,9 +548,10 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
             let expr = agg_expr(func_of(), &vcol, vtype).map_err(|e| AppError(anyhow!(e)))?;
             let n = if wc.top <= 0 { 10 } else { wc.top };
             let n = n.clamp(TOP_N_RANGE.0, TOP_N_RANGE.1);
+            let group = format!("{gcol}::text, {gcol}::{gtype}");
             let sel = format!("{}::text as label, ({expr})::float8 as value", gcol);
             let ord = format!("order by {}::{}", gcol, gtype);
-            wd.rows = fetch_points(pool, &schema, &filters, sel, ord, n).await?;
+            wd.rows = fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, n).await?;
             wd.stat = wd.rows.iter().map(|p| p.value).sum();
         }
         other => return Err(AppError(anyhow!("loại widget {other} không hỗ trợ"))),
@@ -888,6 +934,11 @@ pub async fn load_aggregates(
     if rows.is_empty() {
         return Ok(None);
     }
+    // Widget bảng lưu các hàng vào cùng bảng đó (bucket = nhãn): đọc về `rows`,
+    // nếu không dashboard của bảng lớn hiện widget bảng trống.
+    let is_table = load_widget(pool, widget_id)
+        .await?
+        .is_some_and(|w| w.kind == "table");
     let mut wd = WidgetData {
         computed_at: rows[0].3,
         rows_scanned: rows[0].2,
@@ -897,8 +948,8 @@ pub async fn load_aggregates(
     for (bucket, value, _, _) in rows {
         if bucket.is_empty() {
             wd.stat = value;
-        } else {
-            wd.points.push(Point {
+        } else if is_table {
+            wd.rows.push(Point {
                 label: bucket,
                 value,
             });

@@ -258,9 +258,7 @@ pub async fn share_note(
         .await?
         .ok_or("ghi chú không tồn tại hoặc đã bị xoá")?;
     let token = new_session_token();
-    let expires = days
-        .filter(|d| *d > 0)
-        .map(|d| Utc::now() + Duration::days(d));
+    let expires = crate::files::share_expiry(days);
     sqlx::query("insert into note_shares (note_id, token_hash, created_by, expires_at) values ($1, $2, $3, $4)")
         .bind(note_id)
         .bind(token_hash(&token))
@@ -447,7 +445,8 @@ pub async fn list_events_in(
         "select id, owner_id, title, body, location, starts_at, ends_at, all_day, rrule, ical_uid, deleted_at, created_at, updated_at
          from calendar_events
          where owner_id = $1 and deleted_at is null
-           and starts_at <= $3 and ends_at >= $2
+           and starts_at <= $3
+           and (ends_at >= $2 or (rrule is not null and rrule <> ''))
          order by starts_at",
     )
     .bind(owner)
@@ -625,9 +624,7 @@ pub async fn share_event(
         .await?
         .ok_or("sự kiện không tồn tại")?;
     let token = new_session_token();
-    let expires = days
-        .filter(|d| *d > 0)
-        .map(|d| Utc::now() + Duration::days(d));
+    let expires = crate::files::share_expiry(days);
     sqlx::query("insert into event_shares (event_id, token_hash, created_by, expires_at) values ($1, $2, $3, $4)")
         .bind(event_id)
         .bind(token_hash(&token))
@@ -690,10 +687,12 @@ pub async fn photos_to_index(
 ) -> Result<Vec<crate::files::FileRow>, AppError> {
     let rows = sqlx::query_as::<_, crate::files::FileRow>(
         "select f.id, f.folder_id, f.name, f.owner_id, f.current_version, f.size, f.checksum,
-                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at
+                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at,
+                f.e2ee_space, f.e2ee_name_enc
          from files f
          left join photo_index p on p.file_id = f.id
-         where p.file_id is null and f.deleted_at is null and f.content_type like 'image/%'
+         where p.file_id is null and f.deleted_at is null and f.e2ee_space is null
+           and f.content_type like 'image/%'
          order by f.created_at
          limit $1",
     )
@@ -725,7 +724,8 @@ pub async fn library_photos(
 ) -> Result<Vec<crate::files::FileRow>, AppError> {
     let rows = sqlx::query_as::<_, crate::files::FileRow>(
         "select f.id, f.folder_id, f.name, f.owner_id, f.current_version, f.size, f.checksum,
-                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at
+                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at,
+                f.e2ee_space, f.e2ee_name_enc
          from photo_index p
          join files f on f.id = p.file_id
          where p.owner_id = $1 and f.deleted_at is null
@@ -919,7 +919,8 @@ pub async fn album_photos(
 ) -> Result<Vec<crate::files::FileRow>, AppError> {
     let rows = sqlx::query_as::<_, crate::files::FileRow>(
         "select f.id, f.folder_id, f.name, f.owner_id, f.current_version, f.size, f.checksum,
-                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at
+                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at,
+                f.e2ee_space, f.e2ee_name_enc
          from photo_album_files af
          join files f on f.id = af.file_id
          join photo_albums a on a.id = af.album_id
@@ -957,9 +958,7 @@ pub async fn share_album(
         .await?
         .ok_or("album không tồn tại")?;
     let token = new_session_token();
-    let expires = days
-        .filter(|d| *d > 0)
-        .map(|d| Utc::now() + Duration::days(d));
+    let expires = crate::files::share_expiry(days);
     sqlx::query("insert into album_shares (album_id, token_hash, created_by, expires_at) values ($1, $2, $3, $4)")
         .bind(album_id)
         .bind(token_hash(&token))

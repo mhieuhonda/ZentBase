@@ -109,6 +109,29 @@ async fn audit_data(
     audit(&state.pool, actor, action, target, detail, None).await
 }
 
+/// Thông điệp lỗi trả cho client: lỗi nghiệp vụ giữ nguyên câu; lỗi database /
+/// sqlx thì thay bằng câu chung để không lộ chi tiết nội bộ (tên cột, ràng buộc).
+fn user_msg(e: &AppError) -> String {
+    let s = format!("{:#}", e.0);
+    let lower = s.to_ascii_lowercase();
+    if [
+        "database",
+        "sqlx",
+        "db error",
+        "constraint",
+        "syntax error",
+        "relation \"",
+        "column \"",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        "thao tác không thành công".to_owned()
+    } else {
+        s
+    }
+}
+
 // ---------- base ----------
 
 pub async fn create_base(
@@ -158,6 +181,7 @@ pub async fn list_bases(
 /// Base có ít nhất một bảng: trả kèm danh sách bảng để UI dùng chung.
 pub async fn get_base(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(base_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let Some(base) = data::list_bases(&state.pool)
@@ -202,7 +226,7 @@ pub async fn create_table(
     }
     let id = match data::create_table(&state.pool, base_id, name, &body.fields).await {
         Ok(id) => id,
-        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => return Ok(bad_request(user_msg(&e))),
     };
     audit_data(
         &state,
@@ -221,6 +245,7 @@ pub async fn create_table(
 
 pub async fn list_tables(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(base_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let tables = data::list_tables(&state.pool, base_id).await?;
@@ -261,7 +286,7 @@ pub async fn rename_table(
         return Ok(resp);
     }
     if let Err(e) = data::rename_table(&state.pool, table_id, name).await {
-        return Ok(bad_request(format!("{:#}", e.0)));
+        return Ok(bad_request(user_msg(&e)));
     }
     // Cấu trúc đã đổi: huỷ cache schema của bảng (G10).
     state.meta.invalidate_schema(table_id);
@@ -306,7 +331,7 @@ pub async fn drop_table(
     // G18: lỗi nghiệp vụ (bảng mirror federation chỉ đọc, bảng không tồn
     // tại…) trả 422 kèm thông điệp, không phải lỗi máy chủ.
     if let Err(e) = data::drop_table(&state.pool, table_id).await {
-        return Ok(bad_request(format!("{:#}", e.0)));
+        return Ok(bad_request(user_msg(&e)));
     }
     // Bảng đã xoá: cache schema nếu còn sẽ phục vụ dữ liệu cũ — huỷ ngay (G10).
     state.meta.invalidate_schema(table_id);
@@ -333,6 +358,7 @@ pub async fn drop_table(
 
 pub async fn list_fields(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(table_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
@@ -384,7 +410,7 @@ pub async fn add_field(
     }
     let id = match data::add_field(&state.pool, table_id, &body).await {
         Ok(id) => id,
-        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => return Ok(bad_request(user_msg(&e))),
     };
     // Trường mới: cache schema của bảng đã cũ — huỷ để lần đọc sau nạp lại (G10).
     state.meta.invalidate_schema(table_id);
@@ -458,7 +484,7 @@ pub async fn remove_field(
             .await;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => Ok(bad_request(user_msg(&e))),
     }
 }
 
@@ -511,6 +537,7 @@ fn parse_list_query(schema: &data::TableSchema, q: &RecordQuery) -> Result<ListP
 
 pub async fn list_records_api(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(table_id): Path<Uuid>,
     Query(q): Query<RecordQuery>,
 ) -> Result<Response, AppError> {
@@ -523,7 +550,7 @@ pub async fn list_records_api(
     };
     let (mut records, next) = match data::list_records(&state.pool, &schema, &params).await {
         Ok(r) => r,
-        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => return Ok(bad_request(user_msg(&e))),
     };
     enrich_attachments(&state, &schema, &mut records).await?;
     let items: Vec<_> = records
@@ -606,6 +633,7 @@ async fn enrich_attachments(
 
 pub async fn get_record_api(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
@@ -664,7 +692,7 @@ pub async fn create_record(
             )
                 .into_response())
         }
-        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => Ok(bad_request(user_msg(&e))),
     }
 }
 
@@ -777,7 +805,7 @@ pub async fn update_record(
                 json!({ "id": r.id, "label": r.label, "data": r.data }),
             ))
         }
-        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => Ok(bad_request(user_msg(&e))),
     }
 }
 
@@ -868,7 +896,7 @@ pub async fn trash_record(
         }
         Ok(Ok(false)) => Ok(not_found()),
         Ok(Err(e)) => Ok(bad_request(e)),
-        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => Ok(bad_request(user_msg(&e))),
     }
 }
 
@@ -914,7 +942,7 @@ pub async fn restore_record(
         }
         Ok(Ok(false)) => Ok(not_found()),
         Ok(Err(e)) => Ok(bad_request(e)),
-        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => Ok(bad_request(user_msg(&e))),
     }
 }
 
@@ -955,7 +983,7 @@ pub async fn purge_record(
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Ok(false) => Ok(not_found()),
-        Err(e) => Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => Ok(bad_request(user_msg(&e))),
     }
 }
 
@@ -1014,29 +1042,40 @@ pub async fn recompute_table(
     if formulas.is_empty() {
         return Ok(ok_json(json!({ "recomputed": 0 })));
     }
-    let params = ListParams {
-        limit: 500,
-        ..Default::default()
-    };
-    let (records, _) = data::list_records(&state.pool, &schema, &params).await?;
+    // Duyệt hết bảng theo con trỏ, mỗi khối 500 — sắp xếp mặc định là
+    // created_at desc + id, hai cột không đổi khi ghi trường tính toán nên
+    // con trỏ đứng giữa chừng vẫn chính xác.
     let mut recomputed = 0usize;
-    for rec in &records {
-        let mut patch = serde_json::Map::new();
-        for (key, expr_str) in &formulas {
-            if let Ok(expr) = compute::parse_formula(expr_str) {
-                if let Ok(v) = compute::compute_formula(&expr, &rec.data, &schema) {
-                    patch.insert(key.clone(), v);
+    let mut cursor: Option<(Vec<Value>, Uuid)> = None;
+    loop {
+        let params = ListParams {
+            limit: 500,
+            cursor: cursor.clone(),
+            ..Default::default()
+        };
+        let (records, next) = data::list_records(&state.pool, &schema, &params).await?;
+        for rec in &records {
+            let mut patch = serde_json::Map::new();
+            for (key, expr_str) in &formulas {
+                if let Ok(expr) = compute::parse_formula(expr_str) {
+                    if let Ok(v) = compute::compute_formula(&expr, &rec.data, &schema) {
+                        patch.insert(key.clone(), v);
+                    }
                 }
             }
+            if patch.is_empty() {
+                continue;
+            }
+            let update = serde_json::Value::Object(patch);
+            // Ghi kết quả tính toán thẳng vào JSONB, không qua validate
+            // (trường tính toán bị validate chặn giá trị tay — hợp lý).
+            data::update_computed(&state.pool, &schema, rec.id, &update).await?;
+            recomputed += 1;
         }
-        if patch.is_empty() {
-            continue;
+        match next {
+            Some(c) => cursor = Some(c),
+            None => break,
         }
-        let update = serde_json::Value::Object(patch);
-        // Ghi kết quả tính toán thẳng vào JSONB, không qua validate
-        // (trường tính toán bị validate chặn giá trị tay — hợp lý).
-        data::update_computed(&state.pool, &schema, rec.id, &update).await?;
-        recomputed += 1;
     }
     audit_data(
         &state,
@@ -1115,7 +1154,7 @@ pub async fn create_record_comment(
     let row = match comments::create_comment(&state.pool, current.user.id, target, &body.body).await
     {
         Ok(r) => r,
-        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => return Ok(bad_request(user_msg(&e))),
     };
     comments::mark_read(&state.pool, current.user.id, target).await?;
     audit_data(
@@ -1135,6 +1174,7 @@ pub async fn create_record_comment(
 
 pub async fn list_record_activity(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
     let rows = crate::activity::record_timeline(&state.pool, table_id, record_id, 100).await?;
@@ -1191,7 +1231,7 @@ pub async fn create_file_comment(
     let row = match comments::create_comment(&state.pool, current.user.id, target, &body.body).await
     {
         Ok(r) => r,
-        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => return Ok(bad_request(user_msg(&e))),
     };
     comments::mark_read(&state.pool, current.user.id, target).await?;
     audit_data(
@@ -1317,6 +1357,7 @@ fn view_json(v: &crate::views::ViewRow) -> serde_json::Value {
 
 pub async fn list_views_api(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(table_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let views = crate::views::list_views(&state.pool, table_id).await?;
@@ -1363,6 +1404,7 @@ pub async fn create_view_api(
 
 pub async fn get_view_api(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(view_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     match crate::views::load_view(&state.pool, view_id).await? {
@@ -1578,6 +1620,7 @@ pub async fn lock_view_api(
 /// Danh sách bản ghi theo đúng bộ lọc – sắp xếp của view.
 pub async fn view_records_api(
     State(state): State<AppState>,
+    _current: CurrentUser,
     Path(view_id): Path<Uuid>,
     Query(q): Query<ViewRecordsQuery>,
 ) -> Result<Response, AppError> {
@@ -1612,7 +1655,7 @@ pub async fn view_records_api(
     };
     let (mut records, next) = match data::list_records(&state.pool, &schema, &params).await {
         Ok(r) => r,
-        Err(e) => return Ok(bad_request(format!("{:#}", e.0))),
+        Err(e) => return Ok(bad_request(user_msg(&e))),
     };
     enrich_attachments(&state, &schema, &mut records).await?;
     let items: Vec<_> = records

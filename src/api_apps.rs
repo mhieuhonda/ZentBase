@@ -512,10 +512,12 @@ async fn shared_album_photo(
     .ok()??;
     sqlx::query_as::<_, files::FileRow>(
         "select f.id, f.folder_id, f.name, f.owner_id, f.current_version, f.size, f.checksum,
-                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at
+                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at,
+                f.e2ee_space, f.e2ee_name_enc
          from photo_album_files af
          join files f on f.id = af.file_id
-         where af.album_id = $1 and af.file_id = $2 and f.deleted_at is null",
+         where af.album_id = $1 and af.file_id = $2 and f.deleted_at is null
+           and f.e2ee_space is null",
     )
     .bind(album_id.0)
     .bind(file_id)

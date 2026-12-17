@@ -82,6 +82,8 @@ pub async fn restore_record(
 /// Xoá vĩnh viễn một bản ghi đang nằm trong thùng rác; dọn luôn bình luận,
 /// mốc đọc và dòng thời gian của bản ghi đó.
 pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Result<bool, AppError> {
+    // G18: bản ghi của bảng mirror federation chỉ đọc — không xoá vĩnh viễn.
+    crate::federation::ensure_table_writable(pool, schema.table.id).await?;
     let physical = &schema.table.physical_name;
     let result = sqlx::query(AssertSqlSafe(format!(
         "delete from {physical} where id = $1::uuid and deleted_at is not null"

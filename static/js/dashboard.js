@@ -133,6 +133,12 @@
             return p;
         }
 
+        function esc(s) {
+            return String(s).replace(/[&<>"']/g, function (c) {
+                return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+            });
+        }
+
         function computeE2ee(el) {
             var wid = el.getAttribute("data-e2ee-widget");
             var baseId = el.getAttribute("data-space");
@@ -167,10 +173,16 @@
                         var keys = Object.keys(groups).sort();
                         html = '<div class="zb-e2ee-rows">';
                         if (!keys.length) { html += '<div class="muted">Không có dữ liệu.</div>'; }
+                        // Nhãn nhóm là dữ liệu người dùng nhập nên phải escape trước khi
+                        // đưa vào innerHTML; số đếm là số nên ép kiểu qua Number.
                         keys.forEach(function (k) {
-                            html += '<div class="zb-e2ee-row"><span>' + k + '</span><b>' + groups[k] + "</b></div>";
+                            html += '<div class="zb-e2ee-row"><span>' + esc(k) + '</span><b>' + Number(groups[k]) + "</b></div>";
                         });
                         html += "</div>";
+                    }
+                    if (d.truncated) {
+                        html += '<p class="muted zb-e2ee-truncated">Bảng lớn hơn mức widget đọc được: số liệu trên chỉ tính trên '
+                            + d.records.length.toLocaleString("vi-VN") + " bản ghi đầu tiên.</p>";
                     }
                     el.innerHTML = html;
                     el.classList.remove("muted");

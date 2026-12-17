@@ -27,6 +27,11 @@ use crate::error::AppError;
 use crate::state::AppState;
 use crate::templates::{HtmlTemplate, NotFoundTemplate, UserView};
 
+/// Trần số bản ghi đọc cho một widget client-side (bảng E2EE). Vượt trần thì
+/// phản hồi mang `truncated: true` để trình duyệt nói rõ số liệu chỉ tính trên
+/// một phần thay vì âm thầm.
+const E2EE_WIDGET_MAX: usize = 100_000;
+
 fn user_view(current: &CurrentUser) -> UserView {
     let u = &current.user;
     UserView {
@@ -40,6 +45,50 @@ fn user_view(current: &CurrentUser) -> UserView {
         csrf: current.user.csrf_secret.clone(),
         locale: u.locale.clone().unwrap_or_else(|| "vi".into()),
     }
+}
+
+// ---------- quyền ----------
+
+/// Quyền sửa cấu trúc dashboard (tạo dashboard, thêm / sửa widget, thêm báo cáo):
+/// cần `record.edit` như mọi đường ghi dữ liệu khác.
+fn can_edit(current: &CurrentUser) -> bool {
+    current.can(authz::RECORD_EDIT)
+}
+
+/// Được xoá / đổi một thứ do `created_by` dựng: chính người tạo hoặc `base.admin`
+/// (`created_by` rỗng — người tạo đã bị xoá — thì chỉ base.admin).
+fn owns_dash(current: &CurrentUser, created_by: Option<Uuid>) -> bool {
+    match created_by {
+        Some(id) => id == current.user.id || current.can(authz::BASE_ADMIN),
+        None => current.can(authz::BASE_ADMIN),
+    }
+}
+
+/// Email nhận báo cáo hợp lệ: có phần tên máy, không ký tự điều khiển / khoảng
+/// trắng, tối đa 254 ký tự — chặn CRLF chui vào lời nhắn SMTP (xem dash_worker).
+fn valid_recipient(s: &str) -> bool {
+    s.len() <= 254
+        && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+        && match s.split_once('@') {
+            Some((local, domain)) => {
+                !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+            }
+            None => false,
+        }
+}
+
+/// Ghi audit rồi trả trang 403 cho các handler dashboard thiếu quyền.
+async fn deny_dash(state: &AppState, current: &CurrentUser, path: &str, required: &str) -> Response {
+    let _ = audit(
+        &state.pool,
+        Some(current.user.id),
+        "access.denied",
+        path,
+        serde_json::json!({ "required": required, "reason": "dashboard_not_allowed" }),
+        None,
+    )
+    .await;
+    authz::forbidden_page()
 }
 
 // ---------- context cho template ----------
@@ -80,6 +129,8 @@ pub struct ReportView {
     pub is_active: bool,
     pub last_sent_at: String,
     pub last_error: String,
+    /// Người xem được bật/tắt/xoá báo cáo này: người tạo hoặc base.admin.
+    pub can_manage: bool,
 }
 
 #[derive(Template)]
@@ -89,6 +140,8 @@ pub struct DashboardsTemplate {
     pub base_id: Uuid,
     pub base_name: String,
     pub dashboards: Vec<(Uuid, String)>,
+    /// Có quyền tạo dashboard (record.edit) — ẩn form tạo khi không có.
+    pub can_edit: bool,
     pub err: String,
 }
 
@@ -106,6 +159,10 @@ pub struct DashboardDetailTemplate {
     pub views: Vec<(Uuid, String)>,
     pub base_fields: Vec<(String, String)>,
     pub hours: Vec<i32>,
+    /// Có quyền sửa widget / thêm báo cáo (record.edit).
+    pub can_edit: bool,
+    /// Được xoá dashboard: người tạo hoặc base.admin.
+    pub can_delete: bool,
     /// Danh sách bảng có widget, dạng JSON — client mở một SSE mỗi bảng.
     pub tables_json: String,
     pub err: String,
@@ -117,6 +174,8 @@ pub struct DashboardDetailTemplate {
 #[template(path = "widget_frag.html")]
 pub struct WidgetFragTemplate {
     pub user: UserView,
+    /// Hiện nút xoá widget khi người xem có record.edit.
+    pub can_edit: bool,
     pub widgets: Vec<WidgetView>,
 }
 
@@ -185,6 +244,7 @@ pub async fn dashboard_page(
         base_id,
         base_name,
         dashboards: dashes.into_iter().map(|d| (d.id, d.name)).collect(),
+        can_edit: can_edit(&current),
         err: q.err.unwrap_or_default(),
     })
     .into_response())
@@ -253,12 +313,15 @@ pub async fn dashboard_detail(
                     .map(|t| t.format("%d/%m/%Y %H:%M UTC").to_string())
                     .unwrap_or_else(|| "—".into()),
                 last_error: r.last_error,
+                can_manage: can_edit(&current) && owns_dash(&current, Some(r.created_by)),
             })
             .collect(),
         tables,
         views: dviews,
         base_fields: fields,
         hours: (0..24).collect(),
+        can_edit: can_edit(&current),
+        can_delete: can_edit(&current) && owns_dash(&current, dash.created_by),
         tables_json: serde_json::to_string(&widget_tables).unwrap_or_else(|_| "[]".into()),
         err: q.err.unwrap_or_default(),
         ok: q.ok.unwrap_or_default(),
@@ -282,14 +345,22 @@ async fn render_widget_view(
     let mut e2ee = false;
     if let Some(tid) = wc.table_id {
         let live = live_count_of(state, tid).await?;
-        if live >= dashboards::LARGE_TABLE {
+        // Base riêng tư: server không tổng hợp, kể cả khi bảng lớn đã có kết quả tính sẵn.
+        if is_e2ee {
+            e2ee = true;
+        } else if live >= dashboards::LARGE_TABLE {
             wd = dashboards::load_aggregates(&state.pool, w.id)
                 .await?
                 .unwrap_or_default();
-        } else if is_e2ee {
-            e2ee = true;
         } else {
-            wd = dashboards::compute_widget(&state.pool, w).await?;
+            // Một widget cấu hình sai không được làm sập cả trang dashboard.
+            wd = match dashboards::compute_widget(&state.pool, w).await {
+                Ok(wd) => wd,
+                Err(e) => {
+                    tracing::warn!(%e, "widget {} tính lỗi", w.id);
+                    Default::default()
+                }
+            };
         }
     }
     if is_e2ee {
@@ -384,6 +455,18 @@ pub async fn dashboard_events(
     let Some(_dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    // Chỉ nhận sự kiện của bảng mà một widget của chính dashboard này dùng.
+    let used: bool = sqlx::query_scalar(
+        "select exists (select 1 from dash_widgets w
+         where w.dashboard_id = $1 and w.config->>'table_id' = $2::text)",
+    )
+    .bind(dashboard_id)
+    .bind(table_id.to_string())
+    .fetch_one(&state.pool)
+    .await?;
+    if !used {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let (_conn, rx) = state.hub.join(
         table_id,
         table_id,
@@ -423,6 +506,7 @@ pub async fn widget_fragment(
     let v = render_widget_view(&state, dash.base_id, &w).await?;
     Ok(HtmlTemplate(WidgetFragTemplate {
         user: user_view(&current),
+        can_edit: can_edit(&current),
         widgets: vec![v],
     })
     .into_response())
@@ -436,6 +520,9 @@ pub async fn create_dashboard_submit(
     Path(base_id): Path<Uuid>,
     RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
+    if !can_edit(&current) {
+        return Ok(deny_dash(&state, &current, &format!("/app/bases/{base_id}/dashboards"), authz::RECORD_EDIT).await);
+    }
     let form = parse_multi_form(&raw);
     let name = form
         .get("name")
@@ -469,6 +556,16 @@ pub async fn delete_dashboard_submit(
     let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    // Xoá dashboard là việc của người tạo nó hoặc quản trị (base.admin).
+    if !can_edit(&current) || !owns_dash(&current, dash.created_by) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/delete"),
+            authz::BASE_ADMIN,
+        )
+        .await);
+    }
     dashboards::delete_dashboard(&state.pool, dashboard_id).await?;
     audit(
         &state.pool,
@@ -488,6 +585,15 @@ pub async fn widget_save_submit(
     Path(dashboard_id): Path<Uuid>,
     Form(form): Form<WidgetForm>,
 ) -> Result<Response, AppError> {
+    if !can_edit(&current) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/widgets"),
+            authz::RECORD_EDIT,
+        )
+        .await);
+    }
     if !["stat", "bar", "hbar", "time", "pie", "table"].contains(&form.kind.as_str()) {
         return Ok(
             Redirect::to(&format!("/app/dashboards/{dashboard_id}?err=bad_kind")).into_response(),
@@ -504,11 +610,30 @@ pub async fn widget_save_submit(
             Redirect::to(&format!("/app/dashboards/{dashboard_id}?err=widget")).into_response(),
         );
     }
-    let filters: Vec<data::FilterCond> = form
-        .filters_json
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
+    let table_id = form.table_id.unwrap_or_default();
+    // Bộ lọc của widget đi qua đúng validator của G4: JSON hỏng hoặc op /
+    // trường lạ đều bị đẩy về với err=widget thay vì thành SQL lỗi về sau.
+    let widget_err = || {
+        Redirect::to(&format!("/app/dashboards/{dashboard_id}?err=widget")).into_response()
+    };
+    let filters: Vec<data::FilterCond> = match form.filters_json.as_deref() {
+        None | Some("") => vec![],
+        Some(s) => match serde_json::from_str(s) {
+            Ok(v) => v,
+            Err(_) => return Ok(widget_err()),
+        },
+    };
+    match state.meta.schema(&state.pool, table_id).await? {
+        Some(schema) => {
+            if filters
+                .iter()
+                .any(|f| crate::views::validate_filter_cond(&schema, f).is_err())
+            {
+                return Ok(widget_err());
+            }
+        }
+        None => return Ok(widget_err()),
+    }
     let cfg = serde_json::json!({
         "table_id": form.table_id,
         "view_id": form.view_id,
@@ -558,7 +683,16 @@ pub async fn widget_delete_submit(
     current: CurrentUser,
     Path((dashboard_id, widget_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
-    dashboards::delete_widget(&state.pool, widget_id).await?;
+    if !can_edit(&current) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/widgets/{widget_id}/delete"),
+            authz::RECORD_EDIT,
+        )
+        .await);
+    }
+    dashboards::delete_widget(&state.pool, widget_id, dashboard_id).await?;
     audit(
         &state.pool,
         Some(current.user.id),
@@ -580,6 +714,11 @@ pub async fn layout_save_submit(
 ) -> Result<Response, AppError> {
     let layout: Vec<dashboards::LayoutItem> =
         serde_json::from_str(&form.layout).unwrap_or_default();
+    let mut layout = layout;
+    layout.truncate(200);
+    if dashboards::load_dashboard(&state.pool, dashboard_id).await?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     dashboards::set_dash_prefs(
         &state.pool,
         current.user.id,
@@ -662,11 +801,20 @@ pub async fn report_create_submit(
     Path(dashboard_id): Path<Uuid>,
     Form(form): Form<ReportForm>,
 ) -> Result<Response, AppError> {
+    if !can_edit(&current) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/reports"),
+            authz::RECORD_EDIT,
+        )
+        .await);
+    }
     let recipients: Vec<String> = form
         .recipients
         .split(',')
         .map(|s| s.trim().to_string())
-        .filter(|s| s.contains('@') && !s.is_empty())
+        .filter(|s| valid_recipient(s))
         .collect();
     if recipients.is_empty() || recipients.len() > 20 {
         return Ok(Redirect::to(&format!(
@@ -707,6 +855,27 @@ pub async fn report_delete_submit(
     current: CurrentUser,
     Path((dashboard_id, report_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
+    if !can_edit(&current) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/reports/{report_id}/delete"),
+            authz::RECORD_EDIT,
+        )
+        .await);
+    }
+    let Some(report) = dashboards::report_of(&state.pool, dashboard_id, report_id).await? else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    if !owns_dash(&current, Some(report.created_by)) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/reports/{report_id}/delete"),
+            authz::BASE_ADMIN,
+        )
+        .await);
+    }
     dashboards::delete_report(&state.pool, report_id).await?;
     audit(
         &state.pool,
@@ -721,11 +890,32 @@ pub async fn report_delete_submit(
 }
 
 pub async fn report_toggle_submit(
-    State(_state): State<AppState>,
-    _current: CurrentUser,
+    State(state): State<AppState>,
+    current: CurrentUser,
     Path((dashboard_id, report_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
-    dashboards::toggle_report(&_state.pool, report_id).await?;
+    if !can_edit(&current) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/reports/{report_id}/toggle"),
+            authz::RECORD_EDIT,
+        )
+        .await);
+    }
+    let Some(report) = dashboards::report_of(&state.pool, dashboard_id, report_id).await? else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    };
+    if !owns_dash(&current, Some(report.created_by)) {
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/dashboards/{dashboard_id}/reports/{report_id}/toggle"),
+            authz::BASE_ADMIN,
+        )
+        .await);
+    }
+    dashboards::toggle_report(&state.pool, report_id).await?;
     Ok(Redirect::to(&format!("/app/dashboards/{dashboard_id}")).into_response())
 }
 
@@ -773,25 +963,31 @@ pub async fn widget_data_json(
         .schema(&state.pool, tid)
         .await?
         .ok_or_else(|| AppError(anyhow!("bảng của widget không tồn tại")))?;
-    let params = data::ListParams {
-        limit: 5000,
-        ..Default::default()
-    };
-    let (records, _) = data::list_records(&state.pool, &schema, &params).await?;
-    let wanted: Vec<&str> = {
-        let mut v: Vec<&str> = vec![];
-        if !wc.field.is_empty() {
-            v.push("f");
+    // Đọc hết bảng theo con trỏ (mỗi khối 500) — widget client-side tính trên
+    // toàn bộ bản ghi; vượt trần thì báo `truncated` để client nói rõ thay vì
+    // âm thầm chỉ tính một phần.
+    let mut records: Vec<data::RecordOut> = vec![];
+    let mut cursor: Option<(Vec<serde_json::Value>, Uuid)> = None;
+    let mut truncated = false;
+    loop {
+        let params = data::ListParams {
+            limit: 500,
+            cursor: cursor.clone(),
+            ..Default::default()
+        };
+        let (page, next) = data::list_records(&state.pool, &schema, &params).await?;
+        records.extend(page);
+        match next {
+            Some(c) => {
+                if records.len() >= E2EE_WIDGET_MAX {
+                    truncated = true;
+                    break;
+                }
+                cursor = Some(c);
+            }
+            None => break,
         }
-        if !wc.group.is_empty() {
-            v.push("g");
-        }
-        if !wc.date_field.is_empty() {
-            v.push("d");
-        }
-        v
-    };
-    let _ = wanted;
+    }
     let rows: Vec<serde_json::Value> = records
         .iter()
         .map(|r| {
@@ -831,6 +1027,7 @@ pub async fn widget_data_json(
         "kind": w.kind,
         "func": wc.func,
         "records": rows,
+        "truncated": truncated,
     }))
     .into_response())
 }

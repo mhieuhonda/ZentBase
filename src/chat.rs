@@ -813,6 +813,9 @@ pub async fn edit_message(
     editor_name: &str,
     content: &MessageContent,
 ) -> Result<MessageRow, AppError> {
+    if message.room_id != room.id {
+        return Err(AppError(anyhow::anyhow!("tin nhắn không thuộc phòng này")));
+    }
     if message.author_id != editor {
         return Err(AppError(anyhow::anyhow!(
             "chỉ người gửi mới sửa được tin nhắn"
@@ -840,7 +843,7 @@ pub async fn edit_message(
     let row: MessageRow = sqlx::query_as(
         "update chat_messages
          set body = $3, body_enc = $4, iv = $5, edited_at = now()
-         where id = $1 and author_id = $2 and deleted_at is null
+         where id = $1 and author_id = $2 and room_id = $6 and deleted_at is null
          returning id, room_id, author_id, body, body_enc, iv, file_ids, mentions,
                    created_at, edited_at, deleted_at",
     )
@@ -849,6 +852,7 @@ pub async fn edit_message(
     .bind(&body)
     .bind(&body_enc)
     .bind(&iv)
+    .bind(room.id)
     .fetch_one(&state.pool)
     .await?;
 
@@ -866,13 +870,20 @@ pub async fn delete_message(
     actor: Uuid,
     actor_name: &str,
 ) -> Result<(), AppError> {
+    if message.room_id != room.id {
+        return Err(AppError(anyhow::anyhow!("tin nhắn không thuộc phòng này")));
+    }
     if message.author_id != actor && !is_manager(&state.pool, room.id, actor).await? {
         return Err(AppError(anyhow::anyhow!(
             "chỉ người gửi hoặc manager phòng mới xoá được"
         )));
     }
-    sqlx::query("update chat_messages set deleted_at = now() where id = $1 and deleted_at is null")
+    sqlx::query(
+        "update chat_messages set deleted_at = now()
+         where id = $1 and room_id = $2 and deleted_at is null",
+    )
         .bind(message.id)
+    .bind(room.id)
         .execute(&state.pool)
         .await?;
     state

@@ -244,7 +244,10 @@ impl Rga {
         }
         let mut any_alive = false;
         for i in 0..n {
-            let cur = OpId::new(id.site, id.counter + i);
+            let cur = OpId::new(
+                id.site,
+                id.counter.checked_add(i).ok_or(CrdtErr::Malformed)?,
+            );
             match self.els.get_mut(&cur) {
                 None => return Err(CrdtErr::Pending),
                 Some(e) => {

@@ -83,7 +83,9 @@ pub async fn create_token(
     } else {
         json!(["read"])
     };
-    let expires = expires_in_days.map(|d| chrono::Utc::now() + chrono::Duration::days(d));
+    // Kẹp số ngày vào 1..=3650: form có thể gửi số lạ, Duration::days tràn sẽ panic.
+    let expires = expires_in_days
+        .map(|d| chrono::Utc::now() + chrono::Duration::days(d.clamp(1, 3650)));
     let row = sqlx::query_as::<_, TokenRow>(
         "insert into api_tokens (user_id, name, token_hash, prefix, scopes, expires_at)
          values ($1, $2, $3, $4, $5::jsonb, $6)

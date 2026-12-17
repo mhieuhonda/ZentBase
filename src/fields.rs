@@ -135,6 +135,18 @@ pub fn validate_value(
     if null {
         return Ok(());
     }
+    // Chuỗi chỉ toàn khoảng trắng hoặc mảng rỗng cũng là "trống" — trước đây
+    // required chỉ chặn null nên "" lọt qua.
+    if required {
+        let blank = match &value {
+            Value::String(s) => s.trim().is_empty(),
+            Value::Array(a) => a.is_empty(),
+            _ => false,
+        };
+        if blank {
+            return Err(format!("Trường {key} là bắt buộc, không được để trống."));
+        }
+    }
 
     match field_type {
         "single_line" => {

@@ -2124,6 +2124,17 @@ pub async fn sweep_stale_uploads(
 
 // ---------- chia sẻ link ----------
 
+/// Trần số ngày có hiệu lực của một link chia sẻ (10 năm). Chặn `days` khổng
+/// lồ từ form làm `Utc::now() + Duration::days` tràn DateTime và panic.
+pub const MAX_SHARE_DAYS: i64 = 3650;
+
+/// Hạn của link chia sẻ từ số ngày người dùng nhập: 0 / âm = không hết hạn,
+/// lớn hơn trần thì cắt về trần.
+pub fn share_expiry(days: Option<i64>) -> Option<chrono::DateTime<chrono::Utc>> {
+    days.filter(|d| *d > 0)
+        .map(|d| chrono::Utc::now() + chrono::Duration::days(d.min(MAX_SHARE_DAYS)))
+}
+
 pub async fn create_share(
     pool: &PgPool,
     owner: Uuid,

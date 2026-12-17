@@ -79,9 +79,13 @@ where
     }
 }
 
-/// Header CSV: đúng thứ tự key của các trường.
+/// Header CSV: đúng thứ tự key của các trường, đã vô hiệu công thức bảng tính.
 fn csv_headers(schema: &TableSchema) -> Vec<String> {
-    schema.fields.iter().map(|f| f.key.clone()).collect()
+    schema
+        .fields
+        .iter()
+        .map(|f| crate::security::csv_safe(&f.key))
+        .collect()
 }
 
 /// Nạp một khối bản ghi thành các dòng chuỗi (header theo TÊN trường cho XLSX).
@@ -99,6 +103,8 @@ fn rows_of_chunk(schema: &TableSchema, records: &[data::RecordOut]) -> Vec<Vec<S
 }
 
 /// Nạp một khối bản ghi thành các dòng chuỗi (header theo KEY cho CSV).
+/// Ô nào bắt đầu bằng `=`, `+`, `-`, `@` là dữ liệu do người dùng nhập, nhưng
+/// Excel sẽ chạy như công thức — vô hiệu trước khi ghi.
 fn rows_by_key_of_chunk(schema: &TableSchema, records: &[data::RecordOut]) -> Vec<Vec<String>> {
     records
         .iter()
@@ -106,7 +112,7 @@ fn rows_by_key_of_chunk(schema: &TableSchema, records: &[data::RecordOut]) -> Ve
             schema
                 .fields
                 .iter()
-                .map(|f| cell_text(r.data.get(&f.key)))
+                .map(|f| crate::security::csv_safe(&cell_text(r.data.get(&f.key))))
                 .collect()
         })
         .collect()

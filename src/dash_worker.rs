@@ -149,9 +149,14 @@ async fn build_charts(state: &AppState, dashboard_id: Uuid) -> anyhow::Result<Ve
             continue;
         }
         let wc = dashboards::WidgetConfig::parse(&w.config);
-        let mut wd = dashboards::compute_widget(&state.pool, w)
-            .await
-            .map_err(|e| anyhow!(e))?;
+        let mut wd = match dashboards::compute_widget(&state.pool, w).await {
+            Ok(wd) => wd,
+            // Một widget lỗi không được làm hỏng cả bản báo cáo.
+            Err(e) => {
+                tracing::warn!(%e, "widget {} tính lỗi", w.id);
+                Default::default()
+            }
+        };
         if let Some(tid) = wc.table_id {
             if let Some(n) = dashboards::cached_live_count(&state.pool, tid)
                 .await

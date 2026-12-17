@@ -251,6 +251,15 @@ pub fn router() -> Router<AppState> {
 
 /// Vòng quét worker: nhận job đang chờ, xử lý tới hết rồi quét tiếp.
 pub async fn import_loop(state: AppState) {
+    // Tiến trình khởi động lại: job còn 'running' là của lần chạy cũ bỏ dở,
+    // không ai xử lý nữa — đánh dấu hỏng thay vì để kẹt mãi.
+    let _ = sqlx::query(
+        "update import_jobs set status = 'failed',
+             error = 'tiến trình khởi động lại giữa chừng khi nhập', finished_at = now()
+         where status = 'running'",
+    )
+    .execute(&state.pool)
+    .await;
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         let claimed: Option<Uuid> = sqlx::query_scalar(
@@ -636,6 +645,8 @@ async fn run_job(state: &AppState, id: Uuid) -> anyhow::Result<()> {
             };
             match data::add_field(&state.pool, job.table_id, &def).await {
                 Ok(_) => {
+                    // Cột mới phải thấy ngay ở mọi truy vấn sau đó: huỷ cache schema (G10).
+                    state.meta.invalidate_schema(job.table_id);
                     new_matches.push(ColumnMatch {
                         header: h.clone(),
                         key: key.clone(),
