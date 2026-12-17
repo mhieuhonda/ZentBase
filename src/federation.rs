@@ -3090,8 +3090,11 @@ mod tests {
         assert!(major_of("0.1.0").is_some());
         assert_eq!(major_of("2.5.1"), Some(2));
         assert!(major_of("khong-phai").is_none());
-        assert!(compatible("0.1.0"));
+        // Bản 2.0: cùng major 2 tương thích, khác major từ chối.
+        assert!(compatible("2.0.0"));
+        assert!(compatible("2.9.1"));
         assert!(compatible(our_version()));
+        assert!(!compatible("0.1.0"));
         assert!(!compatible("1.0.0"));
         assert!(!compatible("rác"));
         assert!(version_error("1.2.3").contains("không khớp phiên bản lớn"));

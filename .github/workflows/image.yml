@@ -9,7 +9,10 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE: ghcr.io/${{ github.repository }}
+  # Tên repository có chữ in hoa (ZentBase) nhưng Docker yêu cầu tên ảnh
+  # lowercase — ghcr.io vẫn gắn ảnh về đúng repository vì slug GHCR không
+  # phân biệt hoa thường.
+  IMAGE: ghcr.io/mhieuhonda/zentbase
 
 jobs:
   build:
