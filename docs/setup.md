@@ -48,6 +48,7 @@ ZB_LISTEN_ADDR=0.0.0.0:8080 DATABASE_URL=postgres://user:pass@localhost/zentbase
 | `ZB_SESSION_IDLE_MINUTES` | 720 | hết hạn không hoạt động |
 | `ZB_FILE_QUOTA_MB` | 10240 | hạn mức mỗi người (MB) |
 | `ZB_METRICS_TOKEN` | trống | Bearer cho /metrics; trống = chỉ loopback |
+| `ZB_TRUSTED_PROXIES` | trống | IP/CIDR của reverse proxy được tin khi đọc `X-Forwarded-For`; trống = loopback + mạng riêng. Proxy trên địa chỉ công cộng (CDN) phải khai báo, nếu không mọi request bị tính là cùng một IP |
 | `ZB_LOG_FORMAT` | text | json cho stack thu thập log |
 
 Toàn bộ còn lại: xem `.env.example` có chú thích từng dòng.

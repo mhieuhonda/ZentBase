@@ -4,10 +4,12 @@
 
 use std::collections::HashSet;
 use std::marker::PhantomData;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::OnceLock;
 
 use axum::extract::ConnectInfo;
 use axum::extract::FromRequestParts;
+use axum::http::header::HeaderMap;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -81,6 +83,9 @@ pub const SYSTEM_ROLES: &[&str] = &[ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_VI
 pub struct CurrentUser {
     pub user: SessionUserRow,
     pub perms: HashSet<String>,
+    /// IP của client (có tính X-Forwarded-For từ proxy đáng tin) — handler
+    /// dùng để ghi audit thay vì tự đọc header.
+    pub ip: Option<String>,
 }
 
 impl CurrentUser {
@@ -97,6 +102,7 @@ impl FromRequestParts<AppState> for CurrentUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        let ip = client_ip(parts);
         // G8: API token đã được middleware của /api/v1 xác thực sẵn — dùng lại
         // kết quả đó; token vẫn đi qua cùng tầng phân quyền phía dưới.
         if let Some(resolved) = parts.extensions.get::<auth::ResolvedAuth>() {
@@ -104,6 +110,7 @@ impl FromRequestParts<AppState> for CurrentUser {
                 Ok(perms) => Ok(CurrentUser {
                     user: resolved.user.clone(),
                     perms,
+                    ip,
                 }),
                 Err(err) => {
                     tracing::error!(?err, "lỗi nạp quyền người dùng");
@@ -113,7 +120,7 @@ impl FromRequestParts<AppState> for CurrentUser {
         }
         match auth::session_user(&state.pool, &parts.headers, &state.config).await {
             Ok(Some(user)) => match state.meta.permissions(&state.pool, user.id).await {
-                Ok(perms) => Ok(CurrentUser { user, perms }),
+                Ok(perms) => Ok(CurrentUser { user, perms, ip }),
                 Err(err) => {
                     tracing::error!(?err, "lỗi nạp quyền người dùng");
                     Err(Redirect::to("/login"))
@@ -304,24 +311,134 @@ pub async fn deny(
     forbidden_page()
 }
 
-/// IP thật của client, ưu tiên X-Forwarded-For (đọc từ extension của request).
+/// IP của client dùng cho audit và rate limit (đọc địa chỉ kết nối từ extension
+/// của request).
 pub fn client_ip(parts: &Parts) -> Option<String> {
-    if let Some(xff) = parts
-        .headers
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip());
+    client_ip_of(&parts.headers, peer)
+}
+
+// ---------- proxy đáng tin ----------
+
+/// Một dải địa chỉ (CIDR) của reverse proxy được tin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Net {
+    addr: IpAddr,
+    prefix: u8,
+}
+
+impl Net {
+    fn parse(raw: &str) -> Option<Net> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let (addr, prefix) = match raw.split_once('/') {
+            Some((a, p)) => (a.trim(), p.trim().parse::<u8>().ok()?),
+            None => (raw, 255),
+        };
+        let addr: IpAddr = addr.parse().ok()?;
+        let max = match addr {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        let prefix = if prefix == 255 { max } else { prefix };
+        if prefix > max {
+            return None;
+        }
+        Some(Net { addr, prefix })
+    }
+
+    fn contains(&self, ip: IpAddr) -> bool {
+        match (self.addr, ip) {
+            (IpAddr::V4(net), IpAddr::V4(ip)) => {
+                let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix) };
+                u32::from(net) & mask == u32::from(ip) & mask
+            }
+            (IpAddr::V6(net), IpAddr::V6(ip)) => {
+                let a = net.octets();
+                let b = ip.octets();
+                let full = (self.prefix / 8) as usize;
+                if a[..full] != b[..full] {
+                    return false;
+                }
+                let rest = self.prefix % 8;
+                if rest == 0 {
+                    return true;
+                }
+                let mask = u8::MAX << (8 - rest);
+                a[full] & mask == b[full] & mask
+            }
+            _ => false,
+        }
+    }
+}
+
+static TRUSTED_PROXIES: OnceLock<Vec<Net>> = OnceLock::new();
+
+/// Mặc định: loopback + mạng riêng (RFC 1918, fc00::/7) — reverse proxy
+/// thường nằm cùng máy hoặc cùng mạng nội bộ với ZentBase. Proxy đứng trên
+/// địa chỉ công cộng (CDN, Cloudflare…) phải khai báo thêm qua `ZB_TRUSTED_PROXIES`.
+fn default_trusted_proxies() -> Vec<Net> {
+    [
+        "127.0.0.0/8",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fc00::/7",
+    ]
+    .iter()
+    .filter_map(|s| Net::parse(s))
+    .collect()
+}
+
+/// Khai báo dải proxy đáng tin từ cấu hình (thay hoàn toàn danh sách mặc định
+/// khi danh sách không rỗng). Giá trị sai định dạng → Err kèm tên giá trị.
+pub fn set_trusted_proxies(list: &[String]) -> Result<(), String> {
+    let nets: Vec<Net> = if list.is_empty() {
+        default_trusted_proxies()
+    } else {
+        list.iter()
+            .map(|s| Net::parse(s).ok_or_else(|| format!("địa chỉ proxy sai: {s}")))
+            .collect::<Result<_, _>>()?
+    };
+    let _ = TRUSTED_PROXIES.set(nets);
+    Ok(())
+}
+
+fn is_trusted_proxy(ip: IpAddr) -> bool {
+    TRUSTED_PROXIES
+        .get_or_init(default_trusted_proxies)
+        .iter()
+        .any(|net| net.contains(ip))
+}
+
+/// IP của client, có tính X-Forwarded-For. Header này chỉ được đọc khi kết
+/// nối đến từ một proxy đáng tin — nếu không, client tự viết header để giả
+/// IP, né rate limit và làm bẩn nhật ký. Khi proxy nối nhiều tầng, lấy từ
+/// phải sang (các proxy gần server nối vào cuối) và bỏ qua các hop đáng tin.
+pub fn client_ip_of(headers: &HeaderMap, peer: Option<IpAddr>) -> Option<String> {
+    let peer = peer?;
+    if !is_trusted_proxy(peer) {
+        return Some(peer.to_string());
+    }
+    let xff = headers
         .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(first) = xff.split(',').next() {
-            let candidate = first.trim();
-            if !candidate.is_empty() {
-                return Some(candidate.to_owned());
+        .and_then(|v| v.to_str().ok())?;
+    let mut last_valid: Option<IpAddr> = None;
+    for part in xff.split(',').rev() {
+        if let Ok(ip) = part.trim().parse::<IpAddr>() {
+            last_valid = Some(ip);
+            if !is_trusted_proxy(ip) {
+                return Some(ip.to_string());
             }
         }
     }
-    parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip().to_string())
+    Some(last_valid.unwrap_or(peer).to_string())
 }
 
 /// Nhãn tiếng Việt cho từng loại hành động trong audit log; hành động lạ giữ nguyên key.
@@ -528,5 +645,49 @@ mod tests {
             assert_eq!(action_label(key), *label);
         }
         assert_eq!(action_label("khong-biet"), "khong-biet");
+    }
+
+    #[test]
+    fn net_parses_cidr_and_single_addresses() {
+        let v4 = Net::parse("10.0.0.0/8").expect("cidr v4");
+        assert!(v4.contains("10.255.1.2".parse().unwrap()));
+        assert!(!v4.contains("11.0.0.1".parse().unwrap()));
+        assert!(!v4.contains("::1".parse().unwrap()), "và v6 khác họ");
+        let v6 = Net::parse("fc00::/7").expect("cidr v6");
+        assert!(v6.contains("fd12::5".parse().unwrap()));
+        assert!(!v6.contains("fe00::5".parse().unwrap()));
+        let single = Net::parse("203.0.113.10").expect("địa chỉ đơn");
+        assert!(single.contains("203.0.113.10".parse().unwrap()));
+        assert!(!single.contains("203.0.113.11".parse().unwrap()));
+        assert!(Net::parse("").is_none());
+        assert!(Net::parse("10.0.0.0/33").is_none(), "prefix vượt 32");
+        assert!(Net::parse("khong-phai-ip").is_none());
+    }
+
+    #[test]
+    fn xff_only_read_from_trusted_proxy() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "198.51.100.7, 10.0.0.1".parse().unwrap(),
+        );
+        // Kết nối từ proxy nội bộ: lấy từ phải sang, bỏ qua hop proxy nội bộ.
+        let proxy: IpAddr = "127.0.0.1".parse().unwrap();
+        assert_eq!(
+            client_ip_of(&headers, Some(proxy)).as_deref(),
+            Some("198.51.100.7")
+        );
+        // Kết nối thẳng từ máy công cộng: header tự viết bị bỏ qua.
+        let direct: IpAddr = "203.0.113.5".parse().unwrap();
+        assert_eq!(
+            client_ip_of(&headers, Some(direct)).as_deref(),
+            Some("203.0.113.5")
+        );
+        // Không có header: dùng địa chỉ kết nối.
+        assert_eq!(
+            client_ip_of(&HeaderMap::new(), Some(direct)).as_deref(),
+            Some("203.0.113.5")
+        );
+        assert_eq!(client_ip_of(&headers, None), None);
     }
 }

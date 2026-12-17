@@ -39,6 +39,9 @@ pub struct Config {
     pub rate_web_per_min: u32,
     /// Bearer token bảo vệ /metrics; bỏ trống thì chỉ cho loopback.
     pub metrics_token: Option<String>,
+    /// Dải IP (IP hoặc CIDR, cách nhau bằng dấu phẩy) của reverse proxy được
+    /// tin khi đọc X-Forwarded-For. Bỏ trống = loopback + mạng riêng.
+    pub trusted_proxies: Vec<String>,
     // ---- G16: báo cáo dashboard qua email ----
     /// Host relay SMTP (plaintext). Bỏ trống = tắt gửi báo cáo định kỳ.
     pub smtp_host: String,
@@ -389,6 +392,15 @@ impl Config {
                 .filter(|v| *v >= 10)
                 .unwrap_or(200),
             metrics_token: get("ZB_METRICS_TOKEN").filter(|v| !v.trim().is_empty()),
+            trusted_proxies: get("ZB_TRUSTED_PROXIES")
+                .map(|v| {
+                    v.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
             smtp_host: get("ZB_SMTP_HOST").unwrap_or_default(),
             smtp_port: get("ZB_SMTP_PORT")
                 .and_then(|v| v.parse().ok())

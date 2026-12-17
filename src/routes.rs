@@ -1248,18 +1248,37 @@ async fn register_submit(
     }
 
     let hash = auth::hash_password(&form.password)?;
-    // Người đăng ký đầu tiên nhận vai owner; race hiếm gặp và chấp nhận được ở bước bootstrap.
-    let is_first = count_users(&state.pool).await? == 0;
-    let user_id: uuid::Uuid = sqlx::query_scalar(
-        "insert into users (username, email, password_hash, is_bootstrap_admin)
-         values ($1, $2, $3, $4) returning id",
-    )
-    .bind(&username)
-    .bind(&email)
-    .bind(&hash)
-    .bind(is_first)
-    .fetch_one(&state.pool)
-    .await?;
+    // Người đăng ký đầu tiên nhận vai owner. Khi hai đăng ký đầu tiên đến
+    // cùng lúc, index duy nhất users_single_bootstrap_admin (migration 0019)
+    // quyết định bên nào thắng; bên thua tạo tài khoản với vai mặc định.
+    let mut is_first = count_users(&state.pool).await? == 0;
+    let user_id: uuid::Uuid = loop {
+        match sqlx::query_scalar(
+            "insert into users (username, email, password_hash, is_bootstrap_admin)
+             values ($1, $2, $3, $4) returning id",
+        )
+        .bind(&username)
+        .bind(&email)
+        .bind(&hash)
+        .bind(is_first)
+        .fetch_one(&state.pool)
+        .await
+        {
+            Ok(id) => break id,
+            Err(e) => match unique_violation(&e) {
+                Some(constraint) if is_first && constraint == "users_single_bootstrap_admin" => {
+                    is_first = false;
+                }
+                // Ai đó vừa lấy tên hoặc email này: báo như kiểm tra phía trên.
+                Some(_) => {
+                    return Ok(redisplay(i18n::tr(
+                        "Tên người dùng hoặc email đã được sử dụng.",
+                    )))
+                }
+                None => return Err(e.into()),
+            },
+        }
+    };
     let role_key = if is_first {
         ROLE_OWNER
     } else {
@@ -2388,18 +2407,9 @@ async fn role_id_by_key(pool: &sqlx::PgPool, key: &str) -> Result<Option<Uuid>, 
     Ok(row)
 }
 
-/// IP thật của client: ưu tiên X-Forwarded-For khi đứng sau reverse proxy.
-/// Proxy phải được cấu hình dọn header này — chốt lại ở G11.
+/// IP của client (có tính X-Forwarded-For chỉ khi kết nối từ proxy đáng tin).
 fn client_ip(headers: &HeaderMap, addr: &SocketAddr) -> Option<String> {
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = xff.split(',').next() {
-            let candidate = first.trim();
-            if !candidate.is_empty() {
-                return Some(candidate.to_owned());
-            }
-        }
-    }
-    Some(addr.ip().to_string())
+    authz::client_ip_of(headers, Some(addr.ip()))
 }
 
 fn set_cookie(res: &mut Response, value: &str) {
@@ -2496,6 +2506,14 @@ async fn count_users(pool: &sqlx::PgPool) -> Result<i64, AppError> {
         .fetch_one(pool)
         .await?;
     Ok(n)
+}
+
+/// Lỗi vi phạm ràng buộc duy nhất (SQLSTATE 23505) → tên constraint bị vi phạm.
+fn unique_violation(e: &sqlx::Error) -> Option<String> {
+    match e {
+        sqlx::Error::Database(db) if db.is_unique_violation() => db.constraint().map(str::to_owned),
+        _ => None,
+    }
 }
 
 async fn username_taken(pool: &sqlx::PgPool, username: &str) -> Result<bool, AppError> {

@@ -87,6 +87,8 @@ async fn main() -> anyhow::Result<()> {
     metrics::STARTED_AT.get_or_init(Instant::now);
 
     let config = config::Config::from_env()?;
+    // Chỉ đọc X-Forwarded-For từ reverse proxy nằm trong danh sách này.
+    authz::set_trusted_proxies(&config.trusted_proxies).map_err(anyhow::Error::msg)?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(config.db_max_connections)
         .connect(&config.database_url)

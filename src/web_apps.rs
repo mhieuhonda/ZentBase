@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use axum::extract::{Multipart, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{Datelike, Duration, TimeZone, Utc};
 use serde::Deserialize;
@@ -43,15 +43,6 @@ fn user_view(current: &CurrentUser) -> UserView {
         csrf: current.user.csrf_secret.clone(),
         locale: current.user.locale.clone().unwrap_or_else(|| "vi".into()),
     }
-}
-
-fn client_ip(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|xff| xff.split(',').next())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
 }
 
 fn not_found_page() -> Response {
@@ -284,6 +275,7 @@ pub async fn notes_page(
     let note_view = |n: &apps::NoteRow, snip: usize| NoteView {
         id: n.id.to_string(),
         title: n.title.clone(),
+        body: n.body.clone(),
         snippet: n
             .body
             .chars()
@@ -319,13 +311,12 @@ pub struct NoteForm {
 pub async fn note_create_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     axum::Form(form): axum::Form<NoteForm>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
-    let ip = client_ip(&headers);
+    let ip = current.ip.clone();
     match apps::create_note(
         &state.pool,
         current.user.id,
@@ -345,14 +336,13 @@ pub async fn note_create_submit(
 pub async fn note_update_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     axum::Form(form): axum::Form<NoteForm>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
-    let ip = client_ip(&headers);
+    let ip = current.ip.clone();
     match apps::update_note(
         &state.pool,
         current.user.id,
@@ -373,7 +363,6 @@ pub async fn note_update_submit(
 pub async fn note_trash_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -383,7 +372,7 @@ pub async fn note_trash_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -395,7 +384,6 @@ pub async fn note_trash_submit(
 pub async fn note_restore_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -405,7 +393,7 @@ pub async fn note_restore_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -422,7 +410,6 @@ pub struct ShareDaysForm {
 pub async fn note_share_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     axum::Form(form): axum::Form<ShareDaysForm>,
 ) -> Result<Response, AppError> {
@@ -435,7 +422,7 @@ pub async fn note_share_submit(
         current.user.id,
         id,
         days,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -447,7 +434,6 @@ pub async fn note_share_submit(
 pub async fn note_unshare_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::SHARE_CREATE) {
@@ -457,7 +443,7 @@ pub async fn note_unshare_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -646,7 +632,6 @@ pub async fn calendar_page(
 pub async fn event_create_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     axum::Form(form): axum::Form<EventForm>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -685,7 +670,7 @@ pub async fn event_create_submit(
         ends,
         all_day,
         &form.rrule,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -697,7 +682,6 @@ pub async fn event_create_submit(
 pub async fn event_trash_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -707,7 +691,7 @@ pub async fn event_trash_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -719,7 +703,6 @@ pub async fn event_trash_submit(
 pub async fn event_share_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     axum::Form(form): axum::Form<ShareDaysForm>,
 ) -> Result<Response, AppError> {
@@ -732,7 +715,7 @@ pub async fn event_share_submit(
         current.user.id,
         id,
         days,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -744,7 +727,6 @@ pub async fn event_share_submit(
 pub async fn event_unshare_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::SHARE_CREATE) {
@@ -754,7 +736,7 @@ pub async fn event_unshare_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -830,7 +812,6 @@ pub async fn calendar_export(
 pub async fn calendar_import(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -873,7 +854,7 @@ pub async fn calendar_import(
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let pool = state.pool.clone();
     let owner = current.user.id;
-    let ip = client_ip(&headers);
+    let ip = current.ip.clone();
     let ip2 = ip.clone();
     // Parse thuần chạy blocking; phần DB đợi xong rồi mới chạy trên runtime.
     let parsed = tokio::task::spawn_blocking(move || apps::parse_ical(&text))
@@ -966,7 +947,6 @@ pub struct AlbumForm {
 pub async fn album_create_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     axum::Form(form): axum::Form<AlbumForm>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -976,7 +956,7 @@ pub async fn album_create_submit(
         &state.pool,
         current.user.id,
         &form.name,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -988,7 +968,6 @@ pub async fn album_create_submit(
 pub async fn album_rename_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     axum::Form(form): axum::Form<AlbumForm>,
 ) -> Result<Response, AppError> {
@@ -1000,7 +979,7 @@ pub async fn album_rename_submit(
         current.user.id,
         id,
         &form.name,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -1012,7 +991,6 @@ pub async fn album_rename_submit(
 pub async fn album_trash_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::APP_USE) {
@@ -1022,7 +1000,7 @@ pub async fn album_trash_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -1042,7 +1020,6 @@ pub struct AlbumPhotoForm {
 pub async fn album_photo_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     axum::Form(form): axum::Form<AlbumPhotoForm>,
 ) -> Result<Response, AppError> {
@@ -1056,7 +1033,7 @@ pub async fn album_photo_submit(
         id,
         form.file_id,
         add,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -1104,7 +1081,6 @@ pub async fn album_detail_page(
 pub async fn album_share_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     axum::Form(form): axum::Form<ShareDaysForm>,
 ) -> Result<Response, AppError> {
@@ -1117,7 +1093,7 @@ pub async fn album_share_submit(
         current.user.id,
         id,
         days,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -1129,7 +1105,6 @@ pub async fn album_share_submit(
 pub async fn album_unshare_submit(
     State(state): State<AppState>,
     current: CurrentUser,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     if !current.can(authz::SHARE_CREATE) {
@@ -1139,7 +1114,7 @@ pub async fn album_unshare_submit(
         &state.pool,
         current.user.id,
         id,
-        client_ip(&headers).as_deref(),
+        current.ip.as_deref(),
     )
     .await
     {
@@ -1158,10 +1133,11 @@ pub async fn album_share_page(
     };
     let rows = sqlx::query_as::<_, files::FileRow>(
         "select f.id, f.folder_id, f.name, f.owner_id, f.current_version, f.size, f.checksum,
-                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at
+                f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at,
+                f.e2ee_space, f.e2ee_name_enc
          from photo_album_files af
          join files f on f.id = af.file_id
-         where af.album_id = $1 and f.deleted_at is null
+         where af.album_id = $1 and f.deleted_at is null and f.e2ee_space is null
          order by af.added_at desc limit 500",
     )
     .bind(album.id)
@@ -1171,6 +1147,7 @@ pub async fn album_share_page(
         StatusCode::OK,
         HtmlTemplate(AlbumPublicTemplate {
             name: album.name.clone(),
+            token,
             photos: rows.iter().map(photo_item).collect(),
         }),
     )
