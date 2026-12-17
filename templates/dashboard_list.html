@@ -18,9 +18,11 @@
         {% endfor %}
     </ul>
     {% endif %}
+    {% if can_edit %}
     <form method="post" action="/app/bases/{{ base_id }}/dashboards" class="inline-form">
         <input type="text" name="name" maxlength="120" placeholder="{{ "Tên dashboard mới"|tr }}" required>
         <button type="submit" class="btn-primary">{{ "Tạo dashboard"|tr }}</button>
     {% include "csrf_field.html" %}</form>
+    {% endif %}
 </section>
 {% endblock %}

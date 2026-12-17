@@ -51,11 +51,11 @@
     {% if v.can_edit %}
     <form method="post" action="/app/tables/{{ v.table_id }}/views" class="view-new">
         <select name="view_type" aria-label="{{ "Kiểu dạng xem"|tr }}">
-            <option value="{{ "grid"|tr }}">{{ "Lưới"|tr }}</option>
-            <option value="{{ "kanban"|tr }}">{{ "Kanban"|tr }}</option>
-            <option value="{{ "gallery"|tr }}">{{ "Thư viện"|tr }}</option>
-            <option value="{{ "calendar"|tr }}">{{ "Lịch"|tr }}</option>
-            <option value="{{ "form"|tr }}">{{ "Biểu mẫu"|tr }}</option>
+            <option value="grid">{{ "Lưới"|tr }}</option>
+            <option value="kanban">{{ "Kanban"|tr }}</option>
+            <option value="gallery">{{ "Thư viện"|tr }}</option>
+            <option value="calendar">{{ "Lịch"|tr }}</option>
+            <option value="form">{{ "Biểu mẫu"|tr }}</option>
         </select>
         <input type="text" name="name" placeholder="{{ "Tên dạng xem"|tr }}" maxlength="80" required>
         <button type="submit" class="btn-ghost">{{ "＋ Thêm"|tr }}</button>

@@ -12,8 +12,8 @@
         {% else %}
         <div class="photo-grid">
             {% for p in photos %}
-            <a class="photo-tile" href="/f/photo/{{ p.id }}/raw" title="{{ p.name }}" target="_blank" rel="noopener">
-                <img src="/f/photo/{{ p.id }}/thumb" alt="{{ p.name }}" loading="lazy">
+            <a class="photo-tile" href="/f/photo/{{ token }}/{{ p.id }}/raw" title="{{ p.name }}" target="_blank" rel="noopener">
+                <img src="/f/photo/{{ token }}/{{ p.id }}/thumb" alt="{{ p.name }}" loading="lazy">
             </a>
             {% endfor %}
         </div>

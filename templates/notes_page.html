@@ -30,12 +30,12 @@
 
 <div class="view-toolbar">
     <form method="get" action="/app/notes" class="view-new">
-        <input type="text" name="q" placeholder="{{ "Tìm trong tiêu đề và nội dung"|tr }}" value="{{ query }}">
+        <input type="text" name="q" placeholder="{{ "Tìm trong tiêu đề và nội dung"|tr }}" value="{{ query }}" maxlength="200">
         {% if !tag.is_empty() %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
         <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
     </form>
     {% if !tag.is_empty() %}
-    <span class="badge">Lọc theo tag: #{{ tag }} · <a href="/app/notes?{% if !query.is_empty() %}q={{ query }}{% endif %}">{{ "bỏ lọc"|tr }}</a></span>
+    <span class="badge">Lọc theo tag: #{{ tag }} · <a href="/app/notes?{% if !query.is_empty() %}q={{ query|urlencode }}{% endif %}">{{ "bỏ lọc"|tr }}</a></span>
     {% endif %}
 </div>
 
@@ -52,7 +52,7 @@
             <input type="text" name="tags" maxlength="300" placeholder="{{ "viec, du-an"|tr }}">
         </label>
         <label class="check-row">
-            <input type="checkbox" name="pinned" value="{{ "1"|tr }}"> {{ "Ghim lên đầu"|tr }}
+            <input type="checkbox" name="pinned" value="1"> {{ "Ghim lên đầu"|tr }}
         </label>
         <button type="submit" class="btn-primary">{{ "Tạo ghi chú"|tr }}</button>
     {% include "csrf_field.html" %}</form>
@@ -79,7 +79,7 @@
                         </details>
                     </td>
                     <td>
-                        {% for t in n.tags %}<a class="badge" href="/app/notes?tag={{ t }}">#{{ t }}</a> {% endfor %}
+                        {% for t in n.tags %}<a class="badge" href="/app/notes?tag={{ t|urlencode }}">#{{ t }}</a> {% endfor %}
                         {% if n.tags.is_empty() %}<span class="muted">—</span>{% endif %}
                     </td>
                     <td class="muted">{{ n.updated }}</td>
@@ -88,13 +88,14 @@
                             <summary aria-label="{{ "Thao tác ghi chú"|tr }}">⋯</summary>
                             <div class="menu-body">
                                 <form method="post" action="/app/notes/{{ n.id }}/update">
-                                    <input type="text" name="title" value="{{ n.title }}" maxlength="300" required>
-                                    <textarea name="body" rows="5" required>{% raw %}{{% endraw %}</textarea>
-                                    <input type="hidden" name="body_placeholder" value="{{ "1"|tr }}">
+                                    <label>{{ "Tiêu đề"|tr }}<input type="text" name="title" value="{{ n.title }}" maxlength="300" required></label>
+                                    <label>{{ "Nội dung (markdown)"|tr }}<textarea name="body" rows="8" required>{{ n.body }}</textarea></label>
+                                    <label>{{ "Tag (phân cách bằng dấu phẩy)"|tr }}<input type="text" name="tags" value="{{ n.tags.join(", ") }}" maxlength="300"></label>
+                                    <label class="check-row"><input type="checkbox" name="pinned" value="1"{% if n.pinned %} checked{% endif %}> {{ "Ghim lên đầu"|tr }}</label>
                                     <button type="submit" class="linklike">{{ "Lưu"|tr }}</button>
                                 {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/notes/{{ n.id }}/share">
-                                    <input type="number" name="days" min="1" max="365" value="{{ "30"|tr }}" aria-label="{{ "Số ngày có hiệu lực"|tr }}">
+                                    <input type="number" name="days" min="1" max="365" value="30" aria-label="{{ "Số ngày có hiệu lực"|tr }}">
                                     <button type="submit" class="linklike">{{ "Tạo link chia sẻ"|tr }}</button>
                                 {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/notes/{{ n.id }}/unshare">

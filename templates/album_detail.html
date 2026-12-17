@@ -21,7 +21,7 @@
             </a>
             <form method="post" action="/app/photos/albums/{{ id }}/photo" class="inline-form photo-remove">
                 <input type="hidden" name="file_id" value="{{ p.id }}">
-                <input type="hidden" name="remove" value="{{ "1"|tr }}">
+                <input type="hidden" name="remove" value="1">
                 <button type="submit" class="linklike danger" title="{{ "Bỏ khỏi album"|tr }}">×</button>
             {% include "csrf_field.html" %}</form>
         </div>

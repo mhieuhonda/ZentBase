@@ -73,7 +73,7 @@
             </tbody>
         </table>
     </div>
-    <p><button type="submit" name="add_filter" value="{{ "1"|tr }}" class="btn-ghost">{{ "＋ Thêm điều kiện"|tr }}</button></p>
+    <p><button type="submit" name="add_filter" value="1" class="btn-ghost">{{ "＋ Thêm điều kiện"|tr }}</button></p>
 
     <h2>{{ "Sắp xếp — chồng theo thứ tự, id luôn là khóa phụ"|tr }}</h2>
     <div class="table-wrap">
@@ -90,8 +90,8 @@
                     </td>
                     <td>
                         <select name="s{{ loop.index0 }}_dir">
-                            <option value="{{ "asc"|tr }}" {% if r.dir != "desc" %}selected{% endif %}>{{ "Tăng dần ↑"|tr }}</option>
-                            <option value="{{ "desc"|tr }}" {% if r.dir == "desc" %}selected{% endif %}>{{ "Giảm dần ↓"|tr }}</option>
+                            <option value="asc" {% if r.dir != "desc" %}selected{% endif %}>{{ "Tăng dần ↑"|tr }}</option>
+                            <option value="desc" {% if r.dir == "desc" %}selected{% endif %}>{{ "Giảm dần ↓"|tr }}</option>
                         </select>
                     </td>
                     <td>
@@ -102,7 +102,7 @@
             </tbody>
         </table>
     </div>
-    <p><button type="submit" name="add_sort" value="{{ "1"|tr }}" class="btn-ghost">{{ "＋ Thêm mức sắp xếp"|tr }}</button></p>
+    <p><button type="submit" name="add_sort" value="1" class="btn-ghost">{{ "＋ Thêm mức sắp xếp"|tr }}</button></p>
 
     {% if view_type == "grid" || view_type == "kanban" %}
     <h2>{{ "Nhóm"|tr }}</h2>
@@ -136,7 +136,7 @@
     <fieldset class="form-picks">
         <legend>{{ "Trường cho phép nhập"|tr }}</legend>
         {% for f in form_fields %}
-        <label class="check-row"><input type="checkbox" name="ff_{{ f.key }}" value="{{ "1"|tr }}" {% if f.checked %}checked{% endif %}> {{ f.name }}</label>
+        <label class="check-row"><input type="checkbox" name="ff_{{ f.key }}" value="1" {% if f.checked %}checked{% endif %}> {{ f.name }}</label>
         {% endfor %}
     </fieldset>
     <label class="filter-bar">{{ "Tiêu đề"|tr }}
@@ -145,7 +145,7 @@
     <label class="filter-bar">{{ "Mô tả"|tr }}
         <input type="text" name="form_description" value="{{ form_description }}" maxlength="300">
     </label>
-    <label class="check-row"><input type="checkbox" name="form_public" value="{{ "1"|tr }}" {% if form_public %}checked{% endif %}> {{ "Cho phép nhập qua link chia sẻ công khai"|tr }}</label>
+    <label class="check-row"><input type="checkbox" name="form_public" value="1" {% if form_public %}checked{% endif %}> {{ "Cho phép nhập qua link chia sẻ công khai"|tr }}</label>
     {% endif %}
 
     <p>

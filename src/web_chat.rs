@@ -459,13 +459,23 @@ pub async fn messages_fragment(
         )
             .into_response());
     };
+    // Con trỏ thiếu một nửa hoặc sai định dạng phải là lỗi: trả 400 thay vì
+    // trang mới nhất — nếu không HTMX nối khối mới nhất lên đầu và tin nhắn bị trùng.
+    let bad_cursor = || -> Response {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            "con trỏ tin nhắn không hợp lệ",
+        )
+            .into_response()
+    };
     let before = match (&q.before, &q.before_id) {
         (Some(t), Some(id)) => match (chrono::DateTime::parse_from_rfc3339(t), Uuid::parse_str(id))
         {
             (Ok(t), Ok(id)) => Some((t.with_timezone(&chrono::Utc), id)),
-            _ => None,
+            _ => return Ok(bad_cursor()),
         },
-        _ => None,
+        (None, None) => None,
+        _ => return Ok(bad_cursor()),
     };
     let (msgs, next) =
         chat::list_messages(&state.pool, room_id, before, chat::MESSAGE_PAGE).await?;
@@ -660,6 +670,13 @@ pub async fn edit_submit(
     let Some(m) = chat::get_message(&state.pool, message_id).await? else {
         return Ok(Redirect::to(&back).into_response());
     };
+    if m.room_id != room_id {
+        return Ok((
+            axum::http::StatusCode::NOT_FOUND,
+            HtmlTemplate(NotFoundTemplate),
+        )
+            .into_response());
+    }
     let content = chat::MessageContent::new(&body, body_enc.as_deref(), iv.as_deref());
     match chat::edit_message(
         &state,
@@ -728,6 +745,13 @@ pub async fn delete_submit(
     let Some(m) = chat::get_message(&state.pool, message_id).await? else {
         return Ok(Redirect::to(&back).into_response());
     };
+    if m.room_id != room_id {
+        return Ok((
+            axum::http::StatusCode::NOT_FOUND,
+            HtmlTemplate(NotFoundTemplate),
+        )
+            .into_response());
+    }
     match chat::delete_message(&state, &room, &m, current.user.id, &current.user.username).await {
         Ok(()) => {
             let mut m = m;

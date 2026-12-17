@@ -739,8 +739,14 @@ pub struct PanelField {
     pub input_kind: &'static str,
     /// Giá trị hiện tại dạng chuỗi (RFC 3339 với ngày giờ).
     pub value: String,
-    /// Giá trị rút gọn YYYY-MM-DDTHH:MM cho input datetime-local.
+    /// Giờ UTC theo dạng YYYY-MM-DDTHH:MM[:SS] cho input datetime-local —
+    /// form không có JS hiểu đầu vào là giờ UTC.
     pub value_local: String,
+    /// Chuỗi giờ gốc (RFC 3339) để JS đổi sang giờ máy người dùng; rỗng nếu
+    /// trường chưa có giá trị.
+    pub value_utc: String,
+    /// Giờ có giây lẻ: input datetime-local cần `step="1"` mới hợp lệ.
+    pub has_seconds: bool,
     /// (lựa chọn, đang được chọn) của trường select.
     pub options: Vec<(String, bool)>,
     /// (id, tên, đang được chọn) người dùng cho trường user.
@@ -1011,6 +1017,8 @@ pub struct FilesPageTemplate {
     pub can_upload: bool,
     pub error: String,
     pub ok: String,
+    /// Số tệp vừa tải lên (khi `ok` = "uploaded").
+    pub count: usize,
     pub query: String,
     /// Link chia sẻ vừa tạo, hiện đúng một lần.
     pub share_link: Option<String>,
@@ -1189,6 +1197,8 @@ pub struct NotesPageTemplate {
 pub struct NoteView {
     pub id: String,
     pub title: String,
+    /// Nội dung markdown đầy đủ — nạp lại vào form sửa.
+    pub body: String,
     pub snippet: String,
     pub tags: Vec<String>,
     pub pinned: bool,
@@ -1289,6 +1299,8 @@ pub struct AlbumDetailTemplate {
 #[template(path = "album_public.html")]
 pub struct AlbumPublicTemplate {
     pub name: String,
+    /// Token của link chia sẻ: đường dẫn ảnh công khai cần nó ngay trên URL.
+    pub token: String,
     pub photos: Vec<PhotoItem>,
 }
 

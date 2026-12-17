@@ -29,10 +29,10 @@
         </label>
         <label>{{ "Vai sẽ nhận"|tr }}
             <select name="role">
-                {% if user.role_key == "owner" %}<option value="{{ "owner"|tr }}">{{ "Chủ sở hữu"|tr }}</option>{% endif %}
-                <option value="{{ "admin"|tr }}">{{ "Quản trị viên"|tr }}</option>
-                <option value="{{ "member"|tr }}" selected>{{ "Thành viên"|tr }}</option>
-                <option value="{{ "viewer"|tr }}">{{ "Người xem"|tr }}</option>
+                {% if user.role_key == "owner" %}<option value="owner">{{ "Chủ sở hữu"|tr }}</option>{% endif %}
+                <option value="admin">{{ "Quản trị viên"|tr }}</option>
+                <option value="member" selected>{{ "Thành viên"|tr }}</option>
+                <option value="viewer">{{ "Người xem"|tr }}</option>
             </select>
         </label>
         <button type="submit" class="btn-primary">{{ "Tạo đường link mời"|tr }}</button>
@@ -70,10 +70,10 @@
                         <form method="post" action="/app/admin/members/role" class="row-form">
                             <input type="hidden" name="user_id" value="{{ m.id }}">
                             <select name="role">
-                                {% if user.role_key == "owner" %}<option value="{{ "owner"|tr }}"{% if m.role_key == "owner" %} selected{% endif %}>{{ "Chủ sở hữu"|tr }}</option>{% endif %}
-                                <option value="{{ "admin"|tr }}"{% if m.role_key == "admin" %} selected{% endif %}>{{ "Quản trị viên"|tr }}</option>
-                                <option value="{{ "member"|tr }}"{% if m.role_key == "member" %} selected{% endif %}>{{ "Thành viên"|tr }}</option>
-                                <option value="{{ "viewer"|tr }}"{% if m.role_key == "viewer" %} selected{% endif %}>{{ "Người xem"|tr }}</option>
+                                {% if user.role_key == "owner" %}<option value="owner"{% if m.role_key == "owner" %} selected{% endif %}>{{ "Chủ sở hữu"|tr }}</option>{% endif %}
+                                <option value="admin"{% if m.role_key == "admin" %} selected{% endif %}>{{ "Quản trị viên"|tr }}</option>
+                                <option value="member"{% if m.role_key == "member" %} selected{% endif %}>{{ "Thành viên"|tr }}</option>
+                                <option value="viewer"{% if m.role_key == "viewer" %} selected{% endif %}>{{ "Người xem"|tr }}</option>
                             </select>
                             <button type="submit" class="btn-ghost">{{ "Lưu"|tr }}</button>
                         {% include "csrf_field.html" %}</form>

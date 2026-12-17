@@ -38,9 +38,9 @@
             {% when "date" %}
             <input type="date" name="{{ f.key }}" {% if f.required %}required{% endif %}>
             {% when "datetime" %}
-            <input type="datetime-local" name="{{ f.key }}" {% if f.required %}required{% endif %}>
+            <input type="datetime-local" name="{{ f.key }}" data-utc="" {% if f.required %}required{% endif %}>
             {% when "checkbox" %}
-            <input type="checkbox" name="{{ f.key }}" value="{{ "true"|tr }}">
+            <input type="checkbox" name="{{ f.key }}" value="true">
             {% when "select" %}
             <select name="{{ f.key }}">
                 <option value="">—</option>

@@ -17,7 +17,7 @@
             <tbody>
                 {% for f in fields %}
                 <tr>
-                    <td><input type="checkbox" name="hide_{{ f.key }}" value="{{ "1"|tr }}" {% if f.hidden %}checked{% endif %}></td>
+                    <td><input type="checkbox" name="hide_{{ f.key }}" value="1" {% if f.hidden %}checked{% endif %}></td>
                     <td>{{ f.name }}</td>
                     <td><input type="number" name="w_{{ f.key }}" value="{{ f.width }}" min="40" max="800" step="10"></td>
                 </tr>
@@ -29,9 +29,9 @@
     <h2>{{ "Chiều cao hàng"|tr }}</h2>
     <label class="filter-bar">{{ "Chiều cao hàng của lưới"|tr }}
         <select name="row_height">
-            <option value="{{ "compact"|tr }}" {% if row_height == "compact" %}selected{% endif %}>{{ "Gọn"|tr }}</option>
-            <option value="{{ "normal"|tr }}" {% if row_height == "normal" %}selected{% endif %}>{{ "Thường"|tr }}</option>
-            <option value="{{ "tall"|tr }}" {% if row_height == "tall" %}selected{% endif %}>{{ "Rộng"|tr }}</option>
+            <option value="compact" {% if row_height == "compact" %}selected{% endif %}>{{ "Gọn"|tr }}</option>
+            <option value="normal" {% if row_height == "normal" %}selected{% endif %}>{{ "Thường"|tr }}</option>
+            <option value="tall" {% if row_height == "tall" %}selected{% endif %}>{{ "Rộng"|tr }}</option>
         </select>
     </label>
 

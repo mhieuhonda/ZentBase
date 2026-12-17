@@ -60,21 +60,21 @@
                 <input type="date" name="date" required>
             </label>
             <label>{{ "Bắt đầu"|tr }}
-                <input type="time" name="start" value="{{ "09:00"|tr }}">
+                <input type="time" name="start" value="09:00">
             </label>
             <label>{{ "Kết thúc"|tr }}
-                <input type="time" name="end" value="{{ "10:00"|tr }}">
+                <input type="time" name="end" value="10:00">
             </label>
         </div>
         <label class="check-row">
-            <input type="checkbox" name="all_day" value="{{ "1"|tr }}"> {{ "Cả ngày (bỏ giờ)"|tr }}
+            <input type="checkbox" name="all_day" value="1"> {{ "Cả ngày (bỏ giờ)"|tr }}
         </label>
         <label>{{ "Lặp lại"|tr }}
             <select name="rrule">
-                <option value="{{ "NONE"|tr }}">{{ "Không lặp"|tr }}</option>
-                <option value="{{ "DAILY"|tr }}">{{ "Mỗi ngày"|tr }}</option>
-                <option value="{{ "WEEKLY"|tr }}">{{ "Mỗi tuần"|tr }}</option>
-                <option value="{{ "MONTHLY"|tr }}">{{ "Mỗi tháng"|tr }}</option>
+                <option value="NONE">{{ "Không lặp"|tr }}</option>
+                <option value="DAILY">{{ "Mỗi ngày"|tr }}</option>
+                <option value="WEEKLY">{{ "Mỗi tuần"|tr }}</option>
+                <option value="MONTHLY">{{ "Mỗi tháng"|tr }}</option>
             </select>
         </label>
         <label>{{ "Địa điểm"|tr }}

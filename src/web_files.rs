@@ -150,6 +150,8 @@ pub struct FilesPageQuery {
     pub q: Option<String>,
     pub err: Option<String>,
     pub ok: Option<String>,
+    /// Số tệp vừa tải lên thành công (kèm `ok=uploaded`).
+    pub count: Option<usize>,
     /// Link chia sẻ vừa tạo (hiện đúng một lần).
     pub shared: Option<String>,
 }
@@ -214,6 +216,7 @@ async fn render_files_page(
         can_upload: current.can(authz::FILE_UPLOAD),
         error: q.err.clone().unwrap_or_default(),
         ok: q.ok.clone().unwrap_or_default(),
+        count: q.count.unwrap_or(1),
         query: q.q.clone().unwrap_or_default(),
         share_link: share_link.or_else(|| q.shared.clone()),
     })
@@ -231,6 +234,11 @@ pub async fn upload_submit(
         return Ok((StatusCode::FORBIDDEN, "Không có quyền tải tệp lên").into_response());
     }
     let mut folder_id = None;
+    // Form cho chọn nhiều tệp: mỗi tệp xử lý độc lập, một tệp lỗi (quá hạn
+    // mức, tên không hợp lệ…) không làm các tệp còn lại bị bỏ qua.
+    let mut uploaded = 0usize;
+    let mut failed = 0usize;
+    let mut first_error: Option<(String, String)> = None;
     while let Some(field) = multipart
         .next_field()
         .await
@@ -262,6 +270,7 @@ pub async fn upload_submit(
                 .await
                 {
                     Ok(f) => {
+                        uploaded += 1;
                         tokio::spawn(files::process_new_file(
                             state.pool.clone(),
                             state.files.clone(),
@@ -285,25 +294,50 @@ pub async fn upload_submit(
                             f.size,
                         )
                         .await;
-                        return Ok(Redirect::to(&format!(
-                            "/app/files?folder={}&ok=uploaded",
-                            folder_id.unwrap_or_default()
-                        ))
-                        .into_response());
                     }
                     Err(e) => {
-                        return Ok(files_error(&state, &current, folder_id, false, e).await);
+                        failed += 1;
+                        if first_error.is_none() {
+                            first_error = Some((name.clone(), e));
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
+    let Some((bad_name, bad_err)) = first_error else {
+        if uploaded == 0 {
+            let q = FilesPageQuery {
+                err: Some("thiếu tệp".into()),
+                ..Default::default()
+            };
+            return render_files_page(&state, &current, &q, None).await;
+        }
+        // Về đúng thư mục đang đứng; ở gốc không gắn ?folder=<uuid-nil>
+        // (trang sẽ lọc theo nil-uuid và danh sách trống).
+        let back = match folder_id {
+            Some(f) => format!("/app/files?folder={f}&ok=uploaded&count={uploaded}"),
+            None => format!("/app/files?ok=uploaded&count={uploaded}"),
+        };
+        return Ok(Redirect::to(&back).into_response());
+    };
+    if uploaded == 0 {
+        return Ok(files_error(&state, &current, folder_id, false, bad_err).await);
+    }
+    // Một số tệp đã lên, một số không: báo cả hai, giữ nguyên thư mục đang mở.
     let q = FilesPageQuery {
-        err: Some("thiếu tệp".into()),
+        folder: folder_id,
+        err: Some(format!(
+            "{failed} tệp không tải lên được, tệp đầu tiên là “{bad_name}”: {bad_err}"
+        )),
+        ok: Some("uploaded".into()),
+        count: Some(uploaded),
         ..Default::default()
     };
-    render_files_page(&state, &current, &q, None).await
+    let mut res = render_files_page(&state, &current, &q, None).await?;
+    *res.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+    Ok(res)
 }
 
 /// Stream từ field multipart (web) — giống tầng API nhưng để tại đây cho gọn.
@@ -450,15 +484,12 @@ fn form_uuid(form: &HashMap<String, String>, key: &str) -> Option<Uuid> {
     form.get(key).and_then(|v| Uuid::parse_str(v).ok())
 }
 
-fn form_back(form: &HashMap<String, String>) -> String {
-    form.get("back").cloned().unwrap_or_default()
-}
-
 /// URL về đúng nơi người dùng đứng trước thao tác. Form HTML luôn gửi
 /// back (rỗng khi ở gốc) — nếu ghép thẳng ?folder= sẽ tạo query rỗng,
 /// trang hiện tại parse UUID trắng => 400. Ở gốc quay về /app/files.
 fn back_target(form: &HashMap<String, String>, trash: bool) -> String {
-    let back = form_back(form);
+    // `back` chỉ được là uuid của thư mục hiện tại; giá trị lạ thì quay về gốc.
+    let back = form_uuid(form, "back").map(|u| u.to_string()).unwrap_or_default();
     if back.is_empty() {
         if trash {
             "/app/files?trash=1".to_owned()
@@ -926,12 +957,7 @@ pub async fn share_file_submit(
     if !current.can(authz::SHARE_CREATE) {
         return Ok((StatusCode::FORBIDDEN, "Không có quyền chia sẻ").into_response());
     }
-    let expires = form
-        .days
-        .as_deref()
-        .and_then(|d| d.parse::<i64>().ok())
-        .filter(|d| *d > 0)
-        .map(|d| chrono::Utc::now() + chrono::Duration::days(d));
+    let expires = files::share_expiry(form.days.as_deref().and_then(|d| d.parse::<i64>().ok()));
     let password = form.password.as_deref().filter(|p| !p.is_empty());
     let download_only = form.download_only.as_deref() == Some("1");
     match files::create_share(
@@ -981,10 +1007,11 @@ pub async fn revoke_share_submit(
     if !current.can(authz::SHARE_CREATE) {
         return Ok((StatusCode::FORBIDDEN, "Không có quyền").into_response());
     }
-    let back = form
-        .get("back")
-        .cloned()
-        .unwrap_or_else(|| "/app/files".into());
+    // `back` là input của người dùng: chỉ nhận đường dẫn nội bộ, chặn open redirect.
+    let back = crate::security::safe_back(
+        form.get("back").map(String::as_str).unwrap_or_default(),
+        "/app/files",
+    );
     match files::revoke_share(
         &state.pool,
         current.user.id,

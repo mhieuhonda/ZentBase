@@ -8,9 +8,10 @@
 {% when "date" %}
 <input type="date" name="{{ f.key }}" value="{{ f.value }}" {% if f.required %}required{% endif %}>
 {% when "datetime" %}
-<input type="datetime-local" name="{{ f.key }}" value="{{ f.value_local }}" {% if f.required %}required{% endif %}>
+{# data-utc giữ chuỗi giờ gốc để app.js đổi sang giờ máy người dùng; value là giờ UTC cho khi không có JS. #}
+<input type="datetime-local" name="{{ f.key }}" value="{{ f.value_local }}" {% if f.has_seconds %}step="1" {% endif %}data-utc="{{ f.value_utc }}" {% if f.required %}required{% endif %}>
 {% when "checkbox" %}
-<label class="check-row"><input type="checkbox" name="{{ f.key }}" value="{{ "true"|tr }}" {% if f.value == "true" %}checked{% endif %}> {{ "Có"|tr }}</label>
+<label class="check-row"><input type="checkbox" name="{{ f.key }}" value="true" {% if f.value == "true" %}checked{% endif %}> {{ "Có"|tr }}</label>
 {% when "select" %}
 <select name="{{ f.key }}" {% if f.required %}required{% endif %}>
     <option value="">—</option>

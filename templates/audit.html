@@ -12,7 +12,7 @@
     <form method="get" action="/app/admin/audit" class="filter-bar">
         <label>{{ "Người dùng"|tr }}
             <select name="user">
-                <option value="{{ "all"|tr }}"{% if filter_user == "all" %} selected{% endif %}>{{ "Tất cả"|tr }}</option>
+                <option value="all"{% if filter_user == "all" %} selected{% endif %}>{{ "Tất cả"|tr }}</option>
                 {% for u in users %}
                 <option value="{{ u.id }}"{% if filter_user == u.id %} selected{% endif %}>{{ u.username }}</option>
                 {% endfor %}
@@ -20,7 +20,7 @@
         </label>
         <label>{{ "Hành động"|tr }}
             <select name="action">
-                <option value="{{ "all"|tr }}"{% if filter_action == "all" %} selected{% endif %}>{{ "Tất cả"|tr }}</option>
+                <option value="all"{% if filter_action == "all" %} selected{% endif %}>{{ "Tất cả"|tr }}</option>
                 {% for a in actions %}
                 <option value="{{ a.0 }}"{% if filter_action == a.0 %} selected{% endif %}>{{ a.1 }}</option>
                 {% endfor %}

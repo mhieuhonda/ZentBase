@@ -153,7 +153,7 @@
         <label class="filter-bar">{{ "Mật khẩu (tuỳ chọn)"|tr }}
             <input type="password" name="password" minlength="4" autocomplete="new-password">
         </label>
-        <label class="check-row"><input type="checkbox" name="download_only" value="{{ "1"|tr }}"> {{ "Chỉ cho phép tải xuống"|tr }}</label>
+        <label class="check-row"><input type="checkbox" name="download_only" value="1"> {{ "Chỉ cho phép tải xuống"|tr }}</label>
         <button type="submit" class="btn-primary">{{ "Tạo link chia sẻ"|tr }}</button>
     {% include "csrf_field.html" %}</form>
     {% else %}

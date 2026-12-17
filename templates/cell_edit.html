@@ -6,7 +6,7 @@
         {% when "textarea" %}
         <textarea name="value" rows="2">{{ f.value }}</textarea>
         {% when "checkbox" %}
-        <label class="check-row"><input type="checkbox" name="value" value="{{ "true"|tr }}" {% if f.value == "true" %}checked{% endif %}> {{ "Có"|tr }}</label>
+        <label class="check-row"><input type="checkbox" name="value" value="true" {% if f.value == "true" %}checked{% endif %}> {{ "Có"|tr }}</label>
         {% when "select" %}
         <select name="value">
             <option value="">—</option>

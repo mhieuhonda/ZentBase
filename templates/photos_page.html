@@ -72,7 +72,7 @@
                                     <button type="submit" class="linklike">{{ "Đổi tên"|tr }}</button>
                                 {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/share">
-                                    <input type="number" name="days" min="1" max="365" value="{{ "30"|tr }}" aria-label="{{ "Số ngày"|tr }}">
+                                    <input type="number" name="days" min="1" max="365" value="30" aria-label="{{ "Số ngày"|tr }}">
                                     <button type="submit" class="linklike">{{ "Chia sẻ chỉ đọc"|tr }}</button>
                                 {% include "csrf_field.html" %}</form>
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/unshare">

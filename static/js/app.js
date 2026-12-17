@@ -15,6 +15,7 @@
 //                  loại hành động đang chọn (x-model "type" + x-show).
 //   zbBulk — chọn nhiều bản ghi trong lưới (G17): checkbox hàng loạt và
 //            nút "Xoá đã chọn" đi qua phê duyệt khi vượt ngưỡng.
+//   ô giờ (datetime-local) — nhập theo giờ máy người dùng, gửi lên dạng UTC.
 (function () {
     "use strict";
 
@@ -71,6 +72,82 @@
             };
         });
     });
+    // Ô giờ trong form bản ghi: server gửi giờ UTC trong data-utc của input
+    // datetime-local; đổi sang giờ của máy người dùng để họ nhập theo đồng hồ
+    // của mình. Khi submit, giá trị đi lên dưới dạng UTC (RFC 3339) qua một
+    // input ẩn cùng tên — ô datetime-local bị gỡ name nên không gửi hai lần.
+    // Không có JS thì form vẫn chạy, chỉ là giờ hiểu theo UTC như cũ.
+    function pad2(n) {
+        return (n < 10 ? "0" : "") + n;
+    }
+    function toUtcIso(localValue) {
+        var d = new Date(localValue);
+        return isNaN(d.getTime()) ? "" : d.toISOString();
+    }
+    function toLocalInput(utcValue) {
+        var d = new Date(utcValue);
+        if (isNaN(d.getTime())) {
+            return "";
+        }
+        var s = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) +
+            "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+        if (d.getMilliseconds() || d.getSeconds()) {
+            s += ":" + pad2(d.getSeconds());
+        }
+        return s;
+    }
+    function syncDatetimeTwin(el) {
+        var twin = el.parentNode && el.parentNode.querySelector('input[type=hidden][data-dt-twin="' + el.getAttribute("data-dt-name") + '"]');
+        if (twin) {
+            twin.value = el.value === "" ? "" : toUtcIso(el.value);
+        }
+    }
+    function localizeDatetime(root) {
+        var nodes = (root || document).querySelectorAll("input[type=datetime-local][data-utc]");
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (el.getAttribute("data-dt-name")) {
+                continue;
+            }
+            var utc = el.getAttribute("data-utc");
+            var name = el.getAttribute("name");
+            if (utc) {
+                el.value = toLocalInput(utc);
+                // Giờ có giây lẻ: datetime-local mặc định chỉ nhận bước 60 giây.
+                if (el.value.length > 16) {
+                    el.setAttribute("step", "1");
+                }
+            }
+            if (!name) {
+                continue;
+            }
+            el.setAttribute("data-dt-name", name);
+            el.removeAttribute("name");
+            var twin = document.createElement("input");
+            twin.type = "hidden";
+            twin.name = name;
+            twin.value = utc ? utc : "";
+            twin.setAttribute("data-dt-twin", name);
+            twin.setAttribute("autocomplete", "off");
+            el.parentNode.insertBefore(twin, el);
+        }
+    }
+    document.addEventListener("input", function (ev) {
+        var el = ev.target;
+        if (el && el.matches && el.matches("input[type=datetime-local][data-dt-name]")) {
+            syncDatetimeTwin(el);
+        }
+    });
+    document.addEventListener("htmx:afterSwap", function (ev) {
+        localizeDatetime(ev.target);
+    });
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", function () {
+            localizeDatetime(document);
+        });
+    } else {
+        localizeDatetime(document);
+    }
     // G18 — chọn toàn bộ mã mời federation khi bấm vào ô mã (bên ngoài
     // Alpine: listener ủy quyền một dòng, không cần component).
     document.addEventListener("click", function (ev) {

@@ -76,18 +76,6 @@ fn is_htmx(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case("true"))
 }
 
-fn client_ip(headers: &HeaderMap) -> Option<String> {
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = xff.split(',').next() {
-            let candidate = first.trim();
-            if !candidate.is_empty() {
-                return Some(candidate.to_owned());
-            }
-        }
-    }
-    None
-}
-
 /// Trường có nhập liệu được không (không tính tự sinh / tính toán).
 fn field_editable(field_type: &str) -> bool {
     !crate::fields::AUTO_TYPES.contains(&field_type)
@@ -200,14 +188,40 @@ fn truncate_chars(s: &str, n: usize) -> String {
         .unwrap_or_else(|| s.to_owned())
 }
 
-/// Chuỗi nhập của datetime-local (không múi giờ) → RFC 3339 UTC.
+/// Chuỗi giờ lưu (RFC 3339, có thể kèm offset) → (`YYYY-MM-DDTHH:MM[:SS]` theo
+/// UTC để điền vào `datetime-local`, có giây lẻ không). Form không có JS hiểu
+/// đầu vào là giờ UTC, nên điền đúng giờ UTC sẽ không làm lệch giá trị; khi có
+/// JS, `value_utc` (chuỗi gốc) được đổi sang giờ máy người dùng.
+fn datetime_local(value: &str) -> (String, bool) {
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(value) {
+        let t = t.with_timezone(&chrono::Utc);
+        let full = t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        if t.timestamp_subsec_nanos() == 0 && full.ends_with(":00") {
+            (full[..16].to_owned(), false)
+        } else {
+            (full, true)
+        }
+    } else if value.is_empty() {
+        (String::new(), false)
+    } else {
+        // Giá trị cũ không đúng RFC 3339: giữ nguyên phần đầu để người dùng sửa.
+        (truncate_chars(value, 19), false)
+    }
+}
+
+/// Chuỗi nhập của datetime-local (không múi giờ) → RFC 3339 UTC. Giờ có offset
+/// được chuẩn hoá về UTC; giờ trần không offset hiểu là UTC (form không có JS).
 fn normalize_datetime_input(s: &str) -> String {
     let s = s.trim();
     if s.is_empty() {
         return String::new();
     }
-    if chrono::DateTime::parse_from_rfc3339(s).is_ok() {
-        return s.to_owned();
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(s) {
+        let t = t.with_timezone(&chrono::Utc);
+        if t.timestamp_subsec_nanos() == 0 {
+            return t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        }
+        return t.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
     }
     if s.len() == 16 {
         format!("{s}:00Z")
@@ -418,14 +432,7 @@ fn activity_views(rows: Vec<crate::activity::ActivityRow>) -> Vec<ActivityView> 
         .collect()
 }
 
-/// URL quay về an toàn: chỉ nhận đường dẫn nội bộ, chặn redirect ra ngoài.
-fn safe_back(raw: &str, fallback: &str) -> String {
-    if raw.starts_with('/') && !raw.starts_with("//") {
-        raw.to_owned()
-    } else {
-        fallback.to_owned()
-    }
-}
+use crate::security::safe_back;
 
 /// Chuyển giá trị chuỗi của form sang giá trị filter JSON đúng kiểu.
 fn filter_value_json(field_type: &str, raw: &str) -> Result<Value, String> {
@@ -1145,12 +1152,15 @@ fn build_form_ctx(
                 .map(|form| form.get(&f.key).cloned().unwrap_or_default())
                 .unwrap_or_default();
             let _ = &value;
+            let (value_local, has_seconds) = datetime_local(&value);
             PanelField {
                 key: f.key.clone(),
                 name: f.name.clone(),
                 input_kind: input_kind(&f.field_type),
                 value: value.clone(),
-                value_local: truncate_chars(&value, 16),
+                value_local,
+                value_utc: value.clone(),
+                has_seconds,
                 options: crate::fields::select_options(&f.config)
                     .into_iter()
                     .map(|o| (o.clone(), o == value))
@@ -1168,7 +1178,7 @@ fn build_form_ctx(
                 required: f.required,
                 hint: match f.field_type.as_str() {
                     "multi_select" => "nhiều lựa chọn phân tách bằng dấu phẩy".into(),
-                    "datetime" => "ISO 8601, vd 2026-12-10T09:00:00Z".into(),
+                    "datetime" => "nhập theo giờ của máy bạn".into(),
                     _ => String::new(),
                 },
             }
@@ -1672,12 +1682,15 @@ fn panel_field_for(
     chips: Vec<AttachmentChip>,
     options: Vec<(String, String, bool)>,
 ) -> PanelField {
+    let (value_local, has_seconds) = datetime_local(value);
     PanelField {
         key: f.key.clone(),
         name: f.name.clone(),
         input_kind: input_kind(&f.field_type),
         value: value.to_owned(),
-        value_local: truncate_chars(value, 16),
+        value_local,
+        value_utc: value.to_owned(),
+        has_seconds,
         options: crate::fields::select_options(&f.config)
             .into_iter()
             .map(|o| (o.clone(), o == value))
@@ -1695,7 +1708,7 @@ fn panel_field_for(
         required: f.required,
         hint: match f.field_type.as_str() {
             "multi_select" => "nhiều lựa chọn phân tách bằng dấu phẩy".into(),
-            "datetime" => "ISO 8601, vd 2026-12-10T09:00:00Z".into(),
+            "datetime" => "nhập theo giờ của máy bạn".into(),
             _ => String::new(),
         },
     }
@@ -2410,13 +2423,18 @@ pub async fn trash_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let _ = records_extra::trash_record_by_id(
+    // Thất bại (bản ghi không còn, bảng không tồn tại) thì không audit, không phát realtime.
+    match records_extra::trash_record_by_id(
         &state.pool,
         Some(current.user.id),
         view.table_id,
         record_id,
     )
-    .await?;
+    .await?
+    {
+        Ok(true) => {}
+        Ok(false) | Err(_) => return Ok(not_found_page()),
+    }
     audit(
         &state.pool,
         Some(current.user.id),
@@ -2495,13 +2513,17 @@ pub async fn restore_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let _ = records_extra::restore_record_by_id(
+    match records_extra::restore_record_by_id(
         &state.pool,
         Some(current.user.id),
         view.table_id,
         record_id,
     )
-    .await?;
+    .await?
+    {
+        Ok(true) => {}
+        Ok(false) | Err(_) => return Ok(not_found_page()),
+    }
     audit(
         &state.pool,
         Some(current.user.id),
@@ -3497,10 +3519,15 @@ pub async fn export_csv(
         .filter(|f| !hidden.contains(&f.key))
         .collect();
 
-    // Cột: id + các trường hiển thị theo đúng thứ tự.
+    // Cột: id + các trường hiển thị theo đúng thứ tự. Tên trường do người dùng
+    // đặt nên phải escape như dữ liệu, và header cũng có thể bị dùng để nhúng công thức.
     let mut lines: Vec<String> = vec![];
-    let header: Vec<String> = std::iter::once("id".to_owned())
-        .chain(fields.iter().map(|f| f.name.clone()))
+    let header: Vec<String> = std::iter::once(csv_escape("id"))
+        .chain(
+            fields
+                .iter()
+                .map(|f| csv_escape(&crate::security::csv_safe(&f.name))),
+        )
         .collect();
     lines.push(header.join(","));
 
@@ -3540,7 +3567,7 @@ pub async fn export_csv(
             for f in &fields {
                 let text = display_value(&f.field_type, r.data.get(&f.key), &names, &file_names)
                     .unwrap_or_default();
-                cells.push(csv_escape(&text));
+                cells.push(csv_escape(&crate::security::csv_safe(&text)));
             }
             lines.push(cells.join(","));
         }
@@ -3580,6 +3607,32 @@ pub async fn export_csv(
 
 // ---------- link chia sẻ chỉ đọc ----------
 
+/// Trường của biểu mẫu công khai: bỏ attachment và user — hai loại này cần
+/// tài khoản (chọn tệp trong kho, chọn người dùng) và đưa user vào thì trang
+/// công khai lộ toàn bộ id + username của hệ thống. `form` có giá trị khi vẽ
+/// lại sau lỗi để giữ gì người khách đã nhập.
+fn public_form_fields(
+    schema: &TableSchema,
+    cfg: &ViewConfig,
+    form: Option<&HashMap<String, String>>,
+) -> Vec<PanelField> {
+    cfg.form_fields
+        .iter()
+        .filter_map(|key| schema.field(key))
+        .filter(|f| !matches!(f.field_type.as_str(), "attachment" | "user"))
+        .map(|f| {
+            panel_field_for(
+                f,
+                &form.map(|m| m.get(&f.key).cloned().unwrap_or_default())
+                    .unwrap_or_default(),
+                &[],
+                vec![],
+                vec![],
+            )
+        })
+        .collect()
+}
+
 pub async fn share_page(
     State(state): State<AppState>,
     Path(token): Path<String>,
@@ -3598,7 +3651,8 @@ pub async fn share_page(
         if !cfg.form_public {
             return Ok(not_found_page());
         }
-        let users = all_users(&state.pool).await?;
+        // Khách vãng lai không được thấy danh sách người dùng: trường user và
+        // attachment (cần tài khoản) không đưa vào biểu mẫu công khai.
         return Ok(HtmlTemplate(PublicFormTemplate {
             token,
             title: cfg
@@ -3607,7 +3661,7 @@ pub async fn share_page(
                 .unwrap_or_else(|| schema.table.name.clone()),
             description: cfg.form_description.clone().unwrap_or_default(),
             table_name: schema.table.name.clone(),
-            fields: build_form_ctx(&schema, &cfg, users, None, None).fields,
+            fields: public_form_fields(&schema, &cfg, None),
             error: String::new(),
             t0: chrono::Utc::now().timestamp().to_string(),
         })
@@ -3625,7 +3679,7 @@ pub async fn share_form_submit(
     Path(token): Path<String>,
     axum::Form(form): axum::Form<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
-    let ip = client_ip(&headers).unwrap_or_else(|| addr.ip().to_string());
+    let ip = authz::client_ip_of(&headers, Some(addr.ip())).unwrap_or_default();
     let bad = |msg: &str| -> Response {
         HtmlTemplate(crate::templates::PublicFormErrorTemplate {
             message: msg.to_owned(),
@@ -3645,26 +3699,7 @@ pub async fn share_form_submit(
     if !cfg.form_public {
         return Ok(not_found_page());
     }
-    let users = all_users(&state.pool).await?;
     let rebuild = |error: String| -> PublicFormTemplate {
-        let mut fields: Vec<PanelField> = cfg
-            .form_fields
-            .iter()
-            .filter_map(|k| schema.field(k))
-            .filter(|f| f.field_type != "attachment")
-            .map(|f| {
-                panel_field_for(
-                    f,
-                    &form.get(&f.key).cloned().unwrap_or_default(),
-                    &users,
-                    vec![],
-                    vec![],
-                )
-            })
-            .collect();
-        if fields.is_empty() {
-            fields = build_form_ctx(&schema, &cfg, users.clone(), None, None).fields;
-        }
         PublicFormTemplate {
             token: token.clone(),
             title: cfg
@@ -3673,7 +3708,7 @@ pub async fn share_form_submit(
                 .unwrap_or_else(|| schema.table.name.clone()),
             description: cfg.form_description.clone().unwrap_or_default(),
             table_name: schema.table.name.clone(),
-            fields,
+            fields: public_form_fields(&schema, &cfg, Some(&form)),
             error,
             t0: chrono::Utc::now().timestamp().to_string(),
         }
@@ -3727,9 +3762,15 @@ pub async fn share_form_submit(
         *res.status_mut() = StatusCode::TOO_MANY_REQUESTS;
         return Ok(res);
     }
-    // Chỉ nhận các trường của form theo cấu hình.
+    // Chỉ nhận các trường của form theo cấu hình; trường user / attachment gửi
+    // kèm (duyệt form) bị bỏ — khách không được gán người dùng hay tệp.
     let mut form_map = form.clone();
-    form_map.retain(|k, _| cfg.form_fields.iter().any(|f| f == k));
+    form_map.retain(|k, _| {
+        cfg.form_fields.iter().any(|f| f == k)
+            && !schema
+                .field(k)
+                .is_some_and(|f| matches!(f.field_type.as_str(), "attachment" | "user"))
+    });
     let data_value = match collect_panel_data(&multi_form(&form_map), &schema) {
         Ok(v) => v,
         Err(e) => {

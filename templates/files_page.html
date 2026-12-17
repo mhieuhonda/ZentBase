@@ -20,7 +20,7 @@
 <p class="error">{{ error }}</p>
 {% endif %}
 {% if ok == "uploaded" %}
-<p class="note">{{ "Đã tải tệp lên."|tr }}</p>
+<p class="note">{% if count > 1 %}{{ "Đã tải lên"|tr }} {{ count }} {{ "tệp."|tr }}{% else %}{{ "Đã tải tệp lên."|tr }}{% endif %}</p>
 {% endif %}
 
 <nav class="breadcrumbs" aria-label="{{ "Đường dẫn"|tr }}">
@@ -37,7 +37,7 @@
 <div class="view-toolbar">
     <form method="post" action="/app/files/upload?zb_csrf={{ user.csrf }}" enctype="multipart/form-data" class="upload-form">
         <input type="hidden" name="folder_id" value="{{ folder }}">
-        <input type="file" name="file" required>
+        <input type="file" name="file" multiple required>
         <button type="submit" class="btn-ghost">{{ "Tải lên"|tr }}</button>
     </form>
     <form method="post" action="/app/folders" class="view-new">

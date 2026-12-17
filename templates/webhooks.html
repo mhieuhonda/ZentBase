@@ -23,14 +23,14 @@
         </label>
         <fieldset class="check-grid">
             <legend>{{ "Sự kiện"|tr }}</legend>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "record.created"|tr }}" checked> {{ "record.created"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "record.updated"|tr }}" checked> {{ "record.updated"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "record.trashed"|tr }}"> {{ "record.trashed"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "record.restored"|tr }}"> {{ "record.restored"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "structure.field_added"|tr }}"> {{ "structure.field_added"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "structure.field_removed"|tr }}"> {{ "structure.field_removed"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "structure.table_renamed"|tr }}"> {{ "structure.table_renamed"|tr }}</label>
-            <label class="check-row"><input type="checkbox" name="events" value="{{ "file.uploaded"|tr }}"> {{ "file.uploaded"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.created" checked> {{ "record.created"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.updated" checked> {{ "record.updated"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.trashed"> {{ "record.trashed"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="record.restored"> {{ "record.restored"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="structure.field_added"> {{ "structure.field_added"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="structure.field_removed"> {{ "structure.field_removed"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="structure.table_renamed"> {{ "structure.table_renamed"|tr }}</label>
+            <label class="check-row"><input type="checkbox" name="events" value="file.uploaded"> {{ "file.uploaded"|tr }}</label>
         </fieldset>
         <label>{{ "Chỉ bảng cụ thể (tuỳ chọn — id bảng)"|tr }}
             <input type="text" name="table_id" placeholder="{{ "bỏ trống = mọi bảng"|tr }}">
