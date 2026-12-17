@@ -134,6 +134,64 @@ fn user_msg(e: &AppError) -> String {
 
 // ---------- base ----------
 
+/// Chặn URL đi ra trỏ vào mạng nội bộ của chính máy chủ (SSRF): IP riêng /
+/// loopback / link-local, `localhost`, tên `.internal` / `.local`, hoặc tên
+/// không có dấu chấm (`db`, `metadata`…). Dùng cho webhook và rule tự động.
+pub fn guard_outbound_url(url: &str) -> Result<(), String> {
+    let bad = |why: &str| format!("URL không được trỏ vào mạng nội bộ ({why})");
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| "URL cần bắt đầu bằng http:// hoặc https://".to_owned())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host_port.strip_prefix('[') {
+        Some(h) => h.split(']').next().unwrap_or(""),
+        None => host_port.split(':').next().unwrap_or(""),
+    }
+    .to_ascii_lowercase();
+    if host.is_empty() {
+        return Err("URL thiếu tên máy".to_owned());
+    }
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".internal")
+        || host.ends_with(".local")
+    {
+        return Err(bad("tên máy nội bộ"));
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let v4_bad = |v: &std::net::Ipv4Addr| {
+            v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_multicast()
+                || v.is_broadcast()
+                || v.is_unspecified()
+                || v.is_documentation()
+                || v.octets()[0] == 0
+        };
+        let blocked = match ip {
+            std::net::IpAddr::V4(v) => v4_bad(&v),
+            std::net::IpAddr::V6(v) => match v.to_ipv4_mapped() {
+                Some(v4) => v4_bad(&v4),
+                None => {
+                    v.is_loopback() || v.is_unspecified() || v.is_multicast() || v.is_unique_local()
+                }
+            },
+        };
+        if blocked {
+            return Err(bad("dải địa chỉ nội bộ"));
+        }
+        return Ok(());
+    }
+    // Tên miền phải có ít nhất một dấu chấm: chặn tên nội bộ ngắn của máy chủ.
+    if !host.contains('.') {
+        return Err(bad("tên máy không có đuôi tên miền"));
+    }
+    Ok(())
+}
+
 pub async fn create_base(
     State(state): State<AppState>,
     current: Access<BaseCreate>,

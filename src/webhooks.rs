@@ -171,6 +171,11 @@ async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Resu
         };
 
         let body = d.payload.to_string();
+        // Soát lại URL ngay trước khi gửi: hook tạo trước khi có kiểm tra vẫn bị chặn.
+        if let Err(e) = crate::api::guard_outbound_url(&hook.url) {
+            tracing::warn!(%e, "webhook {} bị chặn", d.webhook_id);
+            continue;
+        }
         let signature = sign_payload(&secret_of(state, d.webhook_id).await, &body);
         let result = client
             .post(&hook.url)
@@ -365,6 +370,8 @@ pub async fn create_webhook(
     if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 500 {
         return Err("URL cần bắt đầu bằng http:// hoặc https://, tối đa 500 ký tự".into());
     }
+    // SSRF: webhook không được trỏ vào mạng nội bộ của chính máy chủ.
+    crate::api::guard_outbound_url(url)?;
     let events: Vec<String> = events
         .iter()
         .map(|e| e.trim().to_owned())

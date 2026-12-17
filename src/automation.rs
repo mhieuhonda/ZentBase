@@ -208,6 +208,7 @@ impl RuleAction {
                 if !(url.starts_with("http://") || url.starts_with("https://")) {
                     return Err("URL webhook cần bắt đầu bằng http:// hoặc https://".into());
                 }
+                crate::api::guard_outbound_url(&url)?;
                 Self {
                     kind,
                     user_ids: vec![],

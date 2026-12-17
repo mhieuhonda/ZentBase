@@ -388,12 +388,18 @@ pub fn smtp_session(
             return Err(format!("AUTH mã {auth}"));
         }
     }
+    // Chặn SMTP command injection: CR/LF trong địa chỉ sẽ chèn lệnh extra.
+    let from: String = from
+        .chars()
+        .filter(|c| *c != '\r' && *c != '\n')
+        .collect();
     cmd!(format!("MAIL FROM:<{from}>"));
     let m = read_code(&mut reader, deadline)?;
     if m != 250 {
         return Err(format!("MAIL FROM mã {m}"));
     }
     for t in to {
+        let t: String = t.chars().filter(|c| *c != '\r' && *c != '\n').collect();
         cmd!(format!("RCPT TO:<{t}>"));
         let r = read_code(&mut reader, deadline)?;
         if ![250u16, 251].contains(&r) {

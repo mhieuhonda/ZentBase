@@ -243,6 +243,10 @@ async fn run_one(state: AppState, row: DueRow, token: String) {
     let started = Instant::now();
     let mut cmd = tokio::process::Command::new(&row.command);
     cmd.args(&args)
+        // Plugin không được thừa kế môi trường của tiến trình chính (DSN, khoá…):
+        // xoá sạch rồi chỉ cấp PATH tối thiểu và các biến ZENTBASE_* bên dưới.
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("ZENTBASE_URL", &state.config.public_url)
         .env("ZENTBASE_TOKEN", &token)
         .env("ZENTBASE_PLUGIN", &row.name)
