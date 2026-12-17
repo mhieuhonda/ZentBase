@@ -1,5 +1,28 @@
 # Federation — Chia sẻ liên máy chủ (G18)
 
+## Dựng federation đầu tiên (hai máy chủ đã khai báo lẫn nhau)
+
+1. Mỗi máy chủ đặt `ZB_SERVER_NAME` (tên hiển thị) và `ZB_PUBLIC_URL` (URL
+   gốc như bên kia nhìn thấy) trong `.env`, khởi động lại. Khoá Ed25519 sinh
+   lần đầu chạy và lưu trong DB — kiểm tra `/.well-known/zentbase` trả
+   tên, instance id, phiên bản và khoá công khai.
+2. Bên A vào **Liên máy chủ** (`/app/federation`) khai báo URL bên B (tải
+   well-known, ghim khoá + phiên bản). Bên B làm ngược lại với URL bên A —
+   hai máy chủ phải khai báo **lẫn nhau**; không tự kết nối máy chủ lạ.
+3. Bấm "Thử" mỗi bên: 200 = hai chiều đã chạy; 403 = một chiều (bên kia
+   chưa khai báo bạn).
+4. Tạo share bên phát sinh: chọn bảng hoặc tệp, chọn peer — luôn **chỉ
+   đọc**. Nhận **mã mời** hiển thị tại `/fed/invite/<code>` (sống 7 ngày;
+   cùng share sinh lại đúng một mã).
+5. Bên nhận dán mã vào trang Liên máy chủ của máy mình — mirror bảng là
+   base + bảng cục bộ bình thường, worker kéo delta mỗi 20 giây; mirror
+   tệp là tệp cục bộ khoá chỉ đọc. Thu hồi bên phát sinh có hiệu lực bên
+   nhận trong ~1 phút.
+
+Lưu ý: **major version phải khớp** — khác major bị từ chối kèm thông báo
+rõ; share đang chạy mà bên gốc nâng major bị treo (`suspended`) chờ quản trị
+xử lý. **Nội dung E2EE không federate** — bị từ chối ngay khi tạo share.
+
 ## Mô hình tin cậy
 
 Hai ZentBase chia sẻ tệp / bảng cho nhau **không qua dịch vụ trung gian nào** — không relay, không SaaS. Định danh của mỗi máy chủ là **một cặp khoá Ed25519** sinh lần đầu dùng và lưu trong bảng `fed_node_key` (một hàng duy nhất, như secret webhook của G8).
@@ -55,4 +78,9 @@ Máy chủ tự chạy plain HTTP phía sau reverse proxy HTTPS như thường l
 
 ## Kiểm tra
 
-`scripts/smoke_g18.sh` dựng hai server thật trên hai database riêng, chạy đủ: khai báo hai chiều, bắt tay, chia sẻ bảng chỉ đọc, chặn mọi đường ghi trên mirror, delta sửa / thêm / thùng rác / khôi phục, thu hồi trong ~1 phút, audit hai đầu, chia sẻ hai chiều, chia sẻ tệp, từ chối khác major, từ chối E2EE, từ chối mã mời giả mạo.
+`scripts/smoke_g18.sh` (hoặc `./scripts/smoke_2_0.sh` chạy cả bảy giai đoạn)
+dựng hai server thật trên hai database riêng, chạy đủ: khai báo hai chiều,
+bắt tay, chia sẻ bảng chỉ đọc, chặn mọi đường ghi trên mirror, delta sửa /
+thêm / thùng rác / khôi phục, thu hồi trong ~1 phút, audit hai đầu, chia sẻ
+hai chiều, chia sẻ tệp, từ chối khác major, từ chối E2EE, từ chối mã mời
+giả mạo.

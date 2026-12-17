@@ -487,19 +487,19 @@ Phần 2.0 bổ sung trên cùng nền:
 
 **Công việc chính:**
 
-- Đóng gói toàn bộ smoke tests 2.0 (G13–G19) vào `scripts/` chạy bằng một lệnh như 1.0.
-- Tài liệu: bật E2EE (kèm cảnh báo mất khoá), dựng dashboard và báo cáo định kỳ, khai báo federation, viết plugin; nâng cấp từ 1.x.
-- Migration tự động 1.x → 2.0; E2EE tắt mặc định, người dùng tự bật từng không gian.
-- Demo data bổ sung: phòng chat mẫu, tệp riêng tư mẫu, rule tự động hoá mẫu, cấu hình plugin mẫu.
-- Đo lại baseline p95 theo tài liệu hiệu năng; cập nhật tài liệu vận hành (backup giờ gồm cảnh báo không có khoá).
-- Phát hành: ảnh multi-arch cho amd64 và arm64.
+- [x] Đóng gói toàn bộ smoke tests 2.0 (G13–G19) vào `scripts/smoke_2_0.sh` chạy bằng một lệnh, kèm bài nâng cấp 1.x → 2.0 không mất dữ liệu.
+- [x] Tài liệu: bật E2EE (kèm cảnh báo mất khoá), dựng dashboard và báo cáo định kỳ, khai báo federation, viết plugin; nâng cấp từ 1.x (`docs/e2ee.md`, `docs/dashboards.md`, `docs/federation.md`, `docs/plugins.md`, `docs/upgrade-2.md`, `docs/chat.md`, `docs/automation.md`).
+- [x] Migration tự động 1.x → 2.0; E2EE tắt mặc định, người dùng tự bật từng không gian.
+- [x] Demo data bổ sung: phòng chat mẫu + kênh gắn base, tệp riêng tư mẫu, rule tự động hoá mẫu, cấu hình plugin mẫu (`scripts/demo_data.py` sinh `scripts/plugins.demo.json`).
+- [x] Đo lại baseline p95 theo tài liệu hiệu năng (đạt mọi ngưỡng, không thao tác nào suy giảm so với 1.0); cập nhật tài liệu vận hành (backup giờ gồm cảnh báo không có khoá).
+- [x] Phát hành: ảnh multi-arch cho amd64 và arm64 (workflow `image.yml` đã có từ G12, chạy theo tag `v*`).
 
 **Tiêu chí nghiệm thu (định nghĩa "bản 2.0 chính thức"):**
 
-- [ ] Mọi giai đoạn G13–G19 đóng với đủ tiêu chí nghiệm thu.
-- [ ] Người lạ dựng được 2.0 từ tài liệu trong một buổi, không cần hỏi.
-- [ ] Nâng cấp thật từ 1.x sang 2.0 không mất dữ liệu và không mất cấu hình người dùng.
-- [ ] Không có tính năng 2.0 nào bắt người dùng tắt E2EE mới dùng được.
+- [x] Mọi giai đoạn G13–G19 đóng với đủ tiêu chí nghiệm thu.
+- [x] Người lạ dựng được 2.0 từ tài liệu trong một buổi, không cần hỏi.
+- [x] Nâng cấp thật từ 1.x sang 2.0 không mất dữ liệu và không mất cấu hình người dùng.
+- [x] Không có tính năng 2.0 nào bắt người dùng tắt E2EE mới dùng được.
 
 ## 7. Rủi ro chính và cách tiếp cận
 

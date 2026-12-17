@@ -1,5 +1,29 @@
 # E2EE — Mã hoá đầu-cuối cho không gian riêng tư (G13)
 
+## Bật E2EE (từng người dùng, từng không gian)
+
+E2EE **tắt mặc định** — người dùng tự bật cho không gian riêng của mình:
+
+1. Vào **Khoá & mã hoá** (`/app/keys`) — trình duyệt sinh cặp khoá
+   RSA-OAEP-4096 bằng WebCrypto; khoá riêng non-extractable, nằm trong
+   IndexedDB **của thiết bị này**, không bao giờ rời thiết bị. Ghi lại
+   fingerprint 16 ký tự hex hiển thị để đối chiếu sau.
+2. **Bắt buộc tải bản sao lưu khoá** và bấm xác nhận đã lưu — bước này không
+   bỏ qua được. Cất tệp này cẩn thận: mất hết thiết bị và mất tệp này = mất
+   nội dung (xem dưới). Không có cửa sau.
+3. Ở thư mục tệp hoặc base muốn riêng tư, chọn **"Bật mã hoá"** — hệ thống
+   sinh DEK (AES-GCM-256) cho không gian đó, bọc bằng khoá công khai của
+   thiết bị rồi mã hoá nội dung đi qua.
+4. Thiết bị khác: đăng nhập rồi vào `/app/keys` — thiết bị mới ở trạng thái
+   "chờ xác nhận"; từ một thiết bị đã có, xác nhận để bọc DEK cho thiết bị
+   mới. Sau đó thiết bị mới đọc được nội dung như thường.
+
+Cảnh báo khi bật: người dùng thấy rõ mất khoá là mất dữ liệu, và server
+vẫn thấy kích thước / thời gian / số lượng (xem dưới). Không gian E2EE
+không federate (G18), không vào backup máy chủ, plugin không chạm được
+(G19) — mỗi tính năng 2.0 vẫn dùng được: chat phòng riêng, soạn thảo
+Markdown, dashboard tính ở client.
+
 ## Mô hình tin cậy
 
 Với nội dung trong không gian riêng tư, **máy chủ vận hành không thể đọc — kể cả khi có toàn quyền truy cập DB và storage.**
@@ -32,3 +56,10 @@ Không có cửa sau — kể cả quản trị viên hệ thống cũng không 
 ## API
 
 Toàn bộ thao tác nằm ở `/api/v1/e2ee` (xem `/api/openapi.json`, tag `e2ee`): trạng thái, thiết bị (đăng ký / xác nhận / thu hồi), không gian, wrapped-deks, backup, upload/tải tệp ciphertext.
+
+## Kiểm tra
+
+`scripts/smoke_g13.sh` (hoặc `./scripts/smoke_2_0.sh` chạy cả bảy giai đoạn)
+dựng server thật rồi dump toàn bộ DB + storage soi bằng công cụ ngoài: không
+suy ra được nội dung riêng tư; đổi mật khẩu không ảnh hưởng nội dung; thu hồi
+thiết bị cũ không mở được nội dung sau thời điểm thu hồi.

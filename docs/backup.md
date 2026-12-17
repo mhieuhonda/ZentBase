@@ -92,3 +92,19 @@ drill định kỳ trên bản sao staging để có con số của mình.
 - `restore.sh` xoá sạch dữ liệu hiện tại — không có chế độ "trộn".
 - Test sao lưu định kỳ bằng drill ở trên: một bản sao lưu chưa khôi phục
   được thì chưa phải là bản sao lưu.
+
+## Backup không có khoá E2EE (2.0)
+
+Từ 2.0, nội dung trong không gian E2EE nằm **ngoài** bản sao lưu này theo
+đúng nghĩa đầu-cuối:
+
+- **Khoá riêng không nằm trong DB, không nằm trong storage** — nằm trong
+  IndexedDB của trình duyệt từng thiết bị. Dump + tarball chỉ chứa
+  ciphertext và khoá công khai.
+- Khôi phục bản backup này lên máy mới: mọi thứ 1.x và không gian thường
+  nguyên vẹn; **nội dung E2EE vẫn là ciphertext không đọc được** cho tới khi
+  một thiết bị còn khoá mở lại (khoá theo người dùng, không theo máy chủ).
+- **Mất hết thiết bị mà không có bản sao lưu khoá** (`/app/keys` → "Tải bản
+  sao lưu khoá" — client ghép, không nằm trên server) = mất vĩnh viễn nội
+  dung E2EE. Không cửa sau, kể cả quản trị viên; đây là cam kết của 2.0.
+- Hướng dẫn sao lưu khoá đúng cách: `docs/e2ee.md` mục "Sao lưu khoá".

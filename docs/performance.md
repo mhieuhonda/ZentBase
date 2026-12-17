@@ -30,29 +30,30 @@ Ngưỡng p95 đã chốt:
 ## Baseline hiện tại
 
 Đo trên môi trường phát triển local (một máy, server + PostgreSQL 18.6 cùng
-host, không có độ trễ mạng), ngày **2026-12-11**, 10.000 bản ghi:
+host, không có độ trễ mạng), ngày **2026-12-17** (bản 2.0 — G20), 10.000 bản ghi:
 
 | Thao tác | p50 (ms) | p95 (ms) | max (ms) | Kết quả |
 | --- | --- | --- | --- | --- |
-| Trang grid (khối đầu render sẵn) | 7 | 7 | 7 | ĐẠT |
-| Khối grid đầu (rows fragment) | 4 | 12 | 16 | ĐẠT |
-| Cuộn sâu (khối kế tiếp) | 13 | 13 | 13 | ĐẠT |
-| Tìm toàn cục qua API | 5 | 9 | 9 | ĐẠT |
-| Trang tìm toàn cục | 5 | 8 | 9 | ĐẠT |
-| Trang Tệp | 1 | 2 | 2 | ĐẠT |
-| Trang Ghi chú | 1 | 2 | 4 | ĐẠT |
-| Trang Lịch | 1 | 2 | 2 | ĐẠT |
-| Tĩnh CSS (ETag → 304) | 1 | 41 | 42 | ĐẠT |
-| Thumbnail (ETag → 304) | 1 | 1 | 1 | ĐẠT |
+| Trang grid (khối đầu render sẵn) | 7 | 7 | 8 | ĐẠT |
+| Khối grid đầu (rows fragment) | 5 | 5 | 5 | ĐẠT |
+| Cuộn sâu (khối kế tiếp) | 12 | 14 | 14 | ĐẠT |
+| Tìm toàn cục qua API | 8 | 11 | 31 | ĐẠT |
+| Trang tìm toàn cục | 8 | 8 | 9 | ĐẠT |
+| Trang Tệp | 2 | 2 | 3 | ĐẠT |
+| Trang Ghi chú | 1 | 1 | 2 | ĐẠT |
+| Trang Lịch | 1 | 1 | 2 | ĐẠT |
+| Tĩnh CSS (ETag → 304) | 1 | 42 | 42 | ĐẠT |
+| Thumbnail (ETag → 304) | 1 | 1 | 2 | ĐẠT |
 
-Nhận xét từ baseline đầu tiên:
+Nhận xét từ baseline đo lại cho 2.0 (G20):
 
-- Grid 10 nghìn dòng cuộn theo khối 50 dòng (HTMX nạp từng khối, nút "Tải thêm
-  bản ghi" đổi sang cursor tiếp theo sau mỗi lần) — không có thao tác nào tải
-  cả 10 nghìn dòng cùng lúc, đó là lý do mỗi khối chỉ vài mili-giây.
-- Tìm kiếm toàn cục quét tối đa 40 bảng, mỗi bảng khớp theo trường chính qua
-  chỉ mục; tệp / ghi chú / sự kiện khớp qua chỉ mục FTS và trigram.
-- Phản hồi 304 nhanh gần như miễn phí vì không phải đọc lại blob từ storage.
+- Không thao tác nào lệch đáng kể so với baseline 1.0: cùng quy mô 10k bản
+  ghi, bảy giai đoạn 2.0 (E2EE, chat, soạn thảo, dashboard, tự động hoá,
+  federation, plugin) thêm bảng mới và worker nền mà không kéo thời gian
+  phản hồi của các trang chính — đúng chủ ý "realtime hub dùng chung, không
+  dựng kênh riêng" của ROADMAP.
+- Grid 10 nghìn dòng vẫn cuộn theo khối 50 dòng (HTMX + cursor keyset);
+  tìm toàn cục vẫn quét qua chỉ mục; 304 gần như miễn phí.
 
 **Quy trình mỗi bản phát hành lớn (G-milestone hoặc release):** chạy lại
 `scripts/bench_g10.py` trên máy chuẩn, thêm một bảng baseline mới kèm ngày
@@ -62,6 +63,7 @@ Nhận xét từ baseline đầu tiên:
 | Ngày | Phiên bản / commit | Ghi chú |
 | --- | --- | --- |
 | 2026-12-11 | G10 | Baseline đầu tiên, server local 10k bản ghi |
+| 2026-12-17 | 2.0 (G20) | Đo lại trước phát hành 2.0 — mọi ngưỡng giữ nguyên, không thao tác nào suy giảm |
 ```
 
 ## Kiểm toán phân trang — không dùng OFFSET sâu

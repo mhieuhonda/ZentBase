@@ -2,7 +2,7 @@
 
 Nền tảng tự host hợp nhất **quản lý tệp** (hướng Nextcloud) và **quản lý dữ liệu có cấu trúc** (hướng NocoDB) trong một ứng dụng Rust duy nhất: một binary, một giao diện, một hệ phân quyền.
 
-> 1.0 đã phát hành theo [ROADMAP.md](ROADMAP.md) — mọi giai đoạn G0–G12 đóng đủ tiêu chí nghiệm thu. Xem [docs/setup.md](docs/setup.md) để dựng trong một buổi chiều, và [/compare](http://localhost:8080/compare) nếu bạn mới.
+> **2.0 đã phát hành** theo [ROADMAP.md](ROADMAP.md) — mọi giai đoạn G0–G20 đóng đủ tiêu chí nghiệm thu. Mới ở 2.0: mã hoá đầu-cuối (E2EE) cho không gian riêng tư, chat nội bộ, soạn thảo Markdown cộng tác realtime, dashboard & báo cáo định kỳ, tự động hoá & phê duyệt, chia sẻ liên máy chủ (federation), hệ plugin giao diện + backend. Xem [docs/upgrade-2.md](docs/upgrade-2.md) để nâng từ 1.x, [docs/setup.md](docs/setup.md) để dựng trong một buổi chiều, và [/compare](http://localhost:8080/compare) nếu bạn mới.
 
 ## Công nghệ
 
@@ -64,4 +64,5 @@ docs/          tài liệu nội bộ (design system…)
 ```bash
 cargo fmt --check
 cargo test
+./scripts/smoke_2_0.sh   # smoke trọn gói 2.0 (G13–G19 + nâng cấp 1.x) trên DB riêng
 ```

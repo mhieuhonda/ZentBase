@@ -58,11 +58,27 @@ Toàn bộ còn lại: xem `.env.example` có chú thích từng dòng.
 python3 scripts/demo_data.py http://may:8080 demo mat-khau
 ```
 
+Script sinh base "Kho demo" 40 bản ghi, phòng chat nhóm "Văn phòng demo" +
+kênh `#kho-hang` gắn base kèm tin nhắn, rule tự động hoá mẫu, và tệp cấu
+hình plugin mẫu `scripts/plugins.demo.json` (khai báo qua `ZB_PLUGINS_FILE`
+rồi khởi động lại — xem `docs/plugins.md`). Muốn thư mục riêng tư mẫu thì
+tạo rồi bật E2EE theo `docs/e2ee.md`.
+
 ## Kiểm tra sau cài đặt
 
 ```bash
 curl -s http://may:8080/health/ready | jq    # phải "status":"ready"
+./scripts/smoke_2_0.sh                        # smoke trọn gói 2.0 (G13–G19 + nâng cấp 1.x)
 ```
+
+`smoke_2_0.sh` tự dựng database riêng (`zentbase_2_0`), chạy bảy giai đoạn
+2.0 rồi bài nâng cấp thật 1.x → 2.0 — không đụng database đang chạy nếu đặt
+`ZB_DB_URL` riêng; cần PostgreSQL ở 127.0.0.1:5432 với role `postgres`.
+
+## Nâng cấp từ 1.x
+
+Xem `docs/upgrade-2.md` — quy trình giống nâng cấp binary thường: sao lưu,
+đổi tag, bật lại; migration 0012–0018 tự chạy khi khởi động đầu tiên.
 
 ## Troubleshooting nhanh
 

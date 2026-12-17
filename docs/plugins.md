@@ -5,6 +5,32 @@ báo màu / logo / bo góc qua cấu hình, backend chỉ chạy binary / script
 hệ thống đặt sẵn trên máy chủ. Không marketplace, không tải động từ mạng —
 chủ hệ thống khai báo, hệ thống tuân theo.
 
+## Viết plugin đầu tiên
+
+**Tầng giao diện** (chỉ cần `.env`, không viết code): đặt `ZB_UI_ACCENT`
+màu nhấn là đủ — server tự suy màu đậm / nhạt cho cả chủ đề sáng và tối;
+tuỳ chọn `ZB_UI_NAME` đổi tên hiển thị, `ZB_UI_LOGO` trỏ tệp logo trên máy
+chủ (tối đa 1 MB), `ZB_UI_RADIUS` bo góc. Khởi động lại; xem kết quả ở
+trang **Plugin** (`/app/plugins`). CSP giữ nguyên đúng từng chữ — theme sinh
+ra từ hex đã kiểm tra, không có đường chèn CSS từ ngoài.
+
+**Tầng backend** (một script có sẵn trên máy chủ): viết script gì cũng được
+miễn thoát 0 khi xong. Ví dụ script theo dõi số bản ghi:
+
+```bash
+#!/usr/bin/env bash
+# /usr/local/bin/dem-so-ban-ghi.sh — đếm bản ghi qua REST rồi in ra stdout.
+curl -sS -H "Authorization: Bearer $ZENTBASE_TOKEN" \
+     "$ZENTBASE_URL/api/v1/bases" | head -c 400
+echo
+```
+
+Biến môi trường worker đưa cho mỗi lần chạy: `ZENTBASE_URL` (URL gốc),
+`ZENTBASE_TOKEN` (token API riêng của plugin, xoay mỗi lần khởi động),
+`ZENTBASE_PLUGIN` (tên plugin). Token có phạm vi theo khai báo `write`.
+Khai báo trong tệp JSON trỏ bởi `ZB_PLUGINS_FILE` (xem dưới), cấp quyền cho
+vai `plugin:<tên>` ở trang Plugin, xem nhật ký từng lần chạy ở đó.
+
 ## Hai tầng tách bạch
 
 - **Plugin giao diện**: một nhóm biến `ZB_UI_*` trong `.env`. Màu sinh ra tệp
@@ -121,8 +147,9 @@ dùng đúng các API nội bộ này.
 
 ## Kiểm tra
 
-`scripts/smoke_g19.sh` dựng một server thật trên database riêng với plugin
-giao diện + ba plugin backend (gọi API thật, treo quá trần, chạy thật), kiểm
-đủ: chủ đề màu + logo + CSP giữ nguyên từng chữ; plugin treo không làm chậm
-trang; token plugin gọi được API đúng quyền, bị chặn ở E2EE; audit entry và
-nhật ký chạy đủ; tắt plugin thì không chạy lại.
+`scripts/smoke_g19.sh` (hoặc `./scripts/smoke_2_0.sh` chạy cả bảy giai đoạn)
+dựng một server thật trên database riêng với plugin giao diện + ba plugin
+backend (gọi API thật, treo quá trần, chạy thật), kiểm đủ: chủ đề màu +
+logo + CSP giữ nguyên từng chữ; plugin treo không làm chậm trang; token
+plugin gọi được API đúng quyền, bị chặn ở E2EE; audit entry và nhật ký
+chạy đủ; tắt plugin thì không chạy lại.
