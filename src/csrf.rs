@@ -198,8 +198,10 @@ async fn supplied_token(req: Request) -> (Option<String>, Request) {
 /// Trả về false khi có bằng chứng trái nguồn; true khi không có header nào.
 fn same_origin(headers: &HeaderMap) -> bool {
     // Sec-Fetch-Site là quyết định cuối cùng khi có: trình duyệt tự gắn.
+    // "none" là request ngoài bối cảnh trang (gõ URL, extension, công cụ) —
+    // không phải bằng chứng cùng nguồn nên không được coi là đã qua lớp 2.
     if let Some(site) = header_str(headers, "sec-fetch-site") {
-        return matches!(site.as_str(), "same-origin" | "same-site" | "none");
+        return matches!(site.as_str(), "same-origin" | "same-site");
     }
     let Some(host) = header_str(headers, "host") else {
         return true; // không có Host thì không so được — để lớp khác lo
@@ -296,6 +298,9 @@ mod tests {
         assert!(same_origin(&hm(&[("sec-fetch-site", "same-origin")])));
         assert!(same_origin(&hm(&[("sec-fetch-site", "same-site")])));
         assert!(!same_origin(&hm(&[("sec-fetch-site", "cross-site")])));
+        // "none" = request ngoài trang (gõ URL / extension) — không phải
+        // bằng chứng cùng nguồn, phải rơi xuống lớp token.
+        assert!(!same_origin(&hm(&[("sec-fetch-site", "none")])));
         assert!(same_origin(&hm(&[
             ("host", "zentbase.local"),
             ("origin", "https://zentbase.local")

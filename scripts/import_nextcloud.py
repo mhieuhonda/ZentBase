@@ -2,9 +2,11 @@
 """Nhập tệp từ Nextcloud cũ (G12): duyệt cây data cũ, upload qua REST API
 ZentBase giữ đúng đường dẫn thư mục; tệp lớn hơn --max-mb bỏ qua (dùng API
 chia khối). Dùng: python3 scripts/import_nextcloud.py URL user pass /data --max-mb 512"""
-import argparse, http.cookiejar, json, os, re, sys, urllib.parse, urllib.request
+import argparse, http.cookiejar, json, re, sys, urllib.parse, urllib.request
+import os
 ap = argparse.ArgumentParser()
-ap.add_argument("url"); ap.add_argument("user"); ap.add_argument("password")
+ap.add_argument("url"); ap.add_argument("user"); ap.add_argument("password", nargs="?", default=None)
+# Mật khẩu ưu tiên từ env để không hiện trong `ps`: ZB_IMPORT_PASSWORD=... python3 ...
 ap.add_argument("src", help="thư mục data Nextcloud gốc (chứa <user>/files)")
 ap.add_argument("--max-mb", type=int, default=512)
 A = ap.parse_args()
@@ -35,6 +37,8 @@ def must(*a, **k):
     st, b = call(*a, **k)
     if st >= 400: print("FAIL", a, b[:300]); sys.exit(1)
     return b
+A.password = A.password or os.environ.get("ZB_IMPORT_PASSWORD") or ""
+if not A.password: print("thiếu mật khẩu: truyền qua ZB_IMPORT_PASSWORD (khuyên dùng) hoặc argv"); sys.exit(1)
 must("POST", "/login", form={"identifier": A.user, "password": A.password})
 b = must("GET", "/app/account")
 c = re.search(r'name="zb_csrf" value="([0-9a-f]+)"', b); assert c

@@ -57,6 +57,8 @@ pub struct Config {
     pub server_name: String,
     /// URL gốc máy chủ này (đứng sau proxy HTTPS) — ghi trong mã mời.
     pub public_url: String,
+    /// Khoá bọc seed Ed25519 của nút federation (ZB_FED_SEED_KEY, hex 32 byte)
+    /// — federation::node_key đọc trực tiếp từ env; đặt tại đây chỉ để ghi chú.
     // ---- G19: hệ plugin ----
     /// Plugin giao diện: chủ đề màu, logo, tên hiển thị — khai báo qua `ZB_UI_*`.
     pub ui: UiTheme,

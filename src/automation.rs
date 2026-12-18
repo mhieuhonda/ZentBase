@@ -661,12 +661,50 @@ pub async fn automation_loop(state: AppState) {
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .expect("không dựng được HTTP client cho rule");
+    let mut since_sweep = chrono::Utc::now();
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         if let Err(e) = run_round(&state, &client).await {
             tracing::warn!(%e, "vòng chạy rule lỗi");
         }
+        // Dọn định kỳ (mỗi giờ, audit 4-L5): bảng ghi chạy đã chốt quá 90
+        // ngày, audit log quá 180 ngày, thông báo đã đọc quá 30 ngày — không
+        // để ba bảng này lớn vô hạn theo thời gian vận hành.
+        if chrono::Utc::now() - since_sweep >= chrono::Duration::hours(1) {
+            since_sweep = chrono::Utc::now();
+            if let Err(e) = retention_sweep(&state).await {
+                tracing::warn!(%e, "vòng dọn dữ liệu cũ lỗi");
+            }
+        }
     }
+}
+
+/// Xoá bản ghi quá hạn giữ lại. Chạy trong nền, lỗi không chặn worker.
+async fn retention_sweep(state: &AppState) -> sqlx::Result<()> {
+    let runs: u64 = sqlx::query("delete from automation_runs where created_at < now() - interval '90 days' and status in ('done', 'skipped', 'dead')")
+        .execute(&state.pool)
+        .await?
+        .rows_affected();
+    let audit: u64 =
+        sqlx::query("delete from audit_log where created_at < now() - interval '180 days'")
+            .execute(&state.pool)
+            .await?
+            .rows_affected();
+    let notif: u64 = sqlx::query(
+        "delete from notifications where created_at < now() - interval '30 days' and read_at is not null",
+    )
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    if runs + audit + notif > 0 {
+        tracing::info!(
+            runs,
+            audit,
+            notif,
+            "dọn dữ liệu cũ: runs/audit/notifications"
+        );
+    }
+    Ok(())
 }
 
 #[derive(sqlx::FromRow)]
@@ -702,84 +740,97 @@ async fn run_round(state: &AppState, client: &reqwest::Client) -> sqlx::Result<(
             .execute(&state.pool)
             .await;
     }
-    for run in due {
-        let rule: Option<RuleRow> = sqlx::query_as::<_, RuleRow>(
-            "select id, user_id, name, table_id, trigger_event, conditions, actions,
-                    is_active, consecutive_failures, run_count, last_run_at, disabled_at, created_at
-             from automation_rules where id = $1",
-        )
-        .bind(run.rule_id)
-        .fetch_optional(&state.pool)
-        .await?;
-        let Some(rule) = rule else {
-            mark_skipped(state, run.id, "rule đã bị xoá").await;
-            continue;
-        };
-        if !rule.is_active {
-            mark_skipped(state, run.id, "rule đang tắt").await;
-            continue;
-        }
-        if run.chain_depth >= MAX_CHAIN_DEPTH {
-            mark_skipped(state, run.id, "chạm trần độ sâu chuỗi rule").await;
-            continue;
-        }
-        // Điều kiện lọc: đúng bộ lọc của dạng xem G4, áp lên chính bản ghi
-        // gây sự kiện bằng một truy vấn exists.
-        let conds = rule.conditions();
-        if !conds.is_empty() {
-            match conditions_match(state, run.table_id, run.record_id, &conds).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    mark_skipped(state, run.id, "bản ghi không khớp điều kiện").await;
-                    continue;
-                }
-                Err(e) => {
-                    schedule_failure(state, &rule, &run, &e).await?;
-                    continue;
-                }
-            }
-        }
-        // Thực thi hành động trong scope depth+1: sự kiện sinh ra từ hành
-        // động sẽ enqueue ở độ sâu kế tiếp.
-        let actions = rule.actions();
-        let done: Vec<usize> = run
-            .actions_done
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_u64().map(|n| n as usize))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let result = CHAIN_DEPTH
-            .scope(run.chain_depth + 1, async {
-                execute_actions(state, &rule, &run, &actions, &done, client).await
-            })
-            .await;
-        match result {
-            Ok(done) => {
-                let _ = sqlx::query(
-                    "update automation_runs
-                     set status = 'done', attempts = attempts + 1, finished_at = now(),
-                         actions_done = $2::jsonb
-                     where id = $1",
-                )
-                .bind(run.id)
-                .bind(json!(done))
-                .execute(&state.pool)
-                .await;
-                let _ = sqlx::query(
-                    "update automation_rules
-                     set consecutive_failures = 0, run_count = run_count + 1, last_run_at = now()
-                     where id = $1",
-                )
-                .bind(rule.id)
-                .execute(&state.pool)
-                .await;
+    // Xử lý các run song song (audit 4-M3): một rule chậm (webhook treo,
+    // SMTP lag) không được chặn toàn bộ automation của hệ thống. Mỗi run độc
+    // lập về DB; task-local CHAIN_DEPTH được scope trong từng future nên
+    // vẫn đúng ở chế độ song song.
+    let futs: Vec<_> = due
+        .into_iter()
+        .map(|run| async move { process_run(state, client, run).await })
+        .collect();
+    futures_util::future::join_all(futs).await;
+    Ok(())
+}
+
+/// Xử lý một run pending: nạp rule, kiểm tra điều kiện, thực thi hành động,
+/// ghi kết quả / lên lịch retry.
+async fn process_run(state: &AppState, client: &reqwest::Client, run: RunRow) -> sqlx::Result<()> {
+    let rule: Option<RuleRow> = sqlx::query_as::<_, RuleRow>(
+        "select id, user_id, name, table_id, trigger_event, conditions, actions,
+                is_active, consecutive_failures, run_count, last_run_at, disabled_at, created_at
+         from automation_rules where id = $1",
+    )
+    .bind(run.rule_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(rule) = rule else {
+        mark_skipped(state, run.id, "rule đã bị xoá").await;
+        return Ok(());
+    };
+    if !rule.is_active {
+        mark_skipped(state, run.id, "rule đang tắt").await;
+        return Ok(());
+    }
+    if run.chain_depth >= MAX_CHAIN_DEPTH {
+        mark_skipped(state, run.id, "chạm trần độ sâu chuỗi rule").await;
+        return Ok(());
+    }
+    // Điều kiện lọc: đúng bộ lọc của dạng xem G4, áp lên chính bản ghi
+    // gây sự kiện bằng một truy vấn exists.
+    let conds = rule.conditions();
+    if !conds.is_empty() {
+        match conditions_match(state, run.table_id, run.record_id, &conds).await {
+            Ok(true) => {}
+            Ok(false) => {
+                mark_skipped(state, run.id, "bản ghi không khớp điều kiện").await;
+                return Ok(());
             }
             Err(e) => {
                 schedule_failure(state, &rule, &run, &e).await?;
+                return Ok(());
             }
+        }
+    }
+    // Thực thi hành động trong scope depth+1: sự kiện sinh ra từ hành
+    // động sẽ enqueue ở độ sâu kế tiếp.
+    let actions = rule.actions();
+    let done: Vec<usize> = run
+        .actions_done
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as usize))
+                .collect()
+        })
+        .unwrap_or_default();
+    let result = CHAIN_DEPTH
+        .scope(run.chain_depth + 1, async {
+            execute_actions(state, &rule, &run, &actions, &done, client).await
+        })
+        .await;
+    match result {
+        Ok(done) => {
+            let _ = sqlx::query(
+                "update automation_runs
+                 set status = 'done', attempts = attempts + 1, finished_at = now(),
+                     actions_done = $2::jsonb
+                 where id = $1",
+            )
+            .bind(run.id)
+            .bind(json!(done))
+            .execute(&state.pool)
+            .await;
+            let _ = sqlx::query(
+                "update automation_rules
+                 set consecutive_failures = 0, run_count = run_count + 1, last_run_at = now()
+                 where id = $1",
+            )
+            .bind(rule.id)
+            .execute(&state.pool)
+            .await;
+        }
+        Err(e) => {
+            schedule_failure(state, &rule, &run, &e).await?;
         }
     }
     Ok(())
@@ -914,9 +965,11 @@ async fn execute_one(
                     .collect();
             let subject_ascii = crate::dash_worker::strip_diacritics(&a.subject);
             let date = chrono::Utc::now().to_rfc2822();
+            let from_hdr = crate::dash_worker::smtp_header_value(&state.config.smtp_from);
+            let to_hdr = crate::dash_worker::smtp_header_value(&to.join(", "));
             let mut body = String::new();
-            body.push_str(&format!("From: ZentBase <{}>\r\n", state.config.smtp_from));
-            body.push_str(&format!("To: {}\r\n", to.join(", ")));
+            body.push_str(&format!("From: ZentBase <{from_hdr}>\r\n"));
+            body.push_str(&format!("To: {to_hdr}\r\n"));
             body.push_str(&format!("Subject: [ZentBase] {subject_ascii}\r\n"));
             body.push_str(&format!("Date: {date}\r\n"));
             body.push_str("MIME-Version: 1.0\r\n");

@@ -140,14 +140,43 @@ impl NodeKey {
 }
 
 /// Nạp (hoặc sinh lần đầu) khoá nút. Singleton `fed_node_key` chỉ có một hàng.
+/// Seed lưu DB dưới dạng đã bọc khi có ZB_FED_SEED_KEY (mặc định khi dựng mới)
+/// — hex thô chỉ đọc lại được khi đó là bản cũ chưa nâng cấp; gặp bản cũ thì
+/// nâng cấp sang dạng bọc ngay trong lần đọc đầu tiên.
 pub async fn node_key(pool: &PgPool) -> Result<NodeKey, AppError> {
+    let wrap_key = fed_wrap_key();
     let row: Option<(Uuid, String)> =
         sqlx::query_as("select instance_id, seed from fed_node_key where id = 1")
             .fetch_optional(pool)
             .await?;
     if let Some((instance_id, seed_hex)) = row {
-        let seed = hex_to_32(&seed_hex)
-            .ok_or_else(|| AppError(anyhow::anyhow!("seed khoá nút federation không đọc được")))?;
+        // Dạng bọc: "wrapped:" + hex(HMAC(k, seed)) — tách khoá bằng khoá
+        // môi trường; dump DB một mình không tái tạo được khoá ký.
+        let seed = if let Some(ct) = seed_hex.strip_prefix("wrapped:") {
+            let key = wrap_key.ok_or_else(|| {
+                AppError(anyhow::anyhow!(
+                    "seed khoá nút đã bọc nhưng ZB_FED_SEED_KEY không được cấu hình"
+                ))
+            })?;
+            let raw = hex_to_32(ct).ok_or_else(|| {
+                AppError(anyhow::anyhow!("seed khoá nút federation không đọc được"))
+            })?;
+            unwrap_seed(&key, &raw)?
+        } else {
+            // Bản cũ chưa bọc: đọc thô (như trước) và nâng cấp sang dạng bọc
+            // nếu giờ đã có khoá — một lần duy nhất rồi hết lưu thô.
+            let seed = hex_to_32(&seed_hex).ok_or_else(|| {
+                AppError(anyhow::anyhow!("seed khoá nút federation không đọc được"))
+            })?;
+            if let Some(key) = wrap_key {
+                let wrapped = wrap_seed(&key, &seed);
+                let _ = sqlx::query("update fed_node_key set seed = $2 where id = 1")
+                    .bind(format!("wrapped:{}", to_hex(&wrapped)))
+                    .execute(pool)
+                    .await;
+            }
+            seed
+        };
         return Ok(NodeKey {
             instance_id,
             key: SigningKey::from_bytes(&seed),
@@ -156,17 +185,57 @@ pub async fn node_key(pool: &PgPool) -> Result<NodeKey, AppError> {
     // Lần đầu: sinh định danh nút + cặp khoá, ghi đúng một hàng.
     let instance_id = Uuid::new_v4();
     let key = new_signing_key();
-    let seed_hex: String = key.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let stored = match wrap_key {
+        Some(k) => format!("wrapped:{}", to_hex(&wrap_seed(&k, &key.to_bytes()))),
+        None => {
+            tracing::warn!(
+                "ZB_FED_SEED_KEY chưa cấu hình — seed khoá federation lưu thô trong DB \
+                 (đặt biến này để bọc khoá, mất biến sau khi bọc sẽ không đọc lại được)"
+            );
+            to_hex(&key.to_bytes())
+        }
+    };
     sqlx::query(
         "insert into fed_node_key (id, instance_id, public_key, seed) values (1, $1, $2, $3)
          on conflict (id) do nothing",
     )
     .bind(instance_id)
     .bind(b64(&key.verifying_key().to_bytes()))
-    .bind(&seed_hex)
+    .bind(&stored)
     .execute(pool)
     .await?;
     Ok(NodeKey { instance_id, key })
+}
+
+/// Khoá bọc từ môi trường (hex 32 byte); None khi chưa cấu hình.
+fn fed_wrap_key() -> Option<[u8; 32]> {
+    let v = std::env::var("ZB_FED_SEED_KEY").ok()?;
+    let v = v.trim().to_owned();
+    hex_to_32(&v)
+}
+
+/// Bọc seed: XOR với HMAC-SHA256(k, "zb-fed-seed") — đảo được, không cần
+/// nonce vì mỗi nút chỉ có đúng một seed và khoá bọc dài bằng seed.
+fn wrap_seed(key: &[u8; 32], seed: &[u8; 32]) -> [u8; 32] {
+    use hmac::{Mac, SimpleHmac};
+    let mut mac = <SimpleHmac<sha2::Sha256> as Mac>::new_from_slice(key).expect("khoá 32 byte");
+    mac.update(b"zb-fed-seed");
+    let pad = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = seed[i] ^ pad[i];
+    }
+    out
+}
+
+/// Mở seed đã bọc — cùng phép XOR với cùng pad.
+fn unwrap_seed(key: &[u8; 32], wrapped: &[u8; 32]) -> Result<[u8; 32], AppError> {
+    Ok(wrap_seed(key, wrapped))
+}
+
+/// mảng byte → hex thường.
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Đổi 64 ký tự hex thành mảng 32 byte.

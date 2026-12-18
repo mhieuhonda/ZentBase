@@ -2,7 +2,10 @@
 """Nhập base từ NocoDB cũ (G12): metadata bảng/trường qua REST API ZentBase.
 Dùng: python3 scripts/import_nocodb.py URL user pass project.json"""
 import json, re, sys, http.cookiejar, urllib.parse, urllib.request, urllib.error
-URL, USER, PASS, PROJ = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+import os
+URL, USER, PROJ = sys.argv[1], sys.argv[2], sys.argv[3]
+PASS = os.environ.get("ZB_IMPORT_PASSWORD") or (sys.argv[4] if len(sys.argv) > 4 else "")
+if not PASS: print("thiếu mật khẩu: truyền qua ZB_IMPORT_PASSWORD (khuyên dùng) hoặc argv"); sys.exit(1)
 TYPE_MAP = {"SingleLineText":"single_line","LongText":"long_text","Email":"single_line","PhoneNumber":"single_line",
             "URL":"single_line","Number":"decimal","Decimal":"decimal","Int":"number","SingleSelect":"single_select",
             "MultiSelect":"multi_select","Date":"date","Checkbox":"checkbox","Rating":"number",

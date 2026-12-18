@@ -1461,6 +1461,25 @@ pub async fn table_redirect(
     }
 }
 
+/// Tra base_id của view + chặn người không thuộc base (404 như không tồn tại,
+/// không tiết lộ sự tồn tại của view riêng tư). Dùng chung cho mọi handler
+/// đọc / ghi qua view_id.
+async fn view_base_gate(
+    state: &AppState,
+    current: &CurrentUser,
+    view: &views::ViewRow,
+) -> Result<bool, AppError> {
+    let base_id: Option<uuid::Uuid> =
+        sqlx::query_scalar("select t.base_id from db_tables t where t.id = $1")
+            .bind(view.table_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some(base_id) = base_id else {
+        return Ok(false);
+    };
+    Ok(authz::can_access_base(&state.pool, current, base_id).await?)
+}
+
 pub async fn view_page(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -1470,6 +1489,9 @@ pub async fn view_page(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let ctx = build_view_ctx(&state, Some(&current), &view, &q, None, String::new()).await?;
     Ok(HtmlTemplate(ViewPageTemplate {
         user: user_view(&current),
@@ -1488,6 +1510,9 @@ pub async fn rows_fragment(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -3818,14 +3843,10 @@ pub async fn view_events(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    // View thuộc bảng của base nào — người dùng phải có quyền dùng app của
-    // hệ thống (RBAC hiện có); API token bị chặn khỏi SSE như mọi đường E2EE.
-    let base_id: Option<uuid::Uuid> =
-        sqlx::query_scalar("select t.base_id from db_tables t where t.id = $1")
-            .bind(view.table_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    if base_id.is_none() {
+    // Scoping theo base (audit 3-M7): view nằm trong bảng của base nào thì
+    // người dùng phải là chủ base / admin / được gắn vai ở base đó. Không
+    // công khai sự kiện realtime cho người ngoài base.
+    if !view_base_gate(&state, &current, &view).await? {
         return Ok(not_found_page());
     }
     let Some((_conn, rx)) = state.hub.join(

@@ -180,7 +180,7 @@ fn hex(bytes: &[u8]) -> String {
 
 // ---------- worker ----------
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, Clone)]
 struct DueRow {
     id: Uuid,
     name: String,
@@ -219,8 +219,37 @@ pub async fn plugin_loop(state: AppState) {
                 tracing::warn!(plugin = %row.name, "plugin không có token — provisioning lỗi?");
                 continue;
             };
-            tokio::spawn(run_one(state.clone(), row, token));
+            tokio::spawn(run_one_guarded(state.clone(), row, token));
         }
+    }
+}
+
+/// Vỏ bọc panic-an-toàn quanh run_one: task bị spawn mà panic thì hàng
+/// plugin_runs 'running' kẹt vĩnh viễn (vòng quét không bao giờ nhận lại
+/// plugin đó). Bắt unwind ở đây để đánh dấu failed và vòng sau chạy tiếp.
+async fn run_one_guarded(state: AppState, row: DueRow, token: String) {
+    use futures_util::FutureExt;
+    let state2 = state.clone();
+    let row2 = row.clone();
+    let result = std::panic::AssertUnwindSafe(run_one(state, row, token))
+        .catch_unwind()
+        .await;
+    if let Err(panic) = result {
+        let why = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic không rõ nguyên nhân".into());
+        let _ = sqlx::query(
+            "update plugin_runs set status = 'failed',
+                 stderr = coalesce(stderr, '') || $2, finished_at = now()
+             where plugin_id = $1 and status = 'running'",
+        )
+        .bind(row2.id)
+        .bind(format!("worker panic giữa lần chạy: {why}"))
+        .execute(&state2.pool)
+        .await;
+        tracing::error!(plugin = %row2.name, %why, "run_one panic");
     }
 }
 

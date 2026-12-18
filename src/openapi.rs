@@ -542,6 +542,20 @@ pub const ENDPOINTS: &[Ep] = &[
         tag: "thông báo",
         summary: "Đánh dấu đã đọc",
     },
+    // G14 — chat
+    Ep {
+        method: "get",
+        path: "/api/v1/chat/rooms/{room_id}/devices",
+        tag: "chat",
+        summary: "Thiết bị E2EE còn sống của phòng chat",
+    },
+    // Đặc tả tự mô tả
+    Ep {
+        method: "get",
+        path: "/api/openapi.json",
+        tag: "hệ thống",
+        summary: "Bản đặc tả OpenAPI (JSON)",
+    },
     // G8 — token
     Ep {
         method: "get",
@@ -1027,6 +1041,92 @@ mod tests {
         assert!(
             missing.is_empty(),
             "đặc tả có endpoint router không có: {missing:?}"
+        );
+    }
+
+    /// Chiều ngược lại (audit 3-L3): mọi route /api/v1 khai báo trong source
+    /// phải có trong đặc tả. Axum 0.8 không lộ API liệt kê route của Router,
+    /// nên quét source của các module dựng route: mỗi lời `.route("/api/...")`
+    /// (kèm method get/post/… trên cùng biểu thức) là một endpoint thật.
+    #[test]
+    fn router_khong_co_endpoint_ngoai_dac_ta() {
+        let spec: std::collections::HashSet<(String, String)> = ENDPOINTS
+            .iter()
+            .map(|ep| {
+                (
+                    ep.method.to_uppercase(),
+                    ep.path.trim_matches('/').to_owned(),
+                )
+            })
+            .collect();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut missing = vec![];
+        for entry in std::fs::read_dir(dir).expect("mở thư mục src") {
+            let path = entry.expect("đọc mục").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path).expect("đọc tập tin nguồn");
+            // Các lời .route("/api/...", get(h).post(h)...) có thể trải nhiều
+            // dòng: gom cả tệp thành một chuỗi rồi quét từng cặp path + method.
+            for line in content.lines() {
+                let Some(idx) = line.find("\"/api/") else {
+                    continue;
+                };
+                let rest = &line[idx + 1..];
+                let Some(end) = rest.find('"') else {
+                    continue;
+                };
+                let route_path = &rest[..end];
+                // Bỏ qua "..." / "/api/…" trong comment minh hoạ — chỉ nhận
+                // path thật (không chứa ba chấm).
+                if route_path.contains("...") || route_path.contains('…') {
+                    continue;
+                }
+                // Method nằm trong cùng biểu thức .route(...): lấy từ phần sau
+                // path tới khi gặp chuỗi khác — quét tiếp các dòng kế cho đủ
+                // get/post/put/patch/delete trước dấu `)`.
+                let mut chunk = line[idx..].to_owned();
+                if !chunk.contains("get(")
+                    && !chunk.contains("post(")
+                    && !chunk.contains("put(")
+                    && !chunk.contains("patch(")
+                    && !chunk.contains("delete(")
+                {
+                    // method ở dòng kế (route nhiều dòng)
+                    let follow = content
+                        .lines()
+                        .skip(content.lines().position(|l| l == line).map_or(0, |p| p + 1))
+                        .take(6);
+                    for l in follow {
+                        chunk.push(' ');
+                        chunk.push_str(l.trim());
+                        if chunk.contains("get(")
+                            || chunk.contains("post(")
+                            || chunk.contains("put(")
+                            || chunk.contains("patch(")
+                            || chunk.contains("delete(")
+                        {
+                            break;
+                        }
+                    }
+                }
+                for m in ["get", "post", "put", "patch", "delete"] {
+                    let needle = format!("{m}(");
+                    if chunk.contains(&needle) {
+                        let key = (m.to_uppercase(), route_path.trim_matches('/').to_owned());
+                        if !spec.contains(&key) {
+                            missing.push(format!("{} /{}", m.to_uppercase(), route_path));
+                        }
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "router có endpoint /api ngoài đặc tả: {missing:?}"
         );
     }
 }

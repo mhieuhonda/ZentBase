@@ -933,12 +933,25 @@ async fn lang_middleware(State(state): State<AppState>, req: Request, next: Next
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_owned());
 
-    // Preference từ phiên hiện tại (nếu đã đăng nhập).
-    let preferred = auth::session_user(&state.pool, &headers, &state.config)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|u| u.locale);
+    // Tài nguyên không render văn bản (tĩnh, health, metrics, favicon) không
+    // cần preference theo phiên — bỏ hẳn truy vấn DB mỗi request (audit 3-L4).
+    let no_db_path = {
+        let p = req.uri().path();
+        p.starts_with("/static/")
+            || p.starts_with("/health")
+            || p.starts_with("/metrics")
+            || p == "/favicon.ico"
+            || p.starts_with("/.well-known/")
+    };
+    let preferred = if no_db_path {
+        None
+    } else {
+        auth::session_user(&state.pool, &headers, &state.config)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|u| u.locale)
+    };
 
     let lang = i18n::resolve(preferred.as_deref(), cookie.as_deref(), accept.as_deref());
 

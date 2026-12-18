@@ -135,6 +135,36 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
+/// Người dùng có quyền đọc dữ liệu của base này không?
+/// Scoping cấp base của RBAC: chủ base, admin hệ thống (base.admin), hoặc
+/// người được gắn vai ở đúng base đó (user_roles.base_id = base).
+/// Đây là mức kiểm duy nhất nhất quán với model hiện có — viewer của base
+/// được thấy mọi bảng / view trong base, đúng ngữ cảnh "kênh như base".
+pub async fn can_access_base(
+    pool: &PgPool,
+    current: &CurrentUser,
+    base_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if current.can(BASE_ADMIN) {
+        return Ok(true);
+    }
+    let granted: Option<Uuid> = sqlx::query_scalar(
+        "select b.id from bases b
+         where b.id = $1 and (
+             b.owner_id = $2
+             or exists (
+                 select 1 from user_roles ur
+                 where ur.user_id = $2 and ur.base_id = b.id
+             )
+         )",
+    )
+    .bind(base_id)
+    .bind(current.user.id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(granted.is_some())
+}
+
 /// Bộ quyền toàn cục của một người dùng (hợp của mọi vai gắn ở mức hệ thống).
 pub async fn load_permissions(pool: &PgPool, user_id: Uuid) -> anyhow::Result<HashSet<String>> {
     let rows: Vec<String> = sqlx::query_scalar(

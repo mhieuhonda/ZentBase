@@ -256,6 +256,13 @@ pub fn strip_diacritics(s: &str) -> String {
     s.nfd().filter(|c| c.is_ascii()).collect()
 }
 
+/// Giá trị an toàn cho header thư (From/To/Subject): CR/LF bị chèn lệnh SMTP
+/// hoặc tách header — lọc trước khi đưa vào thân thư DATA. Lệnh MAIL/RCPT
+/// đã lọc ở smtp_session; đây là lớp thứ hai cho phần header của DATA.
+pub fn smtp_header_value(s: &str) -> String {
+    s.chars().filter(|c| *c != '\r' && *c != '\n').collect()
+}
+
 /// Gửi báo cáo dashboard: body multipart (thư giới thiệu + ảnh PNG) qua đúng
 /// phiên SMTP dùng chung ở dưới. Trả Err với chuỗi lỗi hiển thị được.
 #[allow(clippy::too_many_arguments)] // tham số SMTP rõ nghĩa hơn struct một lần dùng
@@ -273,9 +280,11 @@ pub fn smtp_send(
     let boundary = "zb16-report";
     let subject_ascii = strip_diacritics(subject);
     let date = Utc::now().to_rfc2822();
+    let from_hdr = smtp_header_value(from);
+    let to_hdr = smtp_header_value(&to.join(", "));
     let mut body = String::new();
-    body.push_str(&format!("From: ZentBase <{from}>\r\n"));
-    body.push_str(&format!("To: {}\r\n", to.join(", ")));
+    body.push_str(&format!("From: ZentBase <{from_hdr}>\r\n"));
+    body.push_str(&format!("To: {to_hdr}\r\n"));
     body.push_str(&format!("Subject: {subject_ascii}\r\n"));
     body.push_str(&format!("Date: {date}\r\n"));
     body.push_str("MIME-Version: 1.0\r\n");
