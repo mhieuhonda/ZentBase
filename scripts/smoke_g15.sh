@@ -220,19 +220,32 @@ class Browser:
         for row in rows:
             if row["id"] > self.last_seen:
                 self.last_seen = row["id"]
+        # Giải mã trước, áp sau — nhiều pass: op con tới trước op cha thì
+        # pass sau áp tiếp (bỏ rơi như trước đây làm mất op → lệch replica).
+        pend = []
+        for row in rows:
             p = row["p"]
             if dek is not None:
                 wrap = json.loads(p)
                 p = AESGCM(dek).decrypt(base64.b64decode(wrap["iv"]),
                                         base64.b64decode(wrap["enc"]), None).decode()
-            obj = json.loads(p)
-            if obj.get("t") == "snap":
-                self.rga = self.rga.load_snapshot(obj["els"])
-            else:
-                try:
-                    self.rga.apply_op(obj)
-                except Pending:
-                    DROPPED.append((row["id"], obj))
+            pend.append(json.loads(p))
+        for _ in range(len(pend) + 1):
+            rest = []
+            for obj in pend:
+                if obj.get("t") == "snap":
+                    self.rga = self.rga.load_snapshot(obj["els"])
+                else:
+                    try:
+                        self.rga.apply_op(obj)
+                    except Pending:
+                        rest.append(obj)
+            if not rest:
+                break
+            if len(rest) == len(pend):
+                DROPPED.extend(rest)  # thật sự thiếu cha — không tiến triển
+                break
+            pend = rest
 
     def ins_at(self, pos, run):
         ids = self.rga.live_ids()
@@ -270,6 +283,19 @@ def catch_up(br, dek=None):
         if not rows:
             return
         br.apply_rows(rows, dek)
+
+
+def converge(a, b, dek_a=None, dek_b=None, tries=20):
+    """Đưa hai replica về cùng trạng thái: bắt kịp rồi so, chưa bằng thì
+    đợi 100ms thử lại — POST của bên kia có thể về sau lần fetch của mình
+    (race giữa phản hồi POST và lần đọc kế tiếp), không phải lỗi hội tụ."""
+    for _ in range(tries):
+        catch_up(a, dek_a)
+        catch_up(b, dek_b)
+        if a.rga.text() == b.rga.text():
+            return
+        time.sleep(0.1)
+    raise SystemExit("hai replica không hội tụ sau %d lần thử" % tries)
 
 
 # ---------- các luồng ----------
@@ -326,10 +352,7 @@ def cmd_concurrent():
     print("  (SSE A→B: %dms)" % ms)
     if ms >= 1000:
         raise SystemExit("độ trễ SSE %dms >= 1000ms" % ms)
-    catch_up(brA)
-    catch_up(brB)
-    if brA.rga.text() != brB.rga.text():
-        raise SystemExit("hai replica không hội tụ")
+    converge(brA, brB)
     # Không mất ký tự: chèn xen giữa làm marker không còn liền mạch, nên
     # kiểm bằng bảo toàn độ dài (mọi ký tự gõ vào vẫn ở lại văn bản).
     if len(brA.rga.text()) != base_len + len(mark_a) + len(mark_b):
@@ -359,10 +382,7 @@ def cmd_marathon():
     for br in (brA, brB):
         if pend[id(br)]:
             br.send(pend[id(br)])
-    catch_up(brA)
-    catch_up(brB)
-    if brA.rga.text() != brB.rga.text():
-        raise SystemExit("không hội tụ sau 300 op")
+    converge(brA, brB)
     # Không mất ký tự: token có thể bị chèn xen giữa (đúng tinh thần CRDT),
     # nên kiểm bằng bảo toàn tổng số ký tự đã gõ.
     expect = base_len + sum(len(tk) for tk in tokens)
@@ -495,10 +515,7 @@ def cmd_e2ee():
         base = len(br1.rga.text())
         br1.send([br1.ins_at(5, "«E2EE-A»")], dek=dek)
         br2.send([br2.ins_at(len(br2.rga.live_ids()) - 2, "«E2EE-B»")], dek=dek)
-        catch_up(br1, dek=dek)
-        catch_up(br2, dek=dek)
-        if br1.rga.text() != br2.rga.text():
-            raise SystemExit("E2EE: hai thiết bị không hội tụ")
+        converge(br1, br2, dek_a=dek, dek_b=dek)
         if len(br1.rga.text()) != base + len("«E2EE-A»") + len("«E2EE-B»"):
             raise SystemExit("E2EE: mất ký tự")
         # Lưu phiên bản mã hoá; blob server lưu = IV + ciphertext nên tải

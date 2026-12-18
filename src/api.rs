@@ -134,9 +134,34 @@ fn user_msg(e: &AppError) -> String {
 
 // ---------- base ----------
 
+/// Allowlist host webhook từ `ZB_WEBHOOK_ALLOW_HOSTS` (comma-separated),
+/// đọc một lần khi tiến trình khởi động. So sánh theo host đã lowercase;
+/// mỗi mục khớp host chính xác hoặc host:port (để chặn dải hẹp hơn nếu cần).
+fn allowed_webhook_host(host: &str) -> bool {
+    use std::sync::OnceLock;
+    static ALLOWED: OnceLock<Vec<String>> = OnceLock::new();
+    let allowed = ALLOWED.get_or_init(|| {
+        std::env::var("ZB_WEBHOOK_ALLOW_HOSTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+    });
+    allowed.is_empty()
+        || allowed
+            .iter()
+            .any(|a| a == host || a.split(':').next() == Some(host))
+}
+
 /// Chặn URL đi ra trỏ vào mạng nội bộ của chính máy chủ (SSRF): IP riêng /
 /// loopback / link-local, `localhost`, tên `.internal` / `.local`, hoặc tên
 /// không có dấu chấm (`db`, `metadata`…). Dùng cho webhook và rule tự động.
+///
+/// Ngoại lệ có kiểm soát: admin khai báo `ZB_WEBHOOK_ALLOW_HOSTS` (phân tách
+/// bằng phẩy, ví dụ `127.0.0.1,hook.lan.example`) để cho phép đúng những host
+/// đó — dùng cho smoke test và cài đặt nội bộ có chủ đích. Mặc định rỗng:
+/// chặn như cũ. Allowlist chỉ áp cho webhook/rule, không cho federation.
 pub fn guard_outbound_url(url: &str) -> Result<(), String> {
     let bad = |why: &str| format!("URL không được trỏ vào mạng nội bộ ({why})");
     let rest = url
@@ -152,6 +177,9 @@ pub fn guard_outbound_url(url: &str) -> Result<(), String> {
     .to_ascii_lowercase();
     if host.is_empty() {
         return Err("URL thiếu tên máy".to_owned());
+    }
+    if allowed_webhook_host(&host) {
+        return Ok(());
     }
     if host == "localhost"
         || host.ends_with(".localhost")

@@ -951,6 +951,10 @@ pub async fn mark_read(pool: &PgPool, room_id: Uuid, user: Uuid) -> Result<(), A
 }
 
 /// Tổng tin chưa đọc mọi phòng — cho badge chat trên thanh ứng dụng.
+/// Phòng đã tham gia: mọi tin sau mốc đã đọc. Kênh gắn base: đúng model
+/// "kênh nhìn thấy như base" — kênh luôn có base_id, người dùng của hệ thống
+/// thấy kênh kể cả chưa từng mở (chưa có membership) nên tin chưa đọc vẫn
+/// đếm; mở kênh lần đầu ghi membership + mốc đã đọc thì badge về 0.
 pub async fn total_unread(pool: &PgPool, user: Uuid) -> Result<i64, AppError> {
     let n: i64 = sqlx::query_scalar(
         "select count(*)
@@ -960,7 +964,7 @@ pub async fn total_unread(pool: &PgPool, user: Uuid) -> Result<i64, AppError> {
          where m.deleted_at is null
            and m.author_id <> $1
            and m.created_at > coalesce(mm.last_read_at, timestamp '2000-01-01')
-           and mm.user_id is not null",
+           and (mm.user_id is not null or (r.kind = 'channel' and r.base_id is not null))",
     )
     .bind(user)
     .fetch_one(pool)

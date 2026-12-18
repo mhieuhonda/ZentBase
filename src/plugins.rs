@@ -333,28 +333,42 @@ async fn run_one(state: AppState, row: DueRow, token: String) {
                 );
                 (o, e)
             };
+            // Chờ tiến trình với trần thời gian. Hết trần: SIGKILL tường minh
+            // ngay tại đây — kill_on_drop không đủ vì `child` vẫn đang được
+            // giữ sống bởi future wait (đã bị huỷ nhưng chưa drop xong), và
+            // reader sau đó cũng chờ pipe đóng vĩnh viễn nếu tiến trình sống.
             let waited = tokio::time::timeout(
                 Duration::from_secs(row.timeout_secs.max(1) as u64),
-                async move { child.wait().await },
+                child.wait(),
             )
             .await;
-            let (o, e) = reader.await;
             match waited {
-                // Hết trần thời gian: huỷ wait; kill_on_drop (Command đã bị
-                // drop khi child rời scope) kết thúc tiến trình.
-                Err(_) => (
-                    "timeout",
-                    None,
-                    o,
-                    format!("{e}vượt quá trần thời gian chạy, worker đã kết thúc tiến trình"),
-                ),
-                Ok(Err(e2)) => ("failed", None, o, format!("lỗi chờ tiến trình: {e2}")),
-                Ok(Ok(st)) => (
-                    if st.success() { "done" } else { "failed" },
-                    st.code(),
-                    o,
-                    e,
-                ),
+                // Hết trần: giết tiến trình, chờ reader gom nốt phần đã ghi
+                // (pipe đóng khi tiến trình chết) — có trần dự phòng để không
+                // treo vĩnh viễn nếu pipe bị tiến trình cháu giữ.
+                Err(_) => {
+                    let _ = child.start_kill();
+                    let _ = tokio::time::timeout(Duration::from_secs(5), reader).await;
+                    (
+                        "timeout",
+                        None,
+                        String::new(),
+                        "vượt quá trần thời gian chạy, worker đã kết thúc tiến trình".to_owned(),
+                    )
+                }
+                Ok(Err(e2)) => {
+                    let (o, _e) = reader.await;
+                    ("failed", None, o, format!("lỗi chờ tiến trình: {e2}"))
+                }
+                Ok(Ok(st)) => {
+                    let (o, e) = reader.await;
+                    (
+                        if st.success() { "done" } else { "failed" },
+                        st.code(),
+                        o,
+                        e,
+                    )
+                }
             }
         }
     };

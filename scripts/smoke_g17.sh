@@ -111,13 +111,16 @@ RULE2=$(AJ a "$CA" POST /api/v1/automation/rules -d "{\"name\":\"Chet lien tuc\"
 for n in 1 2 3 4 5; do
   AJ a "$CA" POST /api/v1/tables/$TID/records -d '{"data":{"nhom":"A","so_luong":3}}' -o /dev/null
 done
-# Tăng tốc lịch retry: đẩy thẳng lên lần thử cuối để mỗi run chết sau 1 vòng.
-psql "$DB" -q -c "update automation_runs set attempts = 4, next_attempt_at = now() where rule_id='$RULE2' and status='pending'"
+# Tăng tốc lịch retry: đẩy attempts lên mức cuối của lịch 5 mức (15/60/300/
+# 900/3600) — lần fail kế tiếp vượt lịch → run chết ngay thay vì chờ 3600s.
+# (Trước đây lịch 4 mức, chết ở attempts=5; fix audit M1 dùng đủ 5 mức nên
+# đẩy lên attempts=4 chỉ khiến worker xếp hàng chờ mức 3600s.)
+psql "$DB" -q -c "update automation_runs set attempts = 5, next_attempt_at = now() where rule_id='$RULE2' and status='pending'"
 DISABLED=""
 for i in $(seq 1 30); do
   ACTIVE=$(psql "$DB" -tAc "select is_active from automation_rules where id='$RULE2'" | tr -d ' ')
   [ "$ACTIVE" = "f" ] && DISABLED=1 && break
-  psql "$DB" -q -c "update automation_runs set attempts = 4, next_attempt_at = now() where rule_id='$RULE2' and status='pending'" >/dev/null
+  psql "$DB" -q -c "update automation_runs set attempts = 5, next_attempt_at = now() where rule_id='$RULE2' and status='pending'" >/dev/null
   sleep 2
 done
 [ -n "$DISABLED" ] && ok "rule lỗi liên tục tự tắt sau đủ số lần retry" || bad "rule chết chưa tự tắt"

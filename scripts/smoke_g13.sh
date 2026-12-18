@@ -53,7 +53,14 @@ echo "== 1. Bật E2EE: thiết bị đầu tiên + sao lưu khoá =="
 DEK_HEX="1111111111111111111111111111111111111111111111111111111111111111"
 python3 /tmp/g13_gen.py /tmp/g13_dev1.json
 JWK1_STR=$(python3 -c "import json; print(json.dumps(json.load(open('/tmp/g13_dev1.json'))['jwk']))")
-echo "{\"pem\":\"$(python3 -c "import json; print(json.load(open('/tmp/g13_dev1.json'))['pem'])" | python3 -c 'import sys; print(sys.stdin.read().replace(chr(10),"\\\\n"))')\",\"dek_hex\":\"$DEK_HEX\"}" > /tmp/g13_wrapin.json
+# Gộp bước dựng wrapin vào python: đọc pem từ file rồi json.dump — không
+# luồn PEM qua chuỗi bash (escape \n từng làm hỏng PEM: thành backslash-n
+# literal, load_pem_public_key từ chối).
+python3 - "$DEK_HEX" /tmp/g13_dev1.json /tmp/g13_wrapin.json <<'PYEOF'
+import json, sys
+dev = json.load(open(sys.argv[2]))
+json.dump({"pem": dev["pem"], "dek_hex": sys.argv[1]}, open(sys.argv[3], "w"))
+PYEOF
 python3 /tmp/g13_wrap.py /tmp/g13_wrapin.json /tmp/g13_wrapout.json
 CT1=$(python3 -c "import json; print(json.load(open('/tmp/g13_wrapout.json'))['ct'])")
 BACKUP_JSON=$(python3 - "$JWK1_STR" "$CT1" <<'PYEOF'

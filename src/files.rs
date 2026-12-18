@@ -1754,11 +1754,12 @@ pub async fn check_quota(
 ) -> Result<(), String> {
     // Khóa tư vấn theo user (một khoá cho toàn bộ luồng upload của user):
     // giữ trong scope này, nhả khi xong — mọi người upload cùng lúc sẽ xếp
-    // hàng tuần tự ở đúng đoạn check → ghi này.
+    // hàng tuần tự ở đúng đoạn check → ghi này. Lưu ý: pg_advisory_xact_lock
+    // trả về void — thực thi bằng execute, không decode kết quả.
     let lock: i64 = i64::from_le_bytes(*user.as_bytes().first_chunk::<8>().unwrap_or(&[0; 8]));
-    let _guard: (i64,) = sqlx::query_as("select pg_advisory_xact_lock($1)")
+    sqlx::query("select pg_advisory_xact_lock($1)")
         .bind(lock)
-        .fetch_one(pool)
+        .execute(pool)
         .await
         .map_err(|e| format!("{e}"))?;
     let usage = user_usage(pool, user).await.map_err(|e| format!("{e}"))?;

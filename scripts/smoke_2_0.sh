@@ -52,8 +52,11 @@ fi
 start_server(){
   # $1 = port; server ghi log vào $J/server.log. SMTP trỏ sink 2525 của
   # smoke_g16 (báo cáo định kỳ); các giai đoạn khác không đụng tới.
+  # ZB_WEBHOOK_ALLOW_HOSTS: G17/G8 cần webhook đích 127.0.0.1 (receiver của
+  # smoke) — allowlist tường minh của admin thay vì mở khoá SSRF toàn cục.
   ZB_LISTEN_ADDR=127.0.0.1:$1 DATABASE_URL=$DBU \
   ZB_STORAGE_DIR=$STORAGE ZB_SESSION_TTL_HOURS=1 \
+  ZB_WEBHOOK_ALLOW_HOSTS=127.0.0.1 \
   ZB_SMTP_HOST=127.0.0.1 ZB_SMTP_PORT=2525 ZB_SMTP_FROM=zentbase@test.local \
   "$BIN" > "$J/server_$1.log" 2>&1 &
   SRV_PID=$!
@@ -69,10 +72,13 @@ wait_ready(){ # $1 port, $2 max_s
 
 log "dựng server 2.0 trên database riêng ($DB, cổng $PORT)"
 start_server $PORT
-wait_ready $PORT 30 && ok "server 2.0 sẵn sàng (migration 0012–0018 tự chạy)" \
+wait_ready $PORT 30 && ok "server 2.0 sẵn sàng (migration tự chạy)" \
   || { bad "server không sẵn sàng"; cat "$J/server_$PORT.log" | tail -20; exit 1; }
+# Số migration kỳ vọng = số tệp trong migrations/ (đếm động: fix đợt audit
+# thêm 0019–0022, sau này thêm nữa cũng không phải sửa script).
+EXPECT_MIG=$(ls "$ROOT/migrations" | grep -cE '^[0-9]{4}_.*\.sql$')
 MIG=$(q "select count(*) from _sqlx_migrations")
-[ "$MIG" -eq 18 ] && ok "đủ 18 migration (11 của 1.x + 7 của 2.0)" || bad "migration lệch: $MIG/18"
+[ "$MIG" = "$EXPECT_MIG" ] && ok "đủ $EXPECT_MIG migration (11 của 1.x + phần 2.0/fix audit)" || bad "migration lệch: $MIG/$EXPECT_MIG"
 
 B=http://127.0.0.1:$PORT
 export ZB_DB_URL="$DBU"
@@ -199,7 +205,7 @@ ROLE1=$(psql "$DBU1" -tAc "select r.name from user_roles ur join roles r on r.id
   where ur.user_id='$UID1' and ur.base_id is null" 2>/dev/null | head -1 | tr -d ' ')
 [ -n "$ROLE1" ] && ok "vai 1.x nạp xong ($ROLE1)" || bad "mất vai 1.x"
 
-# Nâng cấp: binary 2.0 khởi động trên DB 1.x — migration 12–18 tự chạy.
+# Nâng cấp: binary 2.0 khởi động trên DB 1.x — migration 12+ tự chạy.
 UPORT=8201
 USTORAGE=$(mktemp -d /tmp/z20up.XXXXXX)
 ZB_LISTEN_ADDR=127.0.0.1:$UPORT DATABASE_URL=$DBU1 \
@@ -213,12 +219,12 @@ while true; do
   sleep 0.5
 done
 if [ "$READY" = "1" ]; then
-  ok "binary 2.0 nâng cấp DB 1.x lên 18 migration khi khởi động"
+  ok "binary 2.0 nâng cấp DB 1.x lên đủ migration khi khởi động"
 else
   bad "server nâng cấp không sẵn sàng"; tail -20 "$J/up.log"
 fi
 MIGUP=$(psql "$DBU1" -tAc "select count(*) from _sqlx_migrations" | tr -d ' ')
-[ "$MIGUP" = "18" ] && ok "DB sau nâng cấp đủ 18 migration" || bad "migration sau nâng cấp lệch: $MIGUP/18"
+[ "$MIGUP" = "$EXPECT_MIG" ] && ok "DB sau nâng cấp đủ $EXPECT_MIG migration" || bad "migration sau nâng cấp lệch: $MIGUP/$EXPECT_MIG"
 
 # Không mất dữ liệu: 30 bản ghi còn nguyên, người dùng đăng nhập được bằng
 # mật khẩu cũ, vai không đổi.
