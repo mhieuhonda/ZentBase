@@ -84,8 +84,8 @@ pub async fn create_token(
         json!(["read"])
     };
     // Kẹp số ngày vào 1..=3650: form có thể gửi số lạ, Duration::days tràn sẽ panic.
-    let expires = expires_in_days
-        .map(|d| chrono::Utc::now() + chrono::Duration::days(d.clamp(1, 3650)));
+    let expires =
+        expires_in_days.map(|d| chrono::Utc::now() + chrono::Duration::days(d.clamp(1, 3650)));
     let row = sqlx::query_as::<_, TokenRow>(
         "insert into api_tokens (user_id, name, token_hash, prefix, scopes, expires_at)
          values ($1, $2, $3, $4, $5::jsonb, $6)
@@ -252,10 +252,17 @@ pub async fn token_create_submit(
     current: CurrentUser,
     axum::Form(form): axum::Form<TokenForm>,
 ) -> Result<Response, AppError> {
-    let expires = form
-        .expires_in_days
-        .as_deref()
-        .and_then(|s| s.trim().parse::<i64>().ok());
+    // Ô ngày hết hạn: trống = không hết hạn; giá trị parse không được thì
+    // báo ngay thay vì âm thầm hiểu là "không hết hạn".
+    let expires = match form.expires_in_days.as_deref() {
+        None => None,
+        Some(s) if s.trim().is_empty() => None,
+        Some(s) => Some(
+            s.trim()
+                .parse::<i64>()
+                .map_err(|_| AppError(anyhow::anyhow!("số ngày hết hạn cần là số nguyên")))?,
+        ),
+    };
     match create_token(
         &state.pool,
         current.user.id,

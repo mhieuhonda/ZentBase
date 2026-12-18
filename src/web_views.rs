@@ -188,8 +188,8 @@ fn truncate_chars(s: &str, n: usize) -> String {
         .unwrap_or_else(|| s.to_owned())
 }
 
-/// Chuỗi giờ lưu (RFC 3339, có thể kèm offset) → (`YYYY-MM-DDTHH:MM[:SS]` theo
-/// UTC để điền vào `datetime-local`, có giây lẻ không). Form không có JS hiểu
+/// Chuỗi giờ lưu (RFC 3339, có thể kèm chênh múi giờ) → (`YYYY-MM-DDTHH:MM[:SS]`
+/// theo UTC để điền vào `datetime-local`, có giây lẻ không). Form không có JS hiểu
 /// đầu vào là giờ UTC, nên điền đúng giờ UTC sẽ không làm lệch giá trị; khi có
 /// JS, `value_utc` (chuỗi gốc) được đổi sang giờ máy người dùng.
 fn datetime_local(value: &str) -> (String, bool) {
@@ -209,8 +209,9 @@ fn datetime_local(value: &str) -> (String, bool) {
     }
 }
 
-/// Chuỗi nhập của datetime-local (không múi giờ) → RFC 3339 UTC. Giờ có offset
-/// được chuẩn hoá về UTC; giờ trần không offset hiểu là UTC (form không có JS).
+/// Chuỗi nhập của datetime-local (không múi giờ) → RFC 3339 UTC. Giờ có chênh
+/// múi giờ được chuẩn hoá về UTC; giờ trần không kèm chênh hiểu là UTC (form
+/// không có JS).
 fn normalize_datetime_input(s: &str) -> String {
     let s = s.trim();
     if s.is_empty() {
@@ -1094,8 +1095,8 @@ async fn build_calendar(
     }
 
     // Lưới 6 tuần × 7 ngày, tuần bắt đầu từ thứ Hai.
-    let weekday_offset = first.weekday().num_days_from_monday();
-    let grid_start = first - chrono::Duration::days(weekday_offset as i64);
+    let days_before = first.weekday().num_days_from_monday();
+    let grid_start = first - chrono::Duration::days(days_before as i64);
     let mut weeks: Vec<Vec<DayCtx>> = vec![];
     for w in 0..6 {
         let mut days = vec![];
@@ -3623,7 +3624,8 @@ fn public_form_fields(
         .map(|f| {
             panel_field_for(
                 f,
-                &form.map(|m| m.get(&f.key).cloned().unwrap_or_default())
+                &form
+                    .map(|m| m.get(&f.key).cloned().unwrap_or_default())
                     .unwrap_or_default(),
                 &[],
                 vec![],
@@ -3816,13 +3818,29 @@ pub async fn view_events(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
-    let (_conn, rx) = state.hub.join(
+    // View thuộc bảng của base nào — người dùng phải có quyền dùng app của
+    // hệ thống (RBAC hiện có); API token bị chặn khỏi SSE như mọi đường E2EE.
+    let base_id: Option<uuid::Uuid> =
+        sqlx::query_scalar("select t.base_id from db_tables t where t.id = $1")
+            .bind(view.table_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if base_id.is_none() {
+        return Ok(not_found_page());
+    }
+    let Some((_conn, rx)) = state.hub.join(
         view.id,
         view.table_id,
         current.user.id,
         &current.user.username,
         &current.user.display_name,
-    );
+    ) else {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            "phòng đang quá đông, thử lại sau",
+        )
+            .into_response());
+    };
     // Receiver → stream sự kiện SSE; client đứt kết nối thì body bị thả,
     // kênh đóng và vòng quét của hub tự gỡ peer.
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
@@ -3831,13 +3849,19 @@ pub async fn view_events(
             (Ok::<_, std::convert::Infallible>(sse), rx)
         })
     });
-    Ok(Sse::new(stream)
+    let mut res = Sse::new(stream)
         .keep_alive(
             KeepAlive::new()
                 .interval(std::time::Duration::from_secs(5))
                 .text("ping"),
         )
-        .into_response())
+        .into_response();
+    // SSE mang presence theo phiên — không cho middleware/proxy cache.
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
 }
 
 #[derive(Deserialize)]

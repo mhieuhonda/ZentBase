@@ -205,8 +205,10 @@
                     });
                     this.es.onopen = function () {
                         if (self.wasConnected) {
-                            // Đứt rồi nối lại: đồng bộ lại cả trang, không để lệch dữ liệu.
-                            location.reload();
+                            // Đứt rồi nối lại khi server đang flapping sẽ tạo vòng
+                            // reload vô hạn — đợi kết nối ổn định 5 giây mới tải lại.
+                            if (self.stableTimer) { clearTimeout(self.stableTimer); }
+                            self.stableTimer = setTimeout(function () { location.reload(); }, 5000);
                             return;
                         }
                         self.wasConnected = true;

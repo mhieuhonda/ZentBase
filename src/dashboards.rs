@@ -509,7 +509,8 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
             let group = format!("{gcol}::text, {gcol}::{gtype}");
             let ord = format!("order by {}::{}", gcol, gtype);
             wd.points =
-                fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, MAX_BUCKETS).await?;
+                fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, MAX_BUCKETS)
+                    .await?;
             wd.stat = wd.points.iter().map(|p| p.value).sum();
         }
         "time" => {
@@ -999,6 +1000,8 @@ pub struct ReportRow {
     #[sqlx(default)]
     pub last_sent_at: Option<DateTime<Utc>>,
     #[sqlx(default)]
+    pub last_attempt_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
     pub last_error: String,
     #[sqlx(default)]
     pub is_active: bool,
@@ -1064,6 +1067,7 @@ pub async fn due_reports(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Report
                 or (schedule = 'weekly' and last_sent_at < $1::timestamptz - interval '7 days')
                 or (schedule = 'monthly' and last_sent_at < $1::timestamptz - interval '30 days'))
            and extract(hour from $1::timestamptz) = hour
+           and (last_attempt_at is null or last_attempt_at < $1::timestamptz - interval '1 hour')
          order by created_at",
     )
     .bind(now)
@@ -1074,11 +1078,14 @@ pub async fn due_reports(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Report
 
 #[allow(dead_code)] // soạn cho luồng ghi nhận gửi báo cáo thất bại
 pub async fn mark_report_sent(pool: &PgPool, id: Uuid, err: &str) -> Result<(), AppError> {
-    sqlx::query("update dash_reports set last_sent_at = now(), last_error = $2 where id = $1")
-        .bind(id)
-        .bind(err)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "update dash_reports
+         set last_sent_at = now(), last_attempt_at = now(), last_error = $2 where id = $1",
+    )
+    .bind(id)
+    .bind(err)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

@@ -190,9 +190,14 @@ pub async fn serve(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    let is_loopback = matches!(
+        addr.ip(),
+        IpAddr::V4(v4) if v4.is_loopback()
+    ) || matches!(addr.ip(), IpAddr::V6(v6) if v6.is_loopback());
     let allowed = match &state.config.metrics_token {
-        Some(token) => crate::auth::bearer_token(&headers).is_some_and(|s| s == *token),
-        None => addr.ip() == IpAddr::from([127, 0, 0, 1]),
+        Some(token) => crate::auth::bearer_token(&headers)
+            .is_some_and(|s| crate::auth::constant_time_eq(&s, token)),
+        None => is_loopback,
     };
     if !allowed {
         return (axum::http::StatusCode::NOT_FOUND, "không tìm thấy").into_response();

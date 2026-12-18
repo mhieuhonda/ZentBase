@@ -506,6 +506,8 @@ struct ColumnMatch {
 
 /// So khớp header với trường: theo key chính xác → key không hoa thường →
 /// tên không hoa thường. Cột hệ thống / attachment không nhập qua import.
+/// Header trùng tên: chỉ cột ĐẦU được khớp — cột sau bị bỏ và nêu rõ lý do
+/// (trước đây cột cuối âm thầm thắng, dữ liệu cột đầu bị bỏ).
 fn match_columns(
     schema: &TableSchema,
     headers: &[String],
@@ -513,11 +515,20 @@ fn match_columns(
     let mut matches = vec![];
     let mut matched = vec![];
     let mut skipped: Vec<(String, String)> = vec![];
+    let mut seen_headers: Vec<String> = vec![];
     for h in headers {
         if h.trim().is_empty() {
             continue;
         }
         let lower = h.trim().to_lowercase();
+        if seen_headers.iter().any(|s| s == &lower) {
+            skipped.push((
+                h.clone(),
+                "trùng tên cột trước — chỉ cột đầu được dùng".into(),
+            ));
+            continue;
+        }
+        seen_headers.push(lower.clone());
         let field = schema
             .fields
             .iter()
@@ -605,6 +616,11 @@ async fn run_job(state: &AppState, id: Uuid) -> anyhow::Result<()> {
             return Ok(());
         }
     };
+    // Số dòng báo lỗi phải cùng quy ước mọi định dạng: "dòng 1" là dòng tiêu
+    // đề, dòng dữ liệu đầu là dòng 2 (như người dùng thấy khi mở tệp). JSON
+    // không có dòng tiêu đề nhưng giữ quy ước bản ghi đầu = "dòng 2" cho
+    // thống nhất với CSV / XLSX.
+    let row_label_offset: i64 = 1;
 
     let mut schema = data::load_schema(&state.pool, job.table_id)
         .await
@@ -715,7 +731,7 @@ async fn run_job(state: &AppState, id: Uuid) -> anyhow::Result<()> {
             Some(e) => {
                 error_rows += 1;
                 if errors.len() < MAX_ROW_ERRORS {
-                    errors.push(json!({ "row": idx + 2, "error": e }));
+                    errors.push(json!({ "row": idx as i64 + 1 + row_label_offset, "error": e }));
                 }
             }
             None => {
@@ -726,7 +742,7 @@ async fn run_job(state: &AppState, id: Uuid) -> anyhow::Result<()> {
                     Err(err) => {
                         error_rows += 1;
                         if errors.len() < MAX_ROW_ERRORS {
-                            errors.push(json!({ "row": idx + 2, "error": format!("{:#}", err.0) }));
+                            errors.push(json!({ "row": idx as i64 + 1 + row_label_offset, "error": format!("{:#}", err.0) }));
                         }
                     }
                 }
@@ -774,7 +790,7 @@ async fn finish_job(
         .collect();
     // Báo cáo lỗi từng dòng cắt ở ngưỡng giữ lại; tổng số vẫn ở error_rows.
     let errors_json: Vec<Value> = errors.iter().take(MAX_ROW_ERRORS).cloned().collect();
-    let _ = sqlx::query(
+    if let Err(e) = sqlx::query(
         "update import_jobs
          set status = $2, total_rows = $3, ok_rows = $4, error_rows = $5,
              columns_matched = $6::jsonb, columns_skipped = $7::jsonb,
@@ -791,7 +807,11 @@ async fn finish_job(
     .bind(serde_json::to_value(errors_json).unwrap_or_default())
     .bind(error)
     .execute(&state.pool)
-    .await;
+    .await
+    {
+        // Không nuốt lỗi: job kẹt 'running' ma thì khó chẩn đoán hơn nhiều.
+        tracing::error!(%e, job = %id, "không ghi được kết quả job import");
+    }
 }
 
 fn key_position(headers: &[String], h: &str) -> Option<usize> {

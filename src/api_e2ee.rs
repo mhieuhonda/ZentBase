@@ -11,6 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
+use std::task::Poll;
 use uuid::Uuid;
 
 use crate::auth::audit;
@@ -160,8 +161,8 @@ pub async fn device_revoke(
     body: Option<Json<RevokeBody>>,
 ) -> Result<Response, AppError> {
     let _ = body; // note chỉ để khớp hình thức các API khác; không log nội dung.
-    // Soát sự tồn tại TRƯỚC khi thu hồi: sau khi đặt revoked_at, thiết bị vừa
-    // thu hồi không còn "đang sống" và lần kiểm sau đó trả 404 dù đã thành công.
+                  // Soát sự tồn tại TRƯỚC khi thu hồi: sau khi đặt revoked_at, thiết bị vừa
+                  // thu hồi không còn "đang sống" và lần kiểm sau đó trả 404 dù đã thành công.
     let alive = sqlx::query_scalar::<_, bool>(
         "select exists (select 1 from e2ee_devices where id = $1 and user_id = $2 and revoked_at is null)",
     )
@@ -542,7 +543,7 @@ pub async fn upload_e2ee_file(
                     .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
             }
             "file" => {
-                let mut field = field;
+                let field = field;
                 let Some(sid) = space_id else {
                     return Ok(bad("thiếu space_id trước trường file"));
                 };
@@ -567,27 +568,52 @@ pub async fn upload_e2ee_file(
                     .content_type()
                     .unwrap_or("application/octet-stream")
                     .to_owned();
-                // Đọc stream ciphertext thẳng vào kho — server không cần
-                // (và không thể) hiểu nội dung.
+                // Stream ciphertext thẳng vào kho theo mảnh — không dồn cả
+                // tệp vào RAM. Quota kiểm trước bằng trần request (64 MB) và
+                // kiểm lại theo đúng dung lượng sau khi ghi xong.
+                let quota_cap: i64 = 64 * 1024 * 1024;
+                files_quota_check(&state, current.user.id, quota_cap).await?;
                 let tmp_key = format!("blobs-tmp/{}", Uuid::new_v4());
-                let mut chunks: Vec<bytes::Bytes> = vec![];
-                while let Some(chunk) = field
-                    .chunk()
-                    .await
-                    .map_err(|e| AppError(anyhow::anyhow!("{e}")))?
-                {
-                    chunks.push(chunk);
-                }
-                let buf: bytes::Bytes = chunks.concat().into();
-                use sha2::Digest;
-                let checksum = crate::auth::hex32(&sha2::Sha256::digest(&buf));
-                let size = buf.len() as i64;
-                files_quota_check(&state, current.user.id, size).await?;
-                state
+                let mut streamed = 0u64;
+                let mut limited = futures_util::stream::poll_fn({
+                    let mut field = field;
+                    move |cx| {
+                        let mut f = std::pin::pin!(&mut field);
+                        let polled = futures_util::Stream::poll_next(f.as_mut(), cx);
+                        match polled {
+                            Poll::Ready(Some(Ok(chunk))) => {
+                                streamed += chunk.len() as u64;
+                                if streamed > quota_cap as u64 {
+                                    return Poll::Ready(Some(Err(std::io::Error::other(
+                                        "tệp vượt trần 64 MB",
+                                    ))));
+                                }
+                                Poll::Ready(Some(Ok(chunk)))
+                            }
+                            other => other.map(|o| {
+                                o.map(|r| r.map_err(|e| std::io::Error::other(e.to_string())))
+                            }),
+                        }
+                    }
+                });
+                let (checksum, size_written) = state
                     .files
-                    .put(&tmp_key, buf)
+                    .write_streamed(&tmp_key, &mut limited)
                     .await
                     .map_err(|e| AppError(anyhow::anyhow!(e)))?;
+                let size = size_written as i64;
+                // Quota thật theo dung lượng đã ghi; vượt thì dọn tạm và từ chối.
+                if let Err(e) = crate::files::check_quota(
+                    &state.pool,
+                    current.user.id,
+                    size,
+                    state.config.file_quota_mb,
+                )
+                .await
+                {
+                    let _ = state.files.delete(&tmp_key).await;
+                    return Ok(bad(&e));
+                }
                 crate::files::finalize_blob(&state.files, &tmp_key, &checksum)
                     .await
                     .map_err(|e| AppError(anyhow::anyhow!(e)))?;

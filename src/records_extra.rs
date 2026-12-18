@@ -80,7 +80,7 @@ pub async fn restore_record(
 }
 
 /// Xoá vĩnh viễn một bản ghi đang nằm trong thùng rác; dọn luôn bình luận,
-/// mốc đọc và dòng thời gian của bản ghi đó.
+/// mốc đọc, link-to-record và dòng thời gian của bản ghi đó.
 pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Result<bool, AppError> {
     // G18: bản ghi của bảng mirror federation chỉ đọc — không xoá vĩnh viễn.
     crate::federation::ensure_table_writable(pool, schema.table.id).await?;
@@ -92,6 +92,11 @@ pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Resu
     .execute(pool)
     .await?;
     if result.rows_affected() > 0 {
+        // Link nơi bản ghi là nguồn (source_id) lẫn đích (target_id) đều bỏ.
+        sqlx::query("delete from record_links where source_id = $1 or target_id = $1")
+            .bind(id)
+            .execute(pool)
+            .await?;
         crate::activity::cleanup_record(pool, schema.table.id, id).await?;
     }
     Ok(result.rows_affected() > 0)

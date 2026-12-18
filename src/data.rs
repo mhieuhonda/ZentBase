@@ -308,7 +308,11 @@ pub async fn rename_table(pool: &PgPool, table_id: Uuid, new_name: &str) -> Resu
     Ok(())
 }
 
-/// Xoá hẳn bảng: DROP bảng vật lý, dọn link nối, rồi xoá metadata.
+/// Xoá hẳn bảng: DROP bảng vật lý, dọn mọi thứ treo theo table_id, rồi xoá
+/// metadata. FK cascade đã lo db_views / comments / comment_reads / activities /
+/// table_prefs / webhook / automation / dash_table_stats — xoá tường minh để
+/// rõ ý và không phụ thuộc thứ tự; widget dashboard tham chiếu qua config
+/// JSONB nên phải dọn theo tay.
 pub async fn drop_table(pool: &PgPool, table_id: Uuid) -> Result<(), AppError> {
     // G18: bảng mirror federation gỡ qua federation, không xoá tay.
     crate::federation::ensure_table_writable(pool, table_id).await?;
@@ -325,6 +329,31 @@ pub async fn drop_table(pool: &PgPool, table_id: Uuid) -> Result<(), AppError> {
     .bind(table_id)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("delete from db_views where table_id = $1")
+        .bind(table_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from comments where table_id = $1")
+        .bind(table_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from comment_reads where table_id = $1")
+        .bind(table_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from activities where table_id = $1")
+        .bind(table_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from table_prefs where table_id = $1")
+        .bind(table_id)
+        .execute(&mut *tx)
+        .await?;
+    // Widget dashboard giữ table_id trong config JSONB — không có FK, dọn tay.
+    sqlx::query("delete from dash_widgets where config->>'table_id' = $1")
+        .bind(table_id.to_string())
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("delete from fields where table_id = $1")
         .bind(table_id)
         .execute(&mut *tx)
@@ -599,6 +628,21 @@ fn filter_condition(
         binds.push(v);
         format!("${}", binds.len())
     };
+    // Pattern LIKE từ giá trị người dùng: thoát ký tự đại diện trong CHUỔI
+    // (không phải trong SQL) rồi chỉ thêm % do hệ thống kiểm soát. escape() chỉ
+    // thoát chuỗi literal; hệ số thoát mặc định của Postgres là 1 ký tự '\'.
+    let like_param = |v: &Value, binds: &mut Vec<Value>| -> String {
+        match v.as_str() {
+            Some(s) => {
+                let escaped: String = s
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                param(Value::String(escaped), binds)
+            }
+            None => param(v.clone(), binds),
+        }
+    };
     Ok(match (&col, cond.op.as_str()) {
         // Text trên JSONB (select / formula / rollup): so sánh dạng chuỗi.
         (FilterCol::JsonText(col), "eq") => {
@@ -610,7 +654,7 @@ fn filter_condition(
             format!("{col} is distinct from {p}")
         }
         (FilterCol::JsonText(col), "contains" | "not_contains" | "starts_with") => {
-            let p = param(cond.value.clone(), binds);
+            let p = like_param(&cond.value, binds);
             let pat = if cond.op == "starts_with" {
                 format!("{p} || '%'")
             } else {
@@ -627,7 +671,7 @@ fn filter_condition(
             FilterCol::Own { col, pg_type } | FilterCol::System { col, pg_type },
             "contains" | "not_contains" | "starts_with",
         ) => {
-            let p = param(cond.value.clone(), binds);
+            let p = like_param(&cond.value, binds);
             let pat = if cond.op == "starts_with" {
                 format!("{p} || '%'")
             } else {
@@ -1061,6 +1105,9 @@ pub async fn insert_record(
         col_list.join(", "),
         casts.join(", ")
     );
+    // Bản ghi và các link-to-record nằm trong cùng một transaction: đứt giữa
+    // chừng thì cả hai rơi khỏi DB, không còn bản ghi sống mà thiếu link.
+    let mut tx = pool.begin().await?;
     let mut query = sqlx::query(AssertSqlSafe(sql.as_str()))
         .bind(id)
         .bind(user)
@@ -1070,7 +1117,7 @@ pub async fn insert_record(
     }
     query = bind_col(query, &json_bind.1);
     query
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| map_db_error(e, "tạo bản ghi"))?;
 
@@ -1088,10 +1135,11 @@ pub async fn insert_record(
             .bind(id)
             .bind(target_table)
             .bind(tid)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         }
     }
+    tx.commit().await?;
     get_record(pool, schema, id)
         .await?
         .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi vừa tạo không tìm thấy")))?;
@@ -1170,11 +1218,14 @@ pub async fn update_record(
     for v in &ordered_binds {
         query = bind_col(query, v);
     }
+    // UPDATE + thay link trong cùng transaction: không còn trạng thái nửa vời
+    // khi link cũ đã xoá mà link mới chưa kịp ghi.
+    let mut tx = pool.begin().await?;
     // execute + rows_affected: UPDATE không RETURNING không trả dòng nào,
     // fetch_optional sẽ báo None ngay cả khi đã ghi thành công.
     let result = query
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| map_db_error(e, "sửa bản ghi"))?;
     if result.rows_affected() == 0 {
@@ -1188,7 +1239,7 @@ pub async fn update_record(
         sqlx::query("delete from record_links where field_id = $1 and source_id = $2")
             .bind(field_id)
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         for t in targets {
             let Ok(tid) = Uuid::parse_str(t) else {
@@ -1202,10 +1253,11 @@ pub async fn update_record(
             .bind(id)
             .bind(target_table)
             .bind(tid)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         }
     }
+    tx.commit().await?;
     // Dòng thời gian: chỉ ghi khi giá trị thật sự đổi.
     if user != Uuid::nil() {
         let diff = crate::activity::change_diff(schema, &old.data, &clean);
@@ -1348,7 +1400,13 @@ pub async fn list_records(
     }];
     let mut binds: Vec<Value> = vec![];
     if let Some(search) = &params.search {
-        binds.push(Value::String(format!("%{search}%")));
+        // Thoát wildcard trong chuỗi tìm để "%"/"_" của người dùng chỉ là ký tự
+        // thường — % bao ngoài là của hệ thống.
+        let escaped = search
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        binds.push(Value::String(format!("%{escaped}%")));
         where_parts.push(format!(
             "coalesce({}::text, '') like $1",
             primary_expr(schema)
@@ -1472,10 +1530,20 @@ fn record_sort_value(schema: &TableSchema, r: &RecordOut, key: &str) -> Value {
 }
 
 /// Biểu thức giá trị trường chính trong SQL (dùng cho tìm kiếm).
+/// Trường nằm trong JSONB (select / formula / lookup / link…) phải đọc qua
+/// `data->>'key'` — trỏ thẳng cột f_<key> sẽ báo cột không tồn tại.
 fn primary_expr(schema: &TableSchema) -> String {
     schema
         .primary_field()
-        .map(|p| fields::column_name(&p.key))
+        .map(|p| match p.field_type.as_str() {
+            "auto_number" => "seq".to_owned(),
+            "created_time" => "created_at".to_owned(),
+            "modified_time" => "modified_at".to_owned(),
+            "created_by" => "created_by".to_owned(),
+            "modified_by" => "modified_by".to_owned(),
+            t if fields::ddl_for(&p.key, t).is_some() => fields::column_name(&p.key),
+            _ => format!("data->>'{}'", p.key),
+        })
         .unwrap_or_else(|| "id::text".into())
 }
 
@@ -1723,7 +1791,7 @@ mod g4_filter_tests {
             let content = std::fs::read_to_string(&path).expect("đọc tập tin nguồn");
             for (i, line) in content.lines().enumerate() {
                 // Tách token theo ký tự định danh Rust (chữ, số, gạch dưới)
-                // để biến như weekday_offset không bị tính là từ khoá SQL.
+                // để biến chứa từ này như một phần tên không bị tính là từ khoá SQL.
                 let hits_banned = line
                     .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                     .any(|tok| tok.eq_ignore_ascii_case(banned));

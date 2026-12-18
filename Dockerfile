@@ -14,7 +14,7 @@ COPY . .
 RUN touch src/main.rs && cargo build --release
 
 # Giai đoạn chạy: Alpine 3.17.4, user không phải root.
-FROM alpine:3.17.4
+FROM alpine:3.22
 RUN apk add --no-cache ca-certificates && adduser -D -H zentbase
 WORKDIR /app
 COPY --from=build /src/target/release/zentbase /usr/local/bin/zentbase

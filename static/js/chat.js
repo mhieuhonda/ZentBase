@@ -142,7 +142,12 @@
                         self.onMessageEvent(JSON.parse(e.data));
                     });
                     this.es.onopen = function () {
-                        if (self.wasConnected) { location.reload(); return; }
+                        if (self.wasConnected) {
+                            // Đợi ổn định 5 giây trước khi tải lại — chống vòng reload khi server flapping.
+                            if (self.stableTimer) { clearTimeout(self.stableTimer); }
+                            self.stableTimer = setTimeout(function () { location.reload(); }, 5000);
+                            return;
+                        }
                         self.wasConnected = true;
                     };
                 },

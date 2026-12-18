@@ -368,14 +368,7 @@ pub async fn note_trash_submit(
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::trash_note(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::trash_note(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/notes?ok=trashed").into_response()),
         Err(e) => Ok(back_with("/app/notes?", "err", &e)),
     }
@@ -389,14 +382,7 @@ pub async fn note_restore_submit(
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::restore_note(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::restore_note(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/notes?ok=restored").into_response()),
         Err(e) => Ok(back_with("/app/notes?", "err", &e)),
     }
@@ -439,14 +425,7 @@ pub async fn note_unshare_submit(
     if !current.can(authz::SHARE_CREATE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::revoke_note_share(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::revoke_note_share(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/notes?ok=unshared").into_response()),
         Err(e) => Ok(back_with("/app/notes?", "err", &e)),
     }
@@ -687,14 +666,7 @@ pub async fn event_trash_submit(
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::trash_event(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::trash_event(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/calendar?ok=trashed").into_response()),
         Err(e) => Ok(back_with("/app/calendar?", "err", &e)),
     }
@@ -732,14 +704,7 @@ pub async fn event_unshare_submit(
     if !current.can(authz::SHARE_CREATE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::revoke_event_share(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::revoke_event_share(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/calendar?ok=unshared").into_response()),
         Err(e) => Ok(back_with("/app/calendar?", "err", &e)),
     }
@@ -996,14 +961,7 @@ pub async fn album_trash_submit(
     if !current.can(authz::APP_USE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::trash_album(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::trash_album(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/photos?ok=album-trashed").into_response()),
         Err(e) => Ok(back_with("/app/photos?", "err", &e)),
     }
@@ -1110,14 +1068,7 @@ pub async fn album_unshare_submit(
     if !current.can(authz::SHARE_CREATE) {
         return Ok(crate::authz::forbidden_page());
     }
-    match apps::revoke_album_share(
-        &state.pool,
-        current.user.id,
-        id,
-        current.ip.as_deref(),
-    )
-    .await
-    {
+    match apps::revoke_album_share(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/photos?ok=unshared").into_response()),
         Err(e) => Ok(back_with("/app/photos?", "err", &e)),
     }

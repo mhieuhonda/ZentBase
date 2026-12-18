@@ -594,8 +594,11 @@ async fn base_csv(
             .map_err(|e| AppError(anyhow::anyhow!("ghi zip lỗi: {e}")))?;
         zip.write_all(structure.to_string().as_bytes()).unwrap();
         for schema in &tables {
-            zip.start_file(format!("{}.csv", safe_filename(&schema.table.name)), opts)
-                .map_err(|e| AppError(anyhow::anyhow!("ghi zip lỗi: {e}")))?;
+            zip.start_file(
+                format!("{}.csv", safe_zip_component(&schema.table.name)),
+                opts,
+            )
+            .map_err(|e| AppError(anyhow::anyhow!("ghi zip lỗi: {e}")))?;
             {
                 let mut w = csv_writer_into(&mut zip);
                 w.write_record(csv_headers(schema))
@@ -698,7 +701,9 @@ async fn base_xlsx(
     ))
 }
 
-fn safe_filename(name: &str) -> String {
+/// Sanitise từng thành phần đường dẫn (tên thư mục / tệp) — giữ ký tự an toàn,
+/// thay phần còn lại; dấu `/` đã tách trước nên không thể chèn thư mục lạ.
+fn safe_zip_component(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {
@@ -713,6 +718,22 @@ fn safe_filename(name: &str) -> String {
         "bang".into()
     } else {
         cleaned
+    }
+}
+
+/// Đường dẫn zip an toàn: sanitise từng đoạn của cây thư mục, ghép lại bằng
+/// `/`. Hai tệp trùng tên ở hai thư mục khác nhau giờ hai entry riêng — hết
+/// ghi đè lẫn nhau như khi làm phẳng cả đường dẫn thành một tên.
+fn safe_zip_path(path: &str) -> String {
+    let parts: Vec<String> = path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != "." && *p != "..")
+        .map(safe_zip_component)
+        .collect();
+    if parts.is_empty() {
+        "bang".into()
+    } else {
+        parts.join("/")
     }
 }
 
@@ -806,7 +827,7 @@ async fn files_export(
             let Ok(blob) = state.files.get(&files::blob_key(&f.checksum)).await else {
                 continue; // tệp lỗi không chặn phần còn lại của kho
             };
-            zip.start_file(safe_filename(&entry), opts)
+            zip.start_file(safe_zip_path(&entry), opts)
                 .map_err(|e| AppError(anyhow::anyhow!("ghi zip lỗi: {e}")))?;
             zip.write_all(&blob).unwrap();
         }

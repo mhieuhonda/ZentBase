@@ -355,7 +355,7 @@ pub fn validate_filter_cond(schema: &TableSchema, cond: &FilterCond) -> Result<(
                 ));
             }
         }
-        "multi_select" | "lookup" => {
+        "multi_select" => {
             let s = cond.value.as_str().ok_or("giá trị lọc cần một nhãn")?;
             let options = crate::fields::select_options(&f.config);
             if !options.iter().any(|o| o == s) {
@@ -363,6 +363,14 @@ pub fn validate_filter_cond(schema: &TableSchema, cond: &FilterCond) -> Result<(
                     "{} không phải lựa chọn của trường {}",
                     s, cond.field
                 ));
+            }
+        }
+        // Lookup chứa giá trị động kéo từ bảng khác — không có danh sách lựa chọn
+        // cố định để đối chiếu, chỉ cần chuỗi hợp lệ.
+        "lookup" => {
+            let s = cond.value.as_str().ok_or("giá trị lọc cần một nhãn")?;
+            if s.chars().count() > 500 {
+                return Err("giá trị lọc tối đa 500 ký tự".into());
             }
         }
         "user" | "created_by" | "modified_by" => {

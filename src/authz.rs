@@ -355,7 +355,11 @@ impl Net {
     fn contains(&self, ip: IpAddr) -> bool {
         match (self.addr, ip) {
             (IpAddr::V4(net), IpAddr::V4(ip)) => {
-                let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix)
+                };
                 u32::from(net) & mask == u32::from(ip) & mask
             }
             (IpAddr::V6(net), IpAddr::V6(ip)) => {
@@ -667,10 +671,7 @@ mod tests {
     #[test]
     fn xff_only_read_from_trusted_proxy() {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-forwarded-for",
-            "198.51.100.7, 10.0.0.1".parse().unwrap(),
-        );
+        headers.insert("x-forwarded-for", "198.51.100.7, 10.0.0.1".parse().unwrap());
         // Kết nối từ proxy nội bộ: lấy từ phải sang, bỏ qua hop proxy nội bộ.
         let proxy: IpAddr = "127.0.0.1".parse().unwrap();
         assert_eq!(

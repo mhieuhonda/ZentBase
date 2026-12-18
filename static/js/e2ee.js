@@ -25,6 +25,18 @@
             rq.onerror = function () { rej(rq.error); };
         });
     }
+    function idbDel(key) {
+        return new Promise(function (res) {
+            var rq = indexedDB.open(IDB_NAME, 1);
+            rq.onsuccess = function () {
+                var tx = rq.result.transaction(IDB_STORE, "readwrite");
+                var rq2 = tx.objectStore(IDB_STORE).delete(key);
+                rq2.onsuccess = function () { res(); };
+                rq2.onerror = function () { res(); };
+            };
+            rq.onerror = function () { res(); };
+        });
+    }
     function idbSet(key, val) {
         return idb().then(function (db) {
             return new Promise(function (res, rej) {
@@ -118,7 +130,10 @@
                                 backup_blob: JSON.stringify(backup)
                             });
                             await idbSet(KEY_ID, { private: g.pair.privateKey, public: g.jwk });
-                            await idbSet("dek-personal", dek);
+                            // DEK không còn persist thô trong IndexedDB: mỗi phiên
+                            // dùng unwrap từ backup đã bọc bằng khoá công khai thiết bị.
+                            // (xoá bản lưu cũ nếu có từ phiên trước)
+                            await idbDel("dek-personal");
                         }
                         // 4) bản sao lưu cho trình duyệt tải về
                         var blob = await api("GET", "/api/v1/e2ee/backup");

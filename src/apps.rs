@@ -74,14 +74,19 @@ pub async fn list_notes(
     let sql = "select id, owner_id, title, body, tags, pinned, deleted_at, created_at, updated_at
         from notes
         where owner_id = $1 and deleted_at is null
-          and ($2::text is null or title ilike '%' || $2 || '%' or body_tsv @@ websearch_to_tsquery('simple', $2))
+          and ($2::text is null or title ilike '%' || $2 || '%' or body_tsv @@ websearch_to_tsquery('simple', $4))
           and ($3::text is null or $3 = any(tags))
         order by pinned desc, updated_at desc
         limit 200";
     let rows = sqlx::query_as::<_, NoteRow>(sql)
         .bind(owner)
-        .bind(query.filter(|q| !q.trim().is_empty()).map(|q| q.trim()))
+        .bind(
+            query
+                .filter(|q| !q.trim().is_empty())
+                .map(|q| crate::search::escape_like(q.trim())),
+        )
         .bind(tag.filter(|t| !t.trim().is_empty()))
+        .bind(query.filter(|q| !q.trim().is_empty()).map(|q| q.trim()))
         .fetch_all(pool)
         .await?;
     Ok(rows)

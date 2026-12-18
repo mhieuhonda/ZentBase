@@ -109,7 +109,7 @@ pub async fn csrf_guard(
     // Lớp 3: token nếu có — form, query (multipart) hoặc header.
     let (token, req) = supplied_token(req).await;
     if let Some(token) = token {
-        if token == guard.csrf_secret {
+        if crate::auth::constant_time_eq(&token, &guard.csrf_secret) {
             return next.run(req).await;
         }
         tracing::warn!(user_id = %guard.user_id, "token CSRF sai");

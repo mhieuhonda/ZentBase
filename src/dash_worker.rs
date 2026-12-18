@@ -193,10 +193,14 @@ async fn build_charts(state: &AppState, dashboard_id: Uuid) -> anyhow::Result<Ve
 }
 
 async fn mark_report(state: &AppState, id: Uuid, sent: bool, err: &str) {
+    // last_attempt_at ghi ở cả hai nhánh: due_reports dùng nó để chặn thử lại
+    // dồn dập khi gửi lỗi (mỗi 20 giây một lần trước đây).
     let sql = if sent {
-        "update dash_reports set last_sent_at = now(), last_error = $2 where id = $1"
+        "update dash_reports
+         set last_sent_at = now(), last_attempt_at = now(), last_error = $2 where id = $1"
     } else {
-        "update dash_reports set last_error = $2 where id = $1"
+        "update dash_reports
+         set last_attempt_at = now(), last_error = $2 where id = $1"
     };
     let _ = sqlx::query(sql)
         .bind(id)
@@ -389,10 +393,7 @@ pub fn smtp_session(
         }
     }
     // Chặn SMTP command injection: CR/LF trong địa chỉ sẽ chèn lệnh extra.
-    let from: String = from
-        .chars()
-        .filter(|c| *c != '\r' && *c != '\n')
-        .collect();
+    let from: String = from.chars().filter(|c| *c != '\r' && *c != '\n').collect();
     cmd!(format!("MAIL FROM:<{from}>"));
     let m = read_code(&mut reader, deadline)?;
     if m != 250 {

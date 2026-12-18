@@ -844,28 +844,35 @@ pub async fn accept_invitation(
     actor: Uuid,
     code: &str,
 ) -> Result<InboundRow, String> {
-    // Tách phần JSON trước để biết peer nào phát sinh, rồi mới kiểm chữ ký.
+    // Đọc tối thiểu để biết peer nào phát sinh (chỉ một trường), mọi nhánh lỗi
+    // sau đây trả CÙNG một câu — kẻ ngoài không dò được peer nào có trong
+    // whitelist qua sự khác biệt của thông báo.
+    const GENERIC: &str = "mã mời không đọc được hoặc máy chủ nguồn chưa được khai báo";
     let payload_b64 = code.split('.').next().unwrap_or("");
-    let parsed: Option<InvitePayload> =
+    let probe: Option<serde_json::Value> =
         unb64(payload_b64).and_then(|b| serde_json::from_slice(&b).ok());
-    let Some(p) = parsed else {
-        return Err("mã mời không đọc được".into());
+    let Some(probe) = probe else {
+        return Err(GENERIC.into());
+    };
+    let Some(origin) = probe.get("origin_instance").and_then(|v| v.as_str()) else {
+        return Err(GENERIC.into());
+    };
+    let Ok(oid) = Uuid::parse_str(origin) else {
+        return Err(GENERIC.into());
     };
     let peer: Option<PeerRow> = sqlx::query_as(
         "select id, instance_id, name, base_url, public_key, their_version, last_ok_at, last_error
          from fed_peers where instance_id = $1",
     )
-    .bind(Uuid::parse_str(&p.origin_instance).map_err(|_| "mã mời sai định danh nguồn".to_owned())?)
+    .bind(oid)
     .fetch_optional(&state.pool)
     .await
-    .map_err(|e| format!("không tra được máy chủ nguồn: {e}"))?;
+    .map_err(|_| GENERIC.to_owned())?;
     let Some(peer) = peer else {
-        return Err(format!(
-            "máy chủ nguồn {} chưa được khai báo — khai báo trước khi nhận mời",
-            p.origin_url
-        ));
+        return Err(GENERIC.into());
     };
-    let payload = decode_invite(code, &peer.public_key)?;
+    // Chữ ký hợp lệ mới được parse phần còn lại của payload.
+    let payload = decode_invite(code, &peer.public_key).map_err(|_| GENERIC.to_owned())?;
     let me = node_key(&state.pool)
         .await
         .map_err(|e| format!("không nạp được khoá nút: {e:#}"))?;
@@ -1230,10 +1237,13 @@ async fn drop_mirror(pool: &PgPool, table_id: Option<Uuid>, file_id: Option<Uuid
             .execute(pool)
             .await;
         if let Some(checksum) = checksum {
-            let _ = sqlx::query("delete from file_blobs where checksum = $1")
-                .bind(&checksum)
-                .execute(pool)
-                .await;
+            // Giảm refcount chứ không xoá hẳn: blob dedup dùng chung giữa nhiều
+            // tệp — xoá thẳng làm tệp khác mất nội dung, và object store bị leak.
+            let _ =
+                sqlx::query("update file_blobs set refcount = refcount - 1 where checksum = $1")
+                    .bind(&checksum)
+                    .execute(pool)
+                    .await;
         }
     }
 }
@@ -1390,6 +1400,28 @@ impl FromRequestParts<AppState> for FedAuth {
         if !verify_bytes(&peer.public_key, &msg, signature) {
             return Err(err_json(StatusCode::UNAUTHORIZED, "chữ ký không hợp lệ"));
         }
+        // Chống replay thật sự: mỗi (peer, chữ ký) chỉ được chấp nhận một lần.
+        // Cửa sổ ±5 phút chỉ chặn thư cũ; nonce store chặn bắn lại trong cửa sổ.
+        let seen: Option<(String,)> = sqlx::query_as(
+            "insert into fed_nonces (instance_id, signature) values ($1, $2)
+             on conflict (instance_id, signature) do nothing
+             returning signature",
+        )
+        .bind(instance_id)
+        .bind(signature)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "lỗi kiểm replay"))?;
+        if seen.is_none() {
+            return Err(err_json(
+                StatusCode::UNAUTHORIZED,
+                "yêu cầu đã được xử lý trước đó",
+            ));
+        }
+        // Dọn nonce quá cửa sổ chữ ký: bảng giữ kích thước nhỏ.
+        let _ = sqlx::query("delete from fed_nonces where seen_at < now() - interval '30 minutes'")
+            .execute(&state.pool)
+            .await;
         Ok(FedAuth { peer })
     }
 }
@@ -1829,11 +1861,20 @@ pub async fn sync_loop(state: AppState) {
                 continue;
             }
         };
-        for inbound in inbounds {
-            if let Err(e) = sync_one(&state, &inbound).await {
-                tracing::warn!(%e, share = %inbound.origin_share_id, "đồng bộ federation lỗi");
-            }
-        }
+        // Đồng bộ từng share song song: một peer chết chậm không làm trễ
+        // lan truyền thu hồi của các share còn lại.
+        let futs: Vec<_> = inbounds
+            .into_iter()
+            .map(|inbound| {
+                let state = state.clone();
+                async move {
+                    if let Err(e) = sync_one(&state, &inbound).await {
+                        tracing::warn!(%e, share = %inbound.origin_share_id, "đồng bộ federation lỗi");
+                    }
+                }
+            })
+            .collect();
+        futures_util::future::join_all(futs).await;
     }
 }
 
@@ -2033,6 +2074,19 @@ async fn apply_schema(state: &AppState, table_id: Uuid, schema: &FedSchema) -> R
         .map_err(|e| format!("không nạp schema mirror: {e:#}"))?
         .ok_or_else(|| "bảng mirror không tồn tại".to_owned())?;
     let physical = &local.table.physical_name;
+    // Trường từ wire phải qua cùng bộ quy tắc như trường nội bộ: key hợp lệ và
+    // kiểu thuộc danh sách cho phép — không tin tưởng anything peer gửi.
+    for f in &schema.fields {
+        if !crate::fields::valid_key(&f.key) {
+            return Err(format!("trường mirror có key không hợp lệ: {}", f.key));
+        }
+        if !crate::fields::is_valid_type(&f.field_type) {
+            return Err(format!(
+                "trường mirror có kiểu không hỗ trợ: {}",
+                f.field_type
+            ));
+        }
+    }
     // Bỏ trường cục bộ không còn ở gốc (trừ hệ thống tự sinh luôn giữ).
     for f in &local.fields {
         if !schema.fields.iter().any(|rf| rf.key == f.key) {
@@ -2062,11 +2116,21 @@ async fn apply_schema(state: &AppState, table_id: Uuid, schema: &FedSchema) -> R
                 .await;
             }
             Some(lf) => {
-                // Đổi kiểu: bỏ hàng cũ, thêm lại như trường mới.
+                // Đổi kiểu: bỏ hàng cũ, THẢ cột vật lý cũ rồi thêm lại như
+                // trường mới — `add column if not exists` với cột cũ còn sống
+                // là no-op và share kẹt lỗi vĩnh viễn.
                 let _ = sqlx::query("delete from fields where id = $1")
                     .bind(lf.id)
                     .execute(&state.pool)
                     .await;
+                if crate::fields::ddl_for(&lf.key, &lf.field_type).is_some() {
+                    let col = crate::fields::column_name(&lf.key);
+                    let _ = sqlx::query(AssertSqlSafe(format!(
+                        "alter table {physical} drop column if exists {col}"
+                    )))
+                    .execute(&state.pool)
+                    .await;
+                }
                 insert_mirror_field(state, table_id, physical, f, position).await?;
             }
             None => {
@@ -2251,8 +2315,15 @@ async fn upsert_mirror_record(
         Value::String(id.to_string()),
         Value::String(rec["created_at"].as_str().unwrap_or_default().to_owned()),
         Value::String(rec["modified_at"].as_str().unwrap_or_default().to_owned()),
+        // Mốc xoá lấy từ phía phát sinh khi có (đồng hồ một nguồn); chỉ dùng
+        // giờ máy nhận khi gốc không gắn kèm.
         if rec["deleted"].as_bool().unwrap_or(false) {
-            Value::String(chrono::Utc::now().to_rfc3339())
+            Value::String(
+                rec["deleted_at"]
+                    .as_str()
+                    .map(|s| s.to_owned())
+                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+            )
         } else {
             Value::Null
         },
@@ -2303,7 +2374,16 @@ async fn sync_file(
         .await
         .map_err(|e| format!("không tra được tệp mirror: {e}"))?;
     let Some(checksum) = local.filter(|c| !c.is_empty()) else {
-        return Ok(()); // tệp mirror đã bị xoá cục bộ — bỏ qua
+        // Tệp mirror đã bị xoá cục bộ: người nhận chủ động gỡ — đóng share,
+        // không để kẹt 'active' mãi với nguồn không bao giờ đồng bộ được.
+        sqlx::query(
+            "update fed_inbound_shares set status = 'closed', last_error = '' where id = $1",
+        )
+        .bind(inbound.id)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| format!("không đóng share tệp đã xoá: {e}"))?;
+        return Ok(());
     };
     let remote_checksum = status["checksum"].as_str().unwrap_or_default().to_owned();
     if remote_checksum.is_empty() || remote_checksum == checksum {
@@ -2736,7 +2816,11 @@ async fn render_page(
     let rows = outbound_rows(&state.pool).await?;
     let mut outbound = vec![];
     for s in &rows {
-        let invite = match peers.iter().find(|p| p.id == s.peer_id) {
+        let invite = match peers
+            .iter()
+            .find(|p| p.id == s.peer_id)
+            .filter(|_| s.status == "active")
+        {
             Some(p) => {
                 invitation_code(
                     state,

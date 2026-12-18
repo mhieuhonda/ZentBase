@@ -384,13 +384,24 @@ pub async fn create_webhook(
         return Err(format!("sự kiện không hợp lệ: {bad}"));
     }
     if let Some(t) = table_id {
-        let exists: Option<Uuid> = sqlx::query_scalar("select id from db_tables where id = $1")
-            .bind(t)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| format!("không kiểm tra được bảng: {e}"))?;
+        // Bảng lọc phải là bảng người tạo có quyền ghi — nếu không, webhook
+        // trở thành kênh đọc trộm dữ liệu bảng của người khác.
+        let exists: Option<Uuid> = sqlx::query_scalar(
+            "select t.id from db_tables t
+             join bases b on b.id = t.base_id
+             where t.id = $1 and (b.owner_id = $2 or exists (
+                select 1 from user_roles ur
+                join role_permissions rp on rp.role_id = ur.role_id
+                where ur.user_id = $2 and ur.base_id is not distinct from b.id
+                  and ur.base_id is not null))",
+        )
+        .bind(t)
+        .bind(user)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("không kiểm tra được bảng: {e}"))?;
         if exists.is_none() {
-            return Err("bảng lọc không tồn tại".into());
+            return Err("bảng lọc không tồn tại hoặc không thuộc quyền của bạn".into());
         }
     }
     let secret = new_secret();

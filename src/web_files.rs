@@ -489,7 +489,9 @@ fn form_uuid(form: &HashMap<String, String>, key: &str) -> Option<Uuid> {
 /// trang hiện tại parse UUID trắng => 400. Ở gốc quay về /app/files.
 fn back_target(form: &HashMap<String, String>, trash: bool) -> String {
     // `back` chỉ được là uuid của thư mục hiện tại; giá trị lạ thì quay về gốc.
-    let back = form_uuid(form, "back").map(|u| u.to_string()).unwrap_or_default();
+    let back = form_uuid(form, "back")
+        .map(|u| u.to_string())
+        .unwrap_or_default();
     if back.is_empty() {
         if trash {
             "/app/files?trash=1".to_owned()
@@ -1509,10 +1511,32 @@ pub async fn share_download(
         .map_err(|e| AppError(anyhow::anyhow!(e)))?;
     let mut res = axum::response::Response::new(axum::body::Body::from_stream(stream));
     let h = res.headers_mut();
+    // Content-Type lưu khi upload là lời khai của client — không thể tin cho
+    // share công khai (HTML/SVG trên origin server là XSS). Inline chỉ dành
+    // cho nhóm loại an toàn; còn lại ép attachment + octet-stream.
+    let ct = f.content_type.trim().to_ascii_lowercase();
+    let safe_inline = ct.starts_with("image/") && !matches!(ct.as_str(), "image/svg+xml")
+        || ct == "application/pdf"
+        || ct.starts_with("video/")
+        || ct.starts_with("audio/")
+        || ct.starts_with("text/plain")
+        || ct == "application/json"
+        || ct == "text/csv"
+        || ct.starts_with("font/");
+    let effective_ct = if safe_inline {
+        f.content_type.trim()
+    } else {
+        "application/octet-stream"
+    };
     h.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&f.content_type)
+        HeaderValue::from_str(effective_ct)
             .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    // Thêm hàng rào XSS: ngay cả nhóm an toàn cũng không được sniff sang HTML.
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     let encoded: String = f
         .name
@@ -1525,9 +1549,10 @@ pub async fn share_download(
             }
         })
         .collect();
-    // download_only ép tải xuống; không thì cho phép xem inline khi client yêu cầu.
-    let force_download =
-        share.download_only || q.get("disposition").map(|d| d != "inline").unwrap_or(true);
+    // Inline chỉ khi client chủ động yêu cầu, share cho phép, và loại tệp an toàn.
+    let force_download = share.download_only
+        || !safe_inline
+        || q.get("disposition").map(|d| d != "inline").unwrap_or(true);
     let disposition = if force_download {
         "attachment"
     } else {

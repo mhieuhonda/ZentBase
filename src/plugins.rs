@@ -254,37 +254,79 @@ async fn run_one(state: AppState, row: DueRow, token: String) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(row.timeout_secs.max(1) as u64),
-        cmd.output(),
-    )
-    .await;
-    let (status, exit_code, stdout, stderr) = match outcome {
-        // Hết trần thời gian: future bị huỷ, kill_on_drop kết thúc tiến trình.
-        Err(_) => (
-            "timeout",
-            None,
-            String::new(),
-            "vượt quá trần thời gian chạy, worker đã kết thúc tiến trình".to_string(),
-        ),
-        Ok(Err(e)) => (
+    // Đọc stdout/stderr có trần: plugin nói nhiều không được phép ăn RAM của
+    // server. Quá trần thì phần thừa bị bỏ, tiến trình vẫn chạy tới hết giờ.
+    const OUTPUT_HARD_CAP: usize = 1 << 20; // 1 MB mỗi luồng
+    async fn read_capped(mut r: impl tokio::io::AsyncRead + Unpin) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 8192];
+        let mut out: Vec<u8> = vec![];
+        loop {
+            match r.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if out.len() < OUTPUT_HARD_CAP {
+                        let take = (OUTPUT_HARD_CAP - out.len()).min(n);
+                        out.extend_from_slice(&buf[..take]);
+                    }
+                    // Đọc tiếp để không làm kẹt pipe, chỉ bỏ phần thừa.
+                }
+            }
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let spawn_res = cmd.spawn();
+    let (status, exit_code, stdout, stderr) = match spawn_res {
+        Err(e) => (
             "failed",
             None,
             String::new(),
             format!("không khởi động được tiến trình: {e}"),
         ),
-        Ok(Ok(out)) => {
-            let code = out.status.code();
-            (
-                if out.status.success() {
-                    "done"
-                } else {
-                    "failed"
-                },
-                code,
-                String::from_utf8_lossy(&out.stdout).to_string(),
-                String::from_utf8_lossy(&out.stderr).to_string(),
+        Ok(mut child) => {
+            let mut out_h = child.stdout.take();
+            let mut err_h = child.stderr.take();
+            let reader = async move {
+                let (o, e) = tokio::join!(
+                    async {
+                        match out_h.as_mut() {
+                            Some(h) => read_capped(h).await,
+                            None => String::new(),
+                        }
+                    },
+                    async {
+                        match err_h.as_mut() {
+                            Some(h) => read_capped(h).await,
+                            None => String::new(),
+                        }
+                    }
+                );
+                (o, e)
+            };
+            let waited = tokio::time::timeout(
+                Duration::from_secs(row.timeout_secs.max(1) as u64),
+                async move { child.wait().await },
             )
+            .await;
+            let (o, e) = reader.await;
+            match waited {
+                // Hết trần thời gian: huỷ wait; kill_on_drop (Command đã bị
+                // drop khi child rời scope) kết thúc tiến trình.
+                Err(_) => (
+                    "timeout",
+                    None,
+                    o,
+                    format!("{e}vượt quá trần thời gian chạy, worker đã kết thúc tiến trình"),
+                ),
+                Ok(Err(e2)) => ("failed", None, o, format!("lỗi chờ tiến trình: {e2}")),
+                Ok(Ok(st)) => (
+                    if st.success() { "done" } else { "failed" },
+                    st.code(),
+                    o,
+                    e,
+                ),
+            }
         }
     };
     let dur_ms = started.elapsed().as_millis() as i64;

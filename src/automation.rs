@@ -182,20 +182,28 @@ impl RuleAction {
             }
             "email" => {
                 let to = text_of(raw, "to", 500)?;
+                // Chặn CR/LF từ đầu vào: địa chỉ nhúng xuống dòng sẽ chèn lệnh
+                // SMTP ở phiên gửi thư (dash_worker đã lọc lần nữa — hai lớp).
                 let bad = to
                     .split(',')
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .find(|s| !s.contains('@') || s.len() > 254);
+                    .find(|s| {
+                        !s.contains('@') || s.len() > 254 || s.contains('\r') || s.contains('\n')
+                    });
                 if bad.is_some() || to.trim().is_empty() {
                     return Err("địa chỉ email không hợp lệ".into());
+                }
+                let subject = text_of(raw, "subject", 120)?;
+                if subject.contains('\r') || subject.contains('\n') {
+                    return Err("tiêu đề thư không chứa được ký tự xuống dòng".into());
                 }
                 Self {
                     kind,
                     user_ids: vec![],
                     message: text_of(raw, "message", 2000)?,
                     to,
-                    subject: text_of(raw, "subject", 120)?,
+                    subject,
                     url: String::new(),
                     field: String::new(),
                     value: Value::Null,
@@ -686,6 +694,14 @@ async fn run_round(state: &AppState, client: &reqwest::Client) -> sqlx::Result<(
     .fetch_all(&state.pool)
     .await?;
 
+    // Mốc bắt đầu xử lý của cả lượt — cột started_at trước đây không bao giờ được ghi.
+    if !due.is_empty() {
+        let ids: Vec<Uuid> = due.iter().map(|r| r.id).collect();
+        let _ = sqlx::query("update automation_runs set started_at = now() where id = any($1)")
+            .bind(&ids)
+            .execute(&state.pool)
+            .await;
+    }
     for run in due {
         let rule: Option<RuleRow> = sqlx::query_as::<_, RuleRow>(
             "select id, user_id, name, table_id, trigger_event, conditions, actions,
@@ -1041,7 +1057,8 @@ async fn schedule_failure(
     error: &str,
 ) -> sqlx::Result<()> {
     let attempts = run.attempts + 1;
-    if (attempts as usize) < RETRY_SCHEDULE_SECS.len() {
+    // `<=`: lịch có 5 mức thì mức cuối (3600s) phải được dùng trước khi chết.
+    if (attempts as usize) <= RETRY_SCHEDULE_SECS.len() {
         let wait = RETRY_SCHEDULE_SECS[(attempts - 1) as usize];
         sqlx::query(
             "update automation_runs

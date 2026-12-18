@@ -78,7 +78,12 @@ fn valid_recipient(s: &str) -> bool {
 }
 
 /// Ghi audit rồi trả trang 403 cho các handler dashboard thiếu quyền.
-async fn deny_dash(state: &AppState, current: &CurrentUser, path: &str, required: &str) -> Response {
+async fn deny_dash(
+    state: &AppState,
+    current: &CurrentUser,
+    path: &str,
+    required: &str,
+) -> Response {
     let _ = audit(
         &state.pool,
         Some(current.user.id),
@@ -467,13 +472,16 @@ pub async fn dashboard_events(
     if !used {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
-    let (_conn, rx) = state.hub.join(
-        table_id,
-        table_id,
-        current.user.id,
-        &current.user.username,
-        &current.user.display_name,
-    );
+    let (_conn, rx) = state
+        .hub
+        .join(
+            table_id,
+            table_id,
+            current.user.id,
+            &current.user.username,
+            &current.user.display_name,
+        )
+        .expect("phòng chưa chật");
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|ev| {
             let sse = Event::default().event(ev.name).data(ev.data);
@@ -521,7 +529,13 @@ pub async fn create_dashboard_submit(
     RawForm(raw): RawForm,
 ) -> Result<Response, AppError> {
     if !can_edit(&current) {
-        return Ok(deny_dash(&state, &current, &format!("/app/bases/{base_id}/dashboards"), authz::RECORD_EDIT).await);
+        return Ok(deny_dash(
+            &state,
+            &current,
+            &format!("/app/bases/{base_id}/dashboards"),
+            authz::RECORD_EDIT,
+        )
+        .await);
     }
     let form = parse_multi_form(&raw);
     let name = form
@@ -613,9 +627,8 @@ pub async fn widget_save_submit(
     let table_id = form.table_id.unwrap_or_default();
     // Bộ lọc của widget đi qua đúng validator của G4: JSON hỏng hoặc op /
     // trường lạ đều bị đẩy về với err=widget thay vì thành SQL lỗi về sau.
-    let widget_err = || {
-        Redirect::to(&format!("/app/dashboards/{dashboard_id}?err=widget")).into_response()
-    };
+    let widget_err =
+        || Redirect::to(&format!("/app/dashboards/{dashboard_id}?err=widget")).into_response();
     let filters: Vec<data::FilterCond> = match form.filters_json.as_deref() {
         None | Some("") => vec![],
         Some(s) => match serde_json::from_str(s) {
@@ -716,7 +729,10 @@ pub async fn layout_save_submit(
         serde_json::from_str(&form.layout).unwrap_or_default();
     let mut layout = layout;
     layout.truncate(200);
-    if dashboards::load_dashboard(&state.pool, dashboard_id).await?.is_none() {
+    if dashboards::load_dashboard(&state.pool, dashboard_id)
+        .await?
+        .is_none()
+    {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
     dashboards::set_dash_prefs(

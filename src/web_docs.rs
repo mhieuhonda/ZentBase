@@ -960,25 +960,36 @@ pub async fn doc_events(
     if doc_access(&state, &current, id).await?.is_none() {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
-    let (_conn, rx) = state.hub.join_doc(
+    let Some((_conn, rx)) = state.hub.join_doc(
         id,
         current.user.id,
         &current.user.username,
         &current.user.display_name,
-    );
+    ) else {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            "tệp đang có quá nhiều người mở, thử lại sau",
+        )
+            .into_response());
+    };
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|ev| {
             let sse = Event::default().event(ev.name).data(ev.data);
             (Ok::<_, std::convert::Infallible>(sse), rx)
         })
     });
-    Ok(Sse::new(stream)
+    let mut res = Sse::new(stream)
         .keep_alive(
             KeepAlive::new()
                 .interval(std::time::Duration::from_secs(5))
                 .text("ping"),
         )
-        .into_response())
+        .into_response();
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
 }
 
 // ---------- ô xem khi đang gõ ----------

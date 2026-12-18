@@ -27,6 +27,12 @@ if [ "${1:-}" != "--yes" ] && [ "${3:-}" != "--yes" ]; then
     sleep 5
 fi
 
+# 0) Xác nhận dump đọc được TRƯỚC khi phá DB — pg_restore -l chỉ đọc mục lục
+# của tệp custom, nhanh và không đụng DB đích. Dump hỏng phải thoát trước
+# khi bất kỳ dữ liệu nào bị xoá.
+pg_restore --list "$DUMP" > /dev/null || { echo "Lỗi: dump $DUMP hỏng hoặc không đọc được — KHÔNG xoá DB." >&2; exit 1; }
+tar -tzf "$TARBALL" > /dev/null || { echo "Lỗi: kho tệp $TARBALL hỏng — KHÔNG xoá gì." >&2; exit 1; }
+
 T0=$(date +%s.%N)
 # 1) Xoá sạch DB và dựng lại rỗng.
 psql "$DB_ADMIN_URL" -c "drop database if exists $DB_NAME with (force)"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bài tập khôi phục G11 (chạy thật, đo thời gian): gieo dữ liệu → sao lưu →
 # xoá sạch môi trường → khôi phục → kiểm chứng từng phần.
-set -u
+set -euo pipefail
 export PATH=/tmp/pgclient/usr/lib/postgresql/18/bin:/tmp/pg18/bin:$PATH
 export LD_LIBRARY_PATH=/tmp/pglibpq/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 B=http://127.0.0.1:8080

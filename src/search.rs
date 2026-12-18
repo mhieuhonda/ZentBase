@@ -39,6 +39,13 @@ const TABLE_SCAN_LIMIT: i64 = 40;
 /// Số ký tự tối thiểu của từ khoá — tránh quét toàn hệ thống với một ký tự.
 const MIN_QUERY_CHARS: usize = 2;
 
+/// Thoát wildcard LIKE trong chuỗi tìm của người dùng: %/_ chỉ là ký tự thường.
+pub fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 /// Một kết quả tìm kiếm, thống nhất cho bốn loại tài nguyên.
 #[derive(Clone, serde::Serialize)]
 pub struct SearchHit {
@@ -130,7 +137,7 @@ async fn search_files(
     )
     .bind(can_manage_files)
     .bind(user_id)
-    .bind(format!("%{q}%"))
+    .bind(format!("%{}", escape_like(q)))
     .bind(q)
     .bind(SECTION_LIMIT)
     .fetch_all(pool)
@@ -166,7 +173,7 @@ async fn search_notes(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Searc
          limit $4",
     )
     .bind(user_id)
-    .bind(format!("%{q}%"))
+    .bind(format!("%{}", escape_like(q)))
     .bind(q)
     .bind(SECTION_LIMIT)
     .fetch_all(pool)
@@ -204,7 +211,7 @@ async fn search_events(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Sear
          limit $4",
     )
     .bind(user_id)
-    .bind(format!("%{q}%"))
+    .bind(format!("%{}", escape_like(q)))
     .bind(q)
     .bind(SECTION_LIMIT)
     .fetch_all(pool)
@@ -259,9 +266,18 @@ async fn search_records(
             continue;
         };
         // Cột nhãn = trường chính của bảng; thiếu thì dùng id (đúng quy ước grid).
+        // Trường JSONB (select / formula…) đọc qua data->>'key' — không có cột riêng.
         let label_col = schema
             .primary_field()
-            .map(|p| fields::column_name(&p.key))
+            .map(|p| match p.field_type.as_str() {
+                "auto_number" => "seq".to_owned(),
+                "created_time" => "created_at".to_owned(),
+                "modified_time" => "modified_at".to_owned(),
+                "created_by" => "created_by".to_owned(),
+                "modified_by" => "modified_by".to_owned(),
+                t if fields::ddl_for(&p.key, t).is_some() => fields::column_name(&p.key),
+                _ => format!("data->>'{}'", p.key),
+            })
             .unwrap_or_else(|| "id::text".into());
         let sql = format!(
             "select id, modified_at, coalesce(({label_col})::text, '') as label
@@ -272,7 +288,7 @@ async fn search_records(
             schema.table.physical_name,
         );
         let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
-            .bind(format!("%{q}%"))
+            .bind(format!("%{}", escape_like(q)))
             .bind(5) // mỗi bảng chỉ gợi ý vài dòng, ưu tiên bảng cập nhật gần nhất
             .fetch_all(pool)
             .await?;

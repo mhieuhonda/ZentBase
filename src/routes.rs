@@ -409,7 +409,13 @@ pub fn router(state: AppState) -> Router {
         )
         // G5 — trang web kho tệp + link chia sẻ công khai.
         .route("/app/files", get(web_files::files_page))
-        .route("/app/files/upload", post(web_files::upload_submit))
+        .route(
+            "/app/files/upload",
+            post(web_files::upload_submit)
+                // Trần khớp web_files::MAX: vướng 2MB mặc định của axum thì
+                // upload lớn luôn 413 dù code chấp nhận đến 256MB.
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
         .route("/app/files/{id}", get(web_files::file_preview_page))
         .route("/app/files/{id}/raw", get(api_files::raw_file))
         .route("/app/files/{id}/thumbnail", get(api_files::thumbnail))
@@ -783,6 +789,20 @@ async fn rate_limit_tier(
     let identity = auth::bearer_token(req.headers())
         .or_else(|| auth::cookie_token(req.headers(), auth::SESSION_COOKIE));
     let window = Duration::from_secs(60);
+    // Link chia sẻ công khai (/f/...) là mặt phẳng brute-force: đo mật khẩu
+    // share không qua đăng nhập nên cần trần riêng, chặt hơn API.
+    if path.starts_with("/f/") {
+        const SHARE_PER_MIN: usize = 30;
+        if let Some(ip) = ip {
+            if !state
+                .rate_limiter
+                .check(&ratelimit::action_key(ip, "share"), SHARE_PER_MIN, window)
+            {
+                return too_many_requests(&path);
+            }
+        }
+        return next.run(req).await;
+    }
     let (action, per_min) = if path.starts_with("/api/") || path.starts_with("/fed/") {
         ("api", state.config.rate_api_per_min as usize)
     } else if path.starts_with("/app/") && is_unsafe {

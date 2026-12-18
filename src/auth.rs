@@ -70,6 +70,29 @@ pub fn token_hash(token: &str) -> String {
     hex_encode(&Sha256::digest(token.as_bytes()))
 }
 
+/// So sánh hai chuỗi bí mật trong thời gian hằng số (chống timing attack).
+/// Trả false khi độ dài khác nhau sau khi vẫn quét hết — không rò sớm.
+pub fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        // Vẫn duyệt để thời gian không phụ thuộc vị trí khác biệt đầu tiên.
+        let n = a.len().max(b.len());
+        let mut diff: u8 = 1;
+        for i in 0..n {
+            let x = a.get(i).copied().unwrap_or(0);
+            let y = b.get(i).copied().unwrap_or(0);
+            diff |= x ^ y;
+        }
+        diff == 0 && a.len() == b.len()
+    } else {
+        let mut diff: u8 = 0;
+        for i in 0..a.len() {
+            diff |= a[i] ^ b[i];
+        }
+        diff == 0
+    }
+}
+
 // ---------- cookie ----------
 
 pub fn session_cookie(token: &str, config: &Config) -> String {

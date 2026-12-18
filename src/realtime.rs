@@ -124,7 +124,8 @@ fn presence_event(room: &Room) -> HubEvent {
 
 impl Hub {
     /// Một trình duyệt mở view: đăng ký peer, gửi hello cho nó và báo presence
-    /// cho những người còn lại. Trả receiver để nối vào luồng SSE.
+    /// cho những người còn lại. Trả receiver để nối vào luồng SSE; None khi
+    /// phòng đã chật (cap chống một user mở hàng trăm tab làm kiệt kênh).
     pub fn join(
         &self,
         view_id: Uuid,
@@ -132,7 +133,7 @@ impl Hub {
         user_id: Uuid,
         username: &str,
         display_name: &str,
-    ) -> (u64, mpsc::Receiver<HubEvent>) {
+    ) -> Option<(u64, mpsc::Receiver<HubEvent>)> {
         self.join_room(
             view_id,
             Scope::View(table_id),
@@ -150,7 +151,7 @@ impl Hub {
         user_id: Uuid,
         username: &str,
         display_name: &str,
-    ) -> (u64, mpsc::Receiver<HubEvent>) {
+    ) -> Option<(u64, mpsc::Receiver<HubEvent>)> {
         self.join_room(room_id, Scope::Chat, user_id, username, display_name)
     }
 
@@ -162,7 +163,7 @@ impl Hub {
         user_id: Uuid,
         username: &str,
         display_name: &str,
-    ) -> (u64, mpsc::Receiver<HubEvent>) {
+    ) -> Option<(u64, mpsc::Receiver<HubEvent>)> {
         self.join_room(file_id, Scope::Doc, user_id, username, display_name)
     }
 
@@ -199,6 +200,7 @@ impl Hub {
     }
 
     /// Chung cho view (G7) và phòng chat (G14): key là view_id / room_id.
+    /// None khi phòng đạt trần peer — client SSE thấy lỗi và thử lại sau.
     fn join_room(
         &self,
         key: Uuid,
@@ -206,7 +208,8 @@ impl Hub {
         user_id: Uuid,
         username: &str,
         display_name: &str,
-    ) -> (u64, mpsc::Receiver<HubEvent>) {
+    ) -> Option<(u64, mpsc::Receiver<HubEvent>)> {
+        const MAX_PEERS_PER_ROOM: usize = 64;
         let (tx, rx) = mpsc::channel(PEER_CHANNEL);
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let peer = Peer {
@@ -225,6 +228,9 @@ impl Hub {
                 peers: HashMap::new(),
             });
             room.scope = scope;
+            if room.peers.len() >= MAX_PEERS_PER_ROOM {
+                return None;
+            }
             room.peers.insert(conn, peer);
             // Hello cho người mới: id kết nối, chính mình, và presence hiện tại.
             let hello = HubEvent {
@@ -244,7 +250,7 @@ impl Hub {
         };
         // Hello đứng trước sự kiện presence vừa broadcast (dung tích kênh đủ).
         let _ = tx.try_send(hello);
-        (conn, rx)
+        Some((conn, rx))
     }
 
     /// Đánh dấu peer bắt đầu / ngừng sửa một bản ghi (khóa mềm) rồi báo presence.
@@ -523,13 +529,19 @@ mod tests {
     fn hello_rồi_presence_khi_người_thứ_hai_vào() {
         let hub = Hub::default();
         let (uid, uname, dname) = user(1);
-        let (_, mut rx1) = hub.join(Uuid::new_v4(), Uuid::new_v4(), uid, &uname, &dname);
+        let (_, mut rx1) = hub
+            .join(Uuid::new_v4(), Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
         let events1 = drain(&mut rx1);
         assert!(events1.iter().any(|e| e.name == "hello"));
 
         let view = Uuid::new_v4();
-        let (_, mut rx2) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
-        let (_, mut rx1b) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        let (_, mut rx2) = hub
+            .join(view, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
+        let (_, mut rx1b) = hub
+            .join(view, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
         let events2 = drain(&mut rx2);
         // Người vào sau cùng nhận hello, người trước nhận presence báo người mới.
         assert!(events2.iter().any(|e| e.name == "hello"));
@@ -544,9 +556,15 @@ mod tests {
         let view_a = Uuid::new_v4();
         let view_b = Uuid::new_v4();
         let view_khac = Uuid::new_v4();
-        let (_, mut rxa) = hub.join(view_a, table, uid, &uname, &dname);
-        let (_, mut rxb) = hub.join(view_b, table, uid, &uname, &dname);
-        let (_, mut rxk) = hub.join(view_khac, Uuid::new_v4(), uid, &uname, &dname);
+        let (_, mut rxa) = hub
+            .join(view_a, table, uid, &uname, &dname)
+            .expect("phòng chưa chật");
+        let (_, mut rxb) = hub
+            .join(view_b, table, uid, &uname, &dname)
+            .expect("phòng chưa chật");
+        let (_, mut rxk) = hub
+            .join(view_khac, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
         drain(&mut rxa);
         drain(&mut rxb);
         drain(&mut rxk);
@@ -567,7 +585,9 @@ mod tests {
         let hub = Hub::default();
         let (uid, uname, dname) = user(1);
         let view = Uuid::new_v4();
-        let (conn, mut rx) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        let (conn, mut rx) = hub
+            .join(view, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
         drain(&mut rx);
 
         let rec = Uuid::new_v4();
@@ -588,8 +608,12 @@ mod tests {
         let hub = Hub::default();
         let (uid, uname, dname) = user(1);
         let view = Uuid::new_v4();
-        let (_, mut rx1) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
-        let (conn2, rx2) = hub.join(view, Uuid::new_v4(), uid, &uname, &dname);
+        let (_, mut rx1) = hub
+            .join(view, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
+        let (conn2, rx2) = hub
+            .join(view, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
         drop(rx2); // đóng tab của peer 2
         hub.sweep();
 
@@ -606,7 +630,9 @@ mod tests {
         let hub = Hub::default();
         let (uid, uname, dname) = user(1);
         let room = Uuid::new_v4();
-        let (_, mut rx) = hub.join_chat(room, uid, &uname, &dname);
+        let (_, mut rx) = hub
+            .join_chat(room, uid, &uname, &dname)
+            .expect("phòng chưa chật");
         assert!(drain(&mut rx).iter().any(|e| e.name == "hello"));
 
         let msg = Uuid::new_v4();
@@ -627,8 +653,12 @@ mod tests {
         let view = Uuid::new_v4();
         let chat = Uuid::new_v4();
         // Cùng người mở cả view và phòng chat — hai room tách biệt.
-        let (_, mut rxv) = hub.join(view, table, uid, &uname, &dname);
-        let (_, mut rxc) = hub.join_chat(chat, uid, &uname, &dname);
+        let (_, mut rxv) = hub
+            .join(view, table, uid, &uname, &dname)
+            .expect("phòng chưa chật");
+        let (_, mut rxc) = hub
+            .join_chat(chat, uid, &uname, &dname)
+            .expect("phòng chưa chật");
         drain(&mut rxv);
         drain(&mut rxc);
 
@@ -651,7 +681,9 @@ mod tests {
         let hub = Hub::default();
         let (uid, uname, dname) = user(1);
         let room = Uuid::new_v4();
-        let (conn, mut rx) = hub.join_chat(room, uid, &uname, &dname);
+        let (conn, mut rx) = hub
+            .join_chat(room, uid, &uname, &dname)
+            .expect("phòng chưa chật");
         drain(&mut rx);
 
         assert!(hub.set_typing(room, conn, uid, true).is_some());
@@ -682,7 +714,9 @@ mod tests {
         let hub = Hub::default();
         let (uid, uname, dname) = user(1);
         let file = Uuid::new_v4();
-        let (conn, mut rx) = hub.join_doc(file, uid, &uname, &dname);
+        let (conn, mut rx) = hub
+            .join_doc(file, uid, &uname, &dname)
+            .expect("phòng chưa chật");
         let hello = drain(&mut rx)
             .into_iter()
             .find(|e| e.name == "hello")
@@ -713,7 +747,9 @@ mod tests {
         // Sự kiện doc đến room doc, không chảy sang view khác (dùng uuid
         // khác — cùng key sẽ đè room trong map, như mọi room của hub).
         let view_khac = Uuid::new_v4();
-        let (_, mut rxv) = hub.join(view_khac, Uuid::new_v4(), uid, &uname, &dname);
+        let (_, mut rxv) = hub
+            .join(view_khac, Uuid::new_v4(), uid, &uname, &dname)
+            .expect("phòng chưa chật");
         drain(&mut rxv);
         hub.publish_doc(
             file,

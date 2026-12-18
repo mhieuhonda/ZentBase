@@ -80,8 +80,9 @@ pub fn csv_safe(s: &str) -> String {
     let t = s.trim_start_matches([' ', '\t', '\r', '\n']);
     let dangerous = match t.as_bytes().first() {
         Some(b'=') | Some(b'@') => true,
-        Some(b'+') | Some(b'-') => t.trim_start_matches(['+', '-']).is_empty()
-            || t.parse::<f64>().is_err(),
+        Some(b'+') | Some(b'-') => {
+            t.trim_start_matches(['+', '-']).is_empty() || t.parse::<f64>().is_err()
+        }
         _ => false,
     };
     if dangerous {
@@ -123,7 +124,10 @@ mod tests {
     #[test]
     fn safe_back_chi_nhan_duong_dan_noi_bo() {
         use super::safe_back;
-        assert_eq!(safe_back("/app/files?folder=1", "/app"), "/app/files?folder=1");
+        assert_eq!(
+            safe_back("/app/files?folder=1", "/app"),
+            "/app/files?folder=1"
+        );
         assert_eq!(safe_back("", "/app"), "/app");
         assert_eq!(safe_back("https://evil.example/", "/app"), "/app");
         assert_eq!(safe_back("//evil.example/", "/app"), "/app");
@@ -135,9 +139,15 @@ mod tests {
     #[test]
     fn csv_safe_vo_hieu_cong_thuc() {
         use super::csv_safe;
-        assert_eq!(csv_safe("=HYPERLINK(\"http://x\")"), "'=HYPERLINK(\"http://x\")");
+        assert_eq!(
+            csv_safe("=HYPERLINK(\"http://x\")"),
+            "'=HYPERLINK(\"http://x\")"
+        );
         assert_eq!(csv_safe("@SUM(1)"), "'@SUM(1)");
-        assert_eq!(csv_safe("-2+3+cmd|' /C calc'!A0"), "'-2+3+cmd|' /C calc'!A0");
+        assert_eq!(
+            csv_safe("-2+3+cmd|' /C calc'!A0"),
+            "'-2+3+cmd|' /C calc'!A0"
+        );
         assert_eq!(csv_safe("  =1+1"), "'  =1+1");
         assert_eq!(csv_safe("-12.5"), "-12.5");
         assert_eq!(csv_safe("+5"), "+5");

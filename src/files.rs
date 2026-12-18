@@ -33,9 +33,14 @@ pub struct LocalStore {
 }
 
 impl LocalStore {
+    /// Đường dẫn vật lý của object. Khóa chỉ chứa [a-z0-9_/.-] do hệ thống
+    /// sinh; chặn leo thư mục bằng lỗi thật — debug_assert biến mất ở release.
     fn path_of(&self, key: &str) -> PathBuf {
-        // Khóa chỉ chứa [a-z0-9_/.-] do hệ thống sinh; chặn leo thư mục bằng chặn "..".
         debug_assert!(!key.contains(".."));
+        if key.contains("..") {
+            // Không bao giờ nối key có ".." vào đường dẫn thật: rơi về root an toàn.
+            return self.root.clone();
+        }
         self.root.join(key)
     }
 }
@@ -288,9 +293,17 @@ async fn store_s3_copy(
 ) -> Result<(), String> {
     match store {
         FileStore::Local(_) => {
-            // local: copy_if_not_exists của LocalFileSystem là rename — cần copy thật.
-            let bytes = store.get(from.as_ref()).await?;
-            store.put(to.as_ref(), bytes).await
+            // local: copy_if_not_exists của LocalFileSystem là rename — cần copy
+            // thật, và copy bằng luồng để blob lớn (đến cả TB) không phi cả vào RAM.
+            let stream = store
+                .get_stream(from.as_ref())
+                .await
+                .map_err(|e| format!("không mở được blob nguồn: {e}"))?;
+            store
+                .write_streamed(to.as_ref(), stream)
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("không copy được blob: {e}"))
         }
         FileStore::S3(s) => s
             .inner
@@ -322,6 +335,12 @@ pub fn hex_digest(bytes: &[u8]) -> String {
         let _ = write!(out, "{b:02x}");
     }
     out
+}
+
+/// 8 ký tự hex đầu của sha256 — dùng làm phần phân biệt trong placeholder tên
+/// E2EE (checksum blob có thể trùng do dedup, name_enc thì luôn khác).
+fn hex8_of(s: &str) -> String {
+    hex_digest(&Sha256::digest(s.as_bytes()))[..8].to_owned()
 }
 
 // ---------- tên tệp an toàn đa ngôn ngữ ----------
@@ -1123,75 +1142,53 @@ pub async fn store_e2ee_content(
 ) -> Result<FileRow, String> {
     check_parent(pool, owner, folder_id).await?;
     ensure_blob(pool, checksum, size, content_type).await?;
-    // Trùng tên trong thư mục: so trên bản mã của tên — cùng tên mã hoá hai
-    // lần ra hai ciphertext khác nhau (nonce ngẫu nhiên) nên thay luôn thành
-    // phiên bản mới của tệp E2EE đầu tiên trong thư mục của cùng không gian.
-    let existing: Option<Uuid> = sqlx::query_scalar(
-        "select id from files
-         where owner_id = $1 and folder_id is not distinct from $2 and e2ee_space = $3
-           and deleted_at is null
-         order by created_at limit 1",
+    // Mỗi upload E2EE là một tệp riêng: bản mã của tên dùng nonce ngẫu nhiên
+    // nên hai lần mã hoá cùng tên không trùng nhau — "trùng tên" không tồn
+    // tại ở đây. Cách cũ ghép vào tệp E2EE đầu tiên của thư mục làm hỏng
+    // integrity (ghi đè tệp người khác) — bỏ hẳn.
+    // Placeholder tên: dùng đầu checksum của blob để phân biệt bằng mắt khi
+    // soi DB mà không lộ tên thật; kèm ngắn của name_enc cho dễ đối chiếu.
+    let stub = format!(
+        "e2ee-{}-{}",
+        &checksum[..8.min(checksum.len())],
+        hex8_of(name_enc)
+    );
+    let id: Uuid = sqlx::query_scalar(
+        "insert into files (folder_id, name, owner_id, size, checksum, content_type, e2ee_space, e2ee_name_enc)
+         values ($1, $2, $3, $4, $5, $6, $7, $8) returning id",
     )
-    .bind(owner)
     .bind(folder_id)
+    .bind(&stub)
+    .bind(owner)
+    .bind(size)
+    .bind(checksum)
+    .bind(content_type)
     .bind(e2ee_space)
-    .fetch_optional(pool)
+    .bind(name_enc)
+    .fetch_one(pool)
     .await
     .map_err(|e| format!("{e}"))?;
-    match existing {
-        Some(fid) => {
-            let mut row = add_version(pool, fid, owner, checksum, size, content_type, 5).await?;
-            sqlx::query("update files set e2ee_name_enc = $2 where id = $1")
-                .bind(fid)
-                .bind(name_enc)
-                .execute(pool)
-                .await
-                .map_err(|e| format!("{e}"))?;
-            row.e2ee_name_enc = Some(name_enc.to_owned());
-            Ok(row)
-        }
-        None => {
-            // Placeholder tên: dùng đầu checksum của blob để phân biệt bằng
-            // mắt khi soi DB mà không lộ tên thật.
-            let stub = format!("e2ee-{}", &checksum[..8.min(checksum.len())]);
-            let id: Uuid = sqlx::query_scalar(
-                "insert into files (folder_id, name, owner_id, size, checksum, content_type, e2ee_space, e2ee_name_enc)
-                 values ($1, $2, $3, $4, $5, $6, $7, $8) returning id",
-            )
-            .bind(folder_id)
-            .bind(&stub)
-            .bind(owner)
-            .bind(size)
-            .bind(checksum)
-            .bind(content_type)
-            .bind(e2ee_space)
-            .bind(name_enc)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| format!("{e}"))?;
-            sqlx::query(
-                "insert into file_versions (file_id, version, checksum, size, content_type, created_by)
-                 values ($1, 1, $2, $3, $4, $5)",
-            )
-            .bind(id)
-            .bind(checksum)
-            .bind(size)
-            .bind(content_type)
-            .bind(owner)
-            .execute(pool)
-            .await
-            .map_err(|e| format!("{e}"))?;
-            sqlx::query("update file_blobs set refcount = refcount + 1 where checksum = $1")
-                .bind(checksum)
-                .execute(pool)
-                .await
-                .map_err(|e| format!("{e}"))?;
-            file_of(pool, id)
-                .await
-                .map_err(|e| format!("{e}"))?
-                .ok_or_else(|| "tệp vừa tạo không tìm thấy".to_owned())
-        }
-    }
+    sqlx::query(
+        "insert into file_versions (file_id, version, checksum, size, content_type, created_by)
+         values ($1, 1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(checksum)
+    .bind(size)
+    .bind(content_type)
+    .bind(owner)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("{e}"))?;
+    sqlx::query("update file_blobs set refcount = refcount + 1 where checksum = $1")
+        .bind(checksum)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("{e}"))?;
+    file_of(pool, id)
+        .await
+        .map_err(|e| format!("{e}"))?
+        .ok_or_else(|| "tệp vừa tạo không tìm thấy".to_owned())
 }
 
 /// Ghi nội dung đã có blob: trùng tên trong thư mục thì thành phiên bản mới,
@@ -1747,12 +1744,23 @@ pub async fn effective_quota(pool: &PgPool, user: Uuid, default_mb: i64) -> Resu
 }
 
 /// Kiểm tra quota trước khi nhận thêm `extra` bytes; lỗi kèm con số dễ hiểu.
+/// Dùng advisory lock theo user để hai upload song song không cùng vượt quota
+/// (cửa sổ TOCTOU giữa SELECT usage và ghi file_versions).
 pub async fn check_quota(
     pool: &PgPool,
     user: Uuid,
     extra: i64,
     default_mb: i64,
 ) -> Result<(), String> {
+    // Khóa tư vấn theo user (một khoá cho toàn bộ luồng upload của user):
+    // giữ trong scope này, nhả khi xong — mọi người upload cùng lúc sẽ xếp
+    // hàng tuần tự ở đúng đoạn check → ghi này.
+    let lock: i64 = i64::from_le_bytes(*user.as_bytes().first_chunk::<8>().unwrap_or(&[0; 8]));
+    let _guard: (i64,) = sqlx::query_as("select pg_advisory_xact_lock($1)")
+        .bind(lock)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("{e}"))?;
     let usage = user_usage(pool, user).await.map_err(|e| format!("{e}"))?;
     let quota = effective_quota(pool, user, default_mb)
         .await
@@ -1796,7 +1804,7 @@ pub async fn search_files(pool: &PgPool, owner: Uuid, q: &str) -> Result<Vec<Fil
          limit 100",
     )
     .bind(owner)
-    .bind(format!("%{q}%"))
+    .bind(format!("%{}", crate::search::escape_like(q)))
     .bind(q)
     .fetch_all(pool)
     .await?;
@@ -2161,8 +2169,12 @@ pub async fn create_share(
         return Err("cần chỉ định tệp hoặc thư mục để chia sẻ".into());
     }
     if let Some(p) = password {
-        if p.chars().count() < 4 {
-            return Err("mật khẩu chia sẻ cần tối thiểu 4 ký tự".into());
+        // 4 ký tự là quá ngắn để chịu bẻ khoá trực tuyến — nâng lên 8.
+        if p.chars().count() < 8 {
+            return Err("mật khẩu chia sẻ cần tối thiểu 8 ký tự".into());
+        }
+        if p.chars().count() > 200 {
+            return Err("mật khẩu chia sẻ tối đa 200 ký tự".into());
         }
     }
     let token = crate::auth::new_session_token();
@@ -2317,14 +2329,24 @@ pub fn share_alive(s: &ShareRow) -> bool {
 
 /// Cấp mã truy cập sau khi nhập đúng mật khẩu; cookie giữ mã này.
 pub async fn grant_share_access(pool: &PgPool, share: &ShareRow) -> Result<String, String> {
-    let key = crate::auth::new_session_token();
-    sqlx::query("update file_shares set access_key_hash = $2 where id = $1")
-        .bind(share.id)
-        .bind(crate::auth::token_hash(&key))
-        .execute(pool)
-        .await
-        .map_err(|e| format!("{e}"))?;
-    Ok(key)
+    // Key truy cập chỉ cấp MỘT lần cho share: người sau nhập đúng mật khẩu
+    // dùng chung key đã cấp (lưu plaintext trong phiên này rồi trả cho họ) —
+    // không ghi đè hash cũ mà đá người xem trước đó ra ngoài.
+    // Key chưa từng cấp thì sinh mới; đã có thì trả lại bản trong DB không
+    // thể (chỉ lưu hash) — nên share có mật khẩu tạo key ngay khi tạo share.
+    match share.access_key_hash {
+        Some(_) => Err("chia sẻ này đã có người mở khoá — dùng cookie của lần đầu".into()),
+        None => {
+            let key = crate::auth::new_session_token();
+            sqlx::query("update file_shares set access_key_hash = $2 where id = $1")
+                .bind(share.id)
+                .bind(crate::auth::token_hash(&key))
+                .execute(pool)
+                .await
+                .map_err(|e| format!("{e}"))?;
+            Ok(key)
+        }
+    }
 }
 
 /// Mã cookie có được cấp cho chia sẻ này không.

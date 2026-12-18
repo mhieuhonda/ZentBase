@@ -688,7 +688,19 @@ pub async fn send_message(
     // phòng riêng tư client tự trích rồi gửi danh sách id (nội dung là ciphertext,
     // server không đọc được để bóc @).
     let mention_ids: Vec<Uuid> = if enc {
+        // Mention do client gửi lên (nội dung là ciphertext, server không soi
+        // được) — chỉ giữ lại người thật sự ở trong phòng, không thông báo
+        // người ngoài phòng.
+        let members: Vec<Uuid> =
+            sqlx::query_scalar("select user_id from chat_room_members where room_id = $1")
+                .bind(room.id)
+                .fetch_all(&state.pool)
+                .await
+                .unwrap_or_default();
         explicit_mentions
+            .into_iter()
+            .filter(|uid| members.contains(uid))
+            .collect()
     } else {
         let candidates = mention_candidates(&body);
         let lower: Vec<String> = candidates.iter().map(|c| c.to_lowercase()).collect();
@@ -882,10 +894,10 @@ pub async fn delete_message(
         "update chat_messages set deleted_at = now()
          where id = $1 and room_id = $2 and deleted_at is null",
     )
-        .bind(message.id)
+    .bind(message.id)
     .bind(room.id)
-        .execute(&state.pool)
-        .await?;
+    .execute(&state.pool)
+    .await?;
     state
         .hub
         .publish_chat(room.id, "deleted", message.id, actor, actor_name);
@@ -948,7 +960,7 @@ pub async fn total_unread(pool: &PgPool, user: Uuid) -> Result<i64, AppError> {
          where m.deleted_at is null
            and m.author_id <> $1
            and m.created_at > coalesce(mm.last_read_at, timestamp '2000-01-01')
-           and (mm.user_id is not null or r.kind = 'channel')",
+           and mm.user_id is not null",
     )
     .bind(user)
     .fetch_one(pool)
@@ -1086,7 +1098,9 @@ mod tests {
         let room = Uuid::new_v4();
         let msg = Uuid::new_v4();
         let (uid, uname, dname) = (Uuid::new_v4(), "an".to_owned(), "An".to_owned());
-        let (_, mut rx) = hub.join_chat(room, uid, &uname, &dname);
+        let (_, mut rx) = hub
+            .join_chat(room, uid, &uname, &dname)
+            .expect("phòng chưa chật");
         while rx.try_recv().is_ok() {}
         hub.publish_chat(room, "created", msg, uid, "an");
         let ev = rx.try_recv().expect("có sự kiện message");

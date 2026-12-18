@@ -412,9 +412,9 @@ pub fn compose_pdf(name: &str, charts: &[ChartSpec]) -> Vec<u8> {
     objs.push(cs);
 
     let mut pdf = b"%PDF-1.4\n".to_vec();
-    let mut offsets = vec![];
+    let mut byte_pos = vec![];
     for (i, o) in objs.iter().enumerate() {
-        offsets.push(pdf.len());
+        byte_pos.push(pdf.len());
         pdf.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
         pdf.extend_from_slice(o);
         pdf.extend_from_slice(b"\nendobj\n");
@@ -423,8 +423,8 @@ pub fn compose_pdf(name: &str, charts: &[ChartSpec]) -> Vec<u8> {
     pdf.extend_from_slice(b"xref\n0 ");
     pdf.extend_from_slice(format!("{}\n", objs.len() + 1).as_bytes());
     pdf.extend_from_slice(b"0000000000 65535 f \n");
-    for off in offsets {
-        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    for pos in byte_pos {
+        pdf.extend_from_slice(format!("{pos:010} 00000 n \n").as_bytes());
     }
     pdf.extend_from_slice(
         format!(
