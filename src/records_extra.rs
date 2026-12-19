@@ -85,8 +85,14 @@ pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Resu
     // G18: bản ghi của bảng mirror federation chỉ đọc — không xoá vĩnh viễn.
     crate::federation::ensure_table_writable(pool, schema.table.id).await?;
     let physical = &schema.table.physical_name;
+    // V2-10: xoá VẬT LÝ không bao giờ lan tới mirror (delta chỉ bắt dòng
+    // tồn tại). Đổi thành xoá mềm hai tầng: purged_at + modified_at mới —
+    // đồng bộ federation thấy bản ghi chuyển "purged" và gỡ khỏi mirror;
+    // grid / thùng rác vẫn ẩn vì mọi truy vấn lọc deleted_at is null.
     let result = sqlx::query(AssertSqlSafe(format!(
-        "delete from {physical} where id = $1::uuid and deleted_at is not null"
+        "update {physical}
+         set purged_at = now(), modified_at = now()
+         where id = $1::uuid and deleted_at is not null and purged_at is null"
     )))
     .bind(id)
     .execute(pool)

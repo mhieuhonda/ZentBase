@@ -41,12 +41,14 @@ async fn aggregate_round(state: &AppState) -> anyhow::Result<()> {
     .await?;
     for (widget_id, base_id, config) in widgets {
         // Base E2EE: server không bao giờ tổng hợp nội dung riêng tư.
-        if crate::e2ee::space_of(&state.pool, "base", base_id)
-            .await
-            .map_err(|e| anyhow::anyhow!(e))?
-            .is_some()
-        {
-            continue;
+        // V2-23: lỗi tra cứu E2EE của một widget không hủy mẻ tổng hợp.
+        match crate::e2ee::space_of(&state.pool, "base", base_id).await {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(%e, "tra E2EE widget {widget_id} lỗi");
+                continue;
+            }
         }
         let wc = dashboards::WidgetConfig::parse(&config);
         let Some(tid) = wc.table_id else { continue };
@@ -57,9 +59,13 @@ async fn aggregate_round(state: &AppState) -> anyhow::Result<()> {
         if live < dashboards::LARGE_TABLE {
             continue;
         }
-        let row = dashboards::load_widget(&state.pool, widget_id)
-            .await
-            .map_err(|e| anyhow!(e))?;
+        let row = match dashboards::load_widget(&state.pool, widget_id).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(%e, "nạp widget {widget_id} lỗi");
+                continue;
+            }
+        };
         let Some(w) = row else { continue };
         match dashboards::compute_widget(&state.pool, &w).await {
             Ok(wd) => {
@@ -87,11 +93,31 @@ async fn report_round(state: &AppState) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow!(e))?;
     for r in due {
-        let charts = build_charts(state, r.dashboard_id).await?;
-        let dash_name: String = sqlx::query_scalar("select name from dashboards where id = $1")
-            .bind(r.dashboard_id)
-            .fetch_one(&state.pool)
-            .await?;
+        // V2-23: lỗi build của một dashboard không được hủy cả mẻ — trước đây
+        // `?` thoát vòng đầu tiên, các báo cáo sau không gửi, và lỗi build lặp
+        // mỗi 20 giây không backoff (mark_report chỉ gọi sau SMTP).
+        let charts = match build_charts(state, r.dashboard_id).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(report = %r.id, %e, "build biểu đồ báo cáo lỗi");
+                // Ghi lỗi + mốc thử lại: vòng sau chừa ra theo lịch báo cáo.
+                mark_report(state, r.id, false, &format!("{e:#}")).await;
+                continue;
+            }
+        };
+        let dash_name: String =
+            match sqlx::query_scalar::<_, String>("select name from dashboards where id = $1")
+                .bind(r.dashboard_id)
+                .fetch_optional(&state.pool)
+                .await
+            {
+                Ok(Some(n)) => n,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(report = %r.id, %e, "đọc tên dashboard lỗi");
+                    continue;
+                }
+            };
         let png = dashboards_export::compose_png(&dash_name, &charts);
         let subject = format!("Báo cáo ZentBase — {dash_name}");
         let recipients: Vec<String> = r

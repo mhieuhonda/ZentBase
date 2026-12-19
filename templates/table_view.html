@@ -11,7 +11,7 @@
         {% if trashed %}
         <a class="btn-ghost" href="/app/tables/{{ table_id }}">{{ "Bản ghi đang sống"|tr }}</a>
         {% else %}
-        <a class="btn-ghost" href="/app/tables/{{ table_id }}?trashed=1">Thùng rác ({{ trashed_count }})</a>
+        <a class="btn-ghost" href="/app/tables/{{ table_id }}?trashed=1">{{ "Thùng rác"|tr }} ({{ trashed_count }})</a>
         {% endif %}
     </p>
 </div>
@@ -62,9 +62,9 @@
 {% endif %}
 
 <section class="card pad">
-    <h2>{% if trashed %}Thùng rác{% else %}Bản ghi{% endif %}</h2>
+    <h2>{% if trashed %}{{ "Thùng rác"|tr }}{% else %}{{ "Bản ghi"|tr }}{% endif %}</h2>
     {% if records.is_empty() %}
-    <p class="muted">{% if trashed %}Thùng rác trống.{% else %}Chưa có bản ghi nào.{% endif %}</p>
+    <p class="muted">{% if trashed %}{{ "Thùng rác trống."|tr }}{% else %}{{ "Chưa có bản ghi nào."|tr }}{% endif %}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">

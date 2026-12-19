@@ -93,6 +93,16 @@
         return el ? el.value : "";
     }
 
+    // Nút "Xác nhận" thiết bị đang chờ (V2-13): gọi từ thiết bị đã xác nhận.
+    document.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-verify-device]");
+        if (!btn) { return; }
+        ev.preventDefault();
+        api("POST", "/api/v1/e2ee/devices/" + btn.getAttribute("data-verify-device") + "/verify")
+            .then(function () { window.location.reload(); })
+            .catch(function (e) { alert((e && e.message) || "không xác nhận được thiết bị"); });
+    });
+
     // Sinh DEK AES-GCM 256 ngẫu nhiên.
     function newDek() { return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]); }
     // Bọc DEK bằng khoá công khai thiết bị (RSA-OAEP).
@@ -103,7 +113,29 @@
         return b64(ct);
     }
 
+    // V2-13: thêm thiết bị thứ hai từ chính trang /app/keys — sinh cặp khoá
+    // tại đây (thiết bị mới), đăng ký ở trạng thái chờ xác nhận.
     document.addEventListener("alpine:init", function () {
+        window.Alpine.data("zbE2eeAdd", function () {
+            return {
+                busy: false, error: "",
+                add: async function () {
+                    var self = this; this.busy = true; this.error = "";
+                    try {
+                        var g = await generatePair();
+                        await api("POST", "/api/v1/e2ee/devices", {
+                            label: "Thiết bị " + new Date().toLocaleDateString(),
+                            public_jwk: g.jwk
+                        });
+                        await idbSet(KEY_ID, { private: g.pair.privateKey, public: g.jwk });
+                        window.location.reload();
+                    } catch (e) {
+                        this.error = (e && e.message) || "không đăng ký được thiết bị";
+                    }
+                    this.busy = false;
+                }
+            };
+        });
         window.Alpine.data("zbE2ee", function () {
             return {
                 busy: false, backupReady: false, error: "", label: "",

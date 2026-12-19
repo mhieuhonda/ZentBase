@@ -270,7 +270,7 @@ pub fn compute_formula(
 
 // ---------- lookup và rollup ----------
 
-#[allow(dead_code)] // lookup/rollup sẽ được nối vào pipeline tính lại ở G3 UI (grid).
+#[allow(dead_code)] // bản tra trong bộ nhớ cho client / test; server dùng đường SQL trực tiếp.
 pub fn compute_lookup(
     link_values: &[Value],
     target_field: &str,
@@ -285,7 +285,6 @@ pub fn compute_lookup(
     Value::Array(out)
 }
 
-#[allow(dead_code)] // xem ghi chú trên compute_lookup.
 pub fn rollup_aggregate(agg: &str, values: &[f64]) -> Result<Value, String> {
     let non_empty = !values.is_empty();
     match agg {
@@ -328,7 +327,7 @@ fn number_value(f: f64) -> Value {
     }
 }
 
-#[allow(dead_code)] // xem ghi chú trên compute_lookup.
+#[allow(dead_code)] // soạn sẵn cho đường recompute hàng loạt khi cần.
 pub fn computed_fields(schema: &TableSchema) -> Vec<&FieldRow> {
     schema
         .fields

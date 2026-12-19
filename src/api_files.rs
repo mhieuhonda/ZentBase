@@ -112,15 +112,16 @@ async fn ingest_multipart_field(
         .unwrap_or("application/octet-stream")
         .to_owned();
     let stream = field_stream(field);
-    files::check_quota(
-        &state.pool,
-        user,
-        MAX_SINGLE_UPLOAD as i64,
-        state.config.file_quota_mb,
-    )
-    .await?;
+    // V2-19: pre-check theo MAX_SINGLE_UPLOAD cũng là vùng chết nhân tạo —
+    // check quota thật sau khi stream xong (kích thước đã biết chính xác).
     let tmp_key = format!("blobs-tmp/{}", Uuid::new_v4());
     let (checksum, size) = state.files.write_streamed(&tmp_key, stream).await?;
+    if let Err(e) =
+        files::check_quota(&state.pool, user, size as i64, state.config.file_quota_mb).await
+    {
+        let _ = state.files.delete(&tmp_key).await;
+        return Err(e);
+    }
     if size as usize > MAX_SINGLE_UPLOAD {
         let _ = state.files.delete(&tmp_key).await;
         return Err(format!(
@@ -336,6 +337,35 @@ pub struct InitUploadBody {
     pub checksum: String,
     pub folder_id: Option<Uuid>,
     pub chunk_size: i64,
+    /// Content-type client khai báo (tuỳ chọn) — upload chia khối trước đây
+    /// lưu chuỗi rỗng, giết preview / thumbnail / photos (V2-20).
+    #[serde(default)]
+    pub content_type: Option<String>,
+}
+
+/// Đoán content-type theo đuôi tên tệp khi client không khai báo — cùng bảng
+/// mở rộng của web upload (không có magic-byte ở đây vì blob chưa ghép).
+fn guess_content_type(name: &str) -> String {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "xml" => "text/xml",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        _ => "application/octet-stream",
+    }
+    .to_owned()
 }
 
 pub async fn init_upload(
@@ -343,6 +373,11 @@ pub async fn init_upload(
     current: Access<crate::authz::FileUpload>,
     Json(body): Json<InitUploadBody>,
 ) -> Result<Response, AppError> {
+    let ct = body
+        .content_type
+        .clone()
+        .filter(|c| !c.trim().is_empty())
+        .unwrap_or_else(|| guess_content_type(&body.name));
     match files::init_upload(
         &state.pool,
         &state.config,
@@ -352,6 +387,7 @@ pub async fn init_upload(
         body.size,
         &body.checksum,
         body.chunk_size,
+        &ct,
     )
     .await
     {
@@ -529,7 +565,16 @@ pub async fn copy_file(
         return Ok(forbidden("không có quyền sao chép"));
     }
     let is_admin = current.can(authz::FILE_MANAGE);
-    match files::copy_file(&state.pool, current.user.id, id, body.folder, is_admin).await {
+    match files::copy_file(
+        &state.pool,
+        current.user.id,
+        id,
+        body.folder,
+        is_admin,
+        state.config.file_quota_mb,
+    )
+    .await
+    {
         Ok(f) => {
             audit_file(
                 &state,
@@ -712,10 +757,33 @@ async fn blob_response(
         .map_err(|e| AppError(anyhow::anyhow!(e)))?;
     let mut res = Response::new(axum::body::Body::from_stream(stream));
     let out_headers = res.headers_mut();
+    // 2.5: content_type là lời khai của client lúc upload — inline cho nhóm
+    // an toàn (ảnh trừ SVG, PDF, media, text thuần, JSON, CSV, font); nhóm
+    // còn lại (kể cả text/html, image/svg+xml) ép attachment + octet-stream
+    // để không chạy script same-origin chiếm phiên người xem link raw.
+    let ct = f.content_type.trim().to_ascii_lowercase();
+    let safe_inline = (ct.starts_with("image/") && ct != "image/svg+xml")
+        || ct == "application/pdf"
+        || ct.starts_with("video/")
+        || ct.starts_with("audio/")
+        || ct.starts_with("text/plain")
+        || ct == "application/json"
+        || ct == "text/csv"
+        || ct.starts_with("font/");
+    let effective_ct = if safe_inline && !attachment {
+        f.content_type.trim()
+    } else {
+        "application/octet-stream"
+    };
     out_headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&f.content_type)
+        HeaderValue::from_str(effective_ct)
             .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    // Nosniff cả hai đường: chặn browser đổi content-type khi sniff.
+    out_headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     out_headers.insert(
         header::ETAG,
@@ -726,7 +794,12 @@ async fn blob_response(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=3600"),
     );
-    let disposition = if attachment { "attachment" } else { "inline" };
+    // Inline chỉ khi loại an toàn; mọi tệp "không rõ" tải xuống.
+    let disposition = if attachment || !safe_inline {
+        "attachment"
+    } else {
+        "inline"
+    };
     let encoded: String = f
         .name
         .chars()
@@ -989,6 +1062,7 @@ pub async fn copy_folder(
         id,
         body.folder,
         current.can(authz::FILE_MANAGE),
+        state.config.file_quota_mb,
     )
     .await
     {

@@ -74,6 +74,7 @@ type DeltaRow = (
     chrono::DateTime<chrono::Utc>,
     chrono::DateTime<chrono::Utc>,
     Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::DateTime<chrono::Utc>>,
     Value,
 );
 
@@ -479,7 +480,7 @@ async fn fetch_well_known(
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("không nối được máy chủ {base_url}: {e}"))?;
+        .map_err(|_| format!("không nối được máy chủ {base_url}"))?;
     if !resp.status().is_success() {
         return Err(format!(
             "máy chủ {base_url} trả HTTP {} cho .well-known/zentbase",
@@ -534,6 +535,10 @@ fn err_json(status: StatusCode, msg: impl Into<String>) -> Response {
 /// quản trị hiển thị trạng thái để quản trị tự đối chiếu.
 pub async fn add_peer(state: &AppState, actor: Uuid, raw_url: &str) -> Result<PeerRow, String> {
     let base_url = normalize_base_url(raw_url)?;
+    // 2.16: khai báo peer cũng đi qua guard SSRF như webhook — admin khai URL
+    // nội bộ (db, metadata, RFC1918) bị chặn; thông báo lỗi của fetch không
+    // kèm chi tiết nối inner để không thành oracle dò quét mạng nội bộ.
+    crate::api::guard_outbound_url(&format!("{base_url}/.well-known/zentbase"))?;
     let client = fed_client();
     let remote = fetch_well_known(&client, &base_url).await?;
     if remote.instance_id.is_empty() || remote.public_key.is_empty() {
@@ -1132,25 +1137,27 @@ async fn accept_file(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_owned();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("không đọc được nội dung tệp: {e}"))?;
     if checksum.is_empty() {
         return Err("tệp bên phát sinh không kèm checksum — từ chối".into());
     }
-    let size = bytes.len() as i64;
-    let store = &state.files;
-    store
-        .put(&crate::files::blob_key(&checksum), bytes.clone())
+    // V2-15: stream thẳng response vào object store (không bytes() cả tệp
+    // vào RAM); write_streamed trả checksum + size thật sau khi gộp.
+    let stream = futures_util::StreamExt::map(resp.bytes_stream(), |chunk| {
+        chunk.map_err(|e| std::io::Error::other(e.to_string()))
+    });
+    let blob_key = crate::files::blob_key(&checksum);
+    let (_written_checksum, size) = state
+        .files
+        .write_streamed(&blob_key, stream)
         .await
         .map_err(|e| format!("không ghi kho tệp cục bộ: {e}"))?;
+    let bytes_len = size as i64;
     let _ = sqlx::query(
         "insert into file_blobs (checksum, size, content_type) values ($1, $2, $3)
          on conflict (checksum) do nothing",
     )
     .bind(&checksum)
-    .bind(size)
+    .bind(bytes_len)
     .bind(&content_type)
     .execute(&state.pool)
     .await;
@@ -1165,7 +1172,7 @@ async fn accept_file(
     )
     .bind(&payload.name)
     .bind(actor)
-    .bind(size)
+    .bind(bytes_len)
     .bind(&checksum)
     .bind(&content_type)
     .fetch_one(&state.pool)
@@ -1177,7 +1184,7 @@ async fn accept_file(
     )
     .bind(file_id)
     .bind(&checksum)
-    .bind(size)
+    .bind(bytes_len)
     .bind(&content_type)
     .bind(actor)
     .execute(&state.pool)
@@ -1289,11 +1296,17 @@ async fn drop_mirror(pool: &PgPool, table_id: Option<Uuid>, file_id: Option<Uuid
                 .bind(tid)
                 .execute(pool)
                 .await;
-            // Base mirror chỉ chứa bảng này — dọn luôn base cho danh sách gọn.
-            let _ = sqlx::query("delete from bases where id = $1")
-                .bind(base_id)
-                .execute(pool)
-                .await;
+            // 2.15: chỉ xoá base khi nó không còn bảng nào khác — base mirror
+            // là base cục bộ bình thường, người nhận có thể tự tạo thêm bảng
+            // trong đó; xoá cả base = mất dữ liệu không liên quan federation.
+            let _ = sqlx::query(
+                "delete from bases where id = $1 and not exists (
+                     select 1 from db_tables where base_id = $1
+                 )",
+            )
+            .bind(base_id)
+            .execute(pool)
+            .await;
         }
     }
     if let Some(fid) = file_id {
@@ -1791,7 +1804,7 @@ async fn fed_share_records(
     // trash / restore vì cả hai đều chạm modified_at (bổ sung của G18).
     // Không có con trỏ thì lấy từ epoch — đủ cho lần kéo toàn bộ đầu tiên.
     let sql = format!(
-        "select id, created_at, modified_at, deleted_at,
+        "select id, created_at, modified_at, deleted_at, purged_at,
                 jsonb_build_object({}) || t.data as fields
          from {physical} t
          where (t.modified_at, t.id) > ($1::timestamptz, $2::uuid)
@@ -1817,13 +1830,15 @@ async fn fed_share_records(
     };
     let records: Vec<Value> = rows
         .iter()
-        .map(|(id, created, modified, deleted, fields)| {
+        .map(|(id, created, modified, deleted, purged, fields)| {
             json!({
                 "id": id,
                 "data": fields,
                 "created_at": created.to_rfc3339(),
                 "modified_at": modified.to_rfc3339(),
                 "deleted": deleted.is_some(),
+                // V2-10: purged = xoá hẳn phía gốc — mirror gỡ dòng thật.
+                "purged": purged.is_some(),
             })
         })
         .collect();
@@ -1860,25 +1875,32 @@ async fn fed_share_file(
             "tệp được chia sẻ đã bị xoá hoặc là tệp riêng tư",
         );
     };
-    let bytes = match state.files.get(&crate::files::blob_key(&checksum)).await {
-        Ok(b) => b,
-        Err(e) => {
-            return err_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("không đọc được blob: {e}"),
-            )
+    // V2-15: stream blob trực tiếp — trước đây nạp trọn blob (tới 1 TB theo
+    // MAX_FILE_SIZE) vào RAM chỉ để trả response, OOM cả hai đầu instance.
+    match state
+        .files
+        .get_stream(&crate::files::blob_key(&checksum))
+        .await
+    {
+        Ok(stream) => {
+            let mut res = Response::new(axum::body::Body::from_stream(stream));
+            let h = res.headers_mut();
+            if let Ok(v) = axum::http::HeaderValue::from_str(&checksum) {
+                h.insert("X-ZentBase-Fed-Checksum", v);
+            }
+            if let Ok(v) = axum::http::HeaderValue::from_str(&name) {
+                h.insert("X-ZentBase-Fed-Name", v);
+            }
+            if let Ok(v) = axum::http::HeaderValue::from_str(&content_type) {
+                h.insert(reqwest::header::CONTENT_TYPE.as_str(), v);
+            }
+            res.into_response()
         }
-    };
-    (
-        StatusCode::OK,
-        [
-            ("X-ZentBase-Fed-Checksum", checksum),
-            ("X-ZentBase-Fed-Name", name),
-            ("Content-Type", content_type),
-        ],
-        bytes,
-    )
-        .into_response()
+        Err(e) => err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("không đọc được blob: {e}"),
+        ),
+    }
 }
 
 async fn fed_share_unsubscribe(
@@ -1921,18 +1943,21 @@ pub async fn sync_loop(state: AppState) {
                 let _ = ping_peer(&state, peer).await;
             }
         }
-        let inbounds: Vec<InboundRow> = match sqlx::query_as(
-            "select * from fed_inbound_shares where status in ('active', 'suspended')",
-        )
-        .fetch_all(&state.pool)
-        .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!(%e, "vòng đồng bộ federation không đọc được share nhận");
-                continue;
-            }
-        };
+        // 2.14: share suspended KHÔNG vào vòng sync — mỗi 20 giây lại gặp
+        // 409 lại INSERT notification/audit là spam không dừng (~4.320/ngày).
+        // Suspended chờ admin gỡ share hoặc nguồn nâng cấp; ping peer vẫn chạy
+        // để last_error cập nhật khi nguồn đã lên major mới.
+        let inbounds: Vec<InboundRow> =
+            match sqlx::query_as("select * from fed_inbound_shares where status = 'active'")
+                .fetch_all(&state.pool)
+                .await
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(%e, "vòng đồng bộ federation không đọc được share nhận");
+                    continue;
+                }
+            };
         // Đồng bộ từng share song song: một peer chết chậm không làm trễ
         // lan truyền thu hồi của các share còn lại.
         let futs: Vec<_> = inbounds
@@ -2050,14 +2075,18 @@ async fn revoke_inbound_mirror(state: &AppState, inbound: &InboundRow) -> Result
 
 /// Treo share (khác major): giữ mirror, dừng đồng bộ, báo quản trị.
 async fn suspend_inbound(state: &AppState, inbound: &InboundRow, msg: &str) {
-    sqlx::query(
-        "update fed_inbound_shares set status = 'suspended', last_error = $2 where id = $1",
+    // rows_affected = 0 nghĩa là đã suspended từ trước — không lặp thông báo.
+    let rows = sqlx::query(
+        "update fed_inbound_shares set status = 'suspended', last_error = $2
+         where id = $1 and status = 'active'",
     )
     .bind(inbound.id)
     .bind(msg)
     .execute(&state.pool)
-    .await
-    .ok();
+    .await;
+    if !matches!(&rows, Ok(r) if r.rows_affected() > 0) {
+        return;
+    }
     if let Some(owner) = inbound.accepted_by {
         let _ = sqlx::query(
             "insert into notifications (user_id, kind, body, link)
@@ -2195,7 +2224,8 @@ async fn apply_schema(state: &AppState, table_id: Uuid, schema: &FedSchema) -> R
                     .bind(lf.id)
                     .execute(&state.pool)
                     .await;
-                if crate::fields::ddl_for(&lf.key, &lf.field_type).is_some() {
+                let had_own_column = crate::fields::ddl_for(&lf.key, &lf.field_type).is_some();
+                if had_own_column {
                     let col = crate::fields::column_name(&lf.key);
                     let _ = sqlx::query(AssertSqlSafe(format!(
                         "alter table {physical} drop column if exists {col}"
@@ -2204,6 +2234,16 @@ async fn apply_schema(state: &AppState, table_id: Uuid, schema: &FedSchema) -> R
                     .await;
                 }
                 insert_mirror_field(state, table_id, physical, f, position).await?;
+                // V2-11: cột mới rỗng — dòng cũ không vào delta (modified_at
+                // không đổi) nên giá trị mất vĩnh viễn. Chạm modified_at toàn
+                // bảng để lần sync kế đẩy lại mọi dòng qua cột mới.
+                if had_own_column || crate::fields::ddl_for(&f.key, &f.field_type).is_some() {
+                    let _ = sqlx::query(AssertSqlSafe(format!(
+                        "update {physical} set modified_at = now()"
+                    )))
+                    .execute(&state.pool)
+                    .await;
+                }
             }
             None => {
                 insert_mirror_field(state, table_id, physical, f, position).await?;
@@ -2284,6 +2324,30 @@ async fn sync_records(
         let records = body["records"].as_array().cloned().unwrap_or_default();
         let has_more = body["has_more"].as_bool().unwrap_or(false);
         for rec in &records {
+            // V2-10: bản ghi đã purge phía gốc — gỡ thật khỏi mirror, không
+            // upsert (upsert chỉ gắn deleted_at vẫn để dòng sống mãi).
+            if rec["purged"].as_bool().unwrap_or(false) {
+                let Some(rid) = Uuid::parse_str(rec["id"].as_str().unwrap_or("")).ok() else {
+                    continue;
+                };
+                let physical = &schema.table.physical_name;
+                let _ = sqlx::query(AssertSqlSafe(format!(
+                    "delete from {physical} where id = $1::uuid"
+                )))
+                .bind(rid)
+                .execute(&state.pool)
+                .await;
+                if let (Some(m), Some(id)) = (
+                    chrono::DateTime::parse_from_rfc3339(rec["modified_at"].as_str().unwrap_or(""))
+                        .ok(),
+                    Uuid::parse_str(rec["id"].as_str().unwrap_or("")).ok(),
+                ) {
+                    since = m.with_timezone(&chrono::Utc);
+                    after_id = id;
+                }
+                total += 1;
+                continue;
+            }
             upsert_mirror_record(state, schema, rec).await?;
             if let (Some(m), Some(id)) = (
                 chrono::DateTime::parse_from_rfc3339(rec["modified_at"].as_str().unwrap_or(""))

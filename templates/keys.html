@@ -27,6 +27,12 @@
     <h2>{{ "Trạng thái"|tr }}</h2>
     {% if enabled %}
     <p class="note">{{ "E2EE đang bật trên tài khoản của bạn."|tr }}</p>
+    <div id="zb-add-device" x-data="zbE2eeAdd">
+        <p class="muted">{{ "Thêm thiết bị này vào khoá của bạn — khoá sinh tại đây rồi chờ một thiết bị đã xác nhận bắc cầu."|tr }}</p>
+        <button type="button" class="btn-primary" @click="add" x-show="!busy">{{ "Thêm thiết bị này"|tr }}</button>
+        <p class="muted" x-show="busy">{{ "Đang tạo khoá…"|tr }}</p>
+        <div class="form-hint error" x-text="error" x-show="error" x-cloak></div>
+    </div>
     {% if !backup_acked %}
     <p class="error">{{ "Bạn chưa xác nhận đã lưu bản sao lưu khoá. Không xác nhận thì không nên tiếp tục dùng E2EE."|tr }}</p>
     <form method="post" action="/app/keys/backup/ack" class="inline-form">
@@ -70,6 +76,9 @@
                     </td>
                     <td class="muted">{{ d.created }}</td>
                     <td>
+                        {% if !d.revoked && !d.verified %}
+                        <button type="button" class="linklike" data-verify-device="{{ d.id }}">{{ "Xác nhận"|tr }}</button>
+                        {% endif %}
                         {% if !d.revoked %}
                         <form method="post" action="/app/keys/devices/revoke" class="inline-form"
                               data-confirm="{{ "Thu hồi thiết bị này? Khoá các không gian sẽ được quay; thiết bị không đọc được nội dung mới sau thời điểm này."|tr }}" x-data="zbConfirm" @submit="guard">

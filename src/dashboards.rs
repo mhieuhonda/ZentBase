@@ -455,10 +455,18 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
         .await?
         .ok_or_else(|| AppError(anyhow!("bảng của widget không tồn tại")))?;
     let view_cfg = match wc.view_id {
-        Some(vid) => views::load_view(pool, vid)
-            .await?
-            .and_then(|v| ViewConfig::parse(&v.config).ok())
-            .unwrap_or_default(),
+        Some(vid) => {
+            let v = views::load_view(pool, vid).await?;
+            // 2.10: view của bảng khác dù cùng base vẫn có field trùng key —
+            // filter áp lạc bảng, tổng hợp sai lặng lẽ. Chỉ nhận filter từ
+            // view cùng bảng; khác bảng bỏ filter view (dùng filter widget).
+            match v {
+                Some(v) if v.table_id == table_id => {
+                    ViewConfig::parse(&v.config).unwrap_or_default()
+                }
+                _ => ViewConfig::default(),
+            }
+        }
         None => ViewConfig::default(),
     };
     let filters = effective_filters(&view_cfg, &wc);
@@ -504,10 +512,11 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
             let (vcol, vtype) = value_col(&wc.field)?;
             let expr = agg_expr(func_of(), &vcol, vtype).map_err(|e| AppError(anyhow!(e)))?;
             let sel = format!("{}::text as label, ({expr})::float8 as value", gcol);
-            // Nhãn là text nhưng vẫn sắp theo giá trị gốc: đưa cả hai biểu thức
-            // vào GROUP BY để ORDER BY không bị báo 42803.
+            // 2.9: sắp theo GIÁ TRỊ tổng hợp giảm dần (Top-N thật), không
+            // phải theo nhãn — trước đây "top khách hàng" trả nhóm đứng đầu
+            // alphabet. Nhãn phụ chỉ để deterministic.
             let group = format!("{gcol}::text, {gcol}::{gtype}");
-            let ord = format!("order by {}::{}", gcol, gtype);
+            let ord = "order by value desc, label asc".into();
             wd.points =
                 fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, MAX_BUCKETS)
                     .await?;
@@ -536,7 +545,8 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
                 data::aggregate_col_typed(&schema, &wc.group).map_err(|e| AppError(anyhow!(e)))?;
             let group = format!("{gcol}::text, {gcol}::{gtype}");
             let sel = format!("{}::text as label, count(*)::float8 as value", gcol);
-            let ord = format!("order by {}::{}", gcol, gtype);
+            // 2.9: pie cũng xếp theo giá trị giảm dần.
+            let ord = "order by value desc, label asc".into();
             wd.points =
                 fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, MAX_BUCKETS)
                     .await?;
@@ -551,7 +561,8 @@ pub async fn compute_widget(pool: &PgPool, w: &WidgetRow) -> Result<WidgetData, 
             let n = n.clamp(TOP_N_RANGE.0, TOP_N_RANGE.1);
             let group = format!("{gcol}::text, {gcol}::{gtype}");
             let sel = format!("{}::text as label, ({expr})::float8 as value", gcol);
-            let ord = format!("order by {}::{}", gcol, gtype);
+            // 2.9: Top-N theo giá trị giảm dần — nghĩa thật của "top".
+            let ord = "order by value desc, label asc".into();
             wd.rows = fetch_points_grouped(pool, &schema, &filters, sel, &group, ord, n).await?;
             wd.stat = wd.rows.iter().map(|p| p.value).sum();
         }
@@ -935,11 +946,14 @@ pub async fn load_aggregates(
     if rows.is_empty() {
         return Ok(None);
     }
-    // Widget bảng lưu các hàng vào cùng bảng đó (bucket = nhãn): đọc về `rows`,
-    // nếu không dashboard của bảng lớn hiện widget bảng trống.
-    let is_table = load_widget(pool, widget_id)
+    // 2.8: đọc theo loại widget — table đọc vào `rows`, bar/hbar/pie/time
+    // đọc vào `points` (trước đây chỉ điền stat + rows nên widget bảng lớn
+    // hiển thị chart rỗng dù aggregate đã lưu đầy đủ).
+    let kind = load_widget(pool, widget_id)
         .await?
-        .is_some_and(|w| w.kind == "table");
+        .map(|w| w.kind)
+        .unwrap_or_default();
+    let is_table = kind == "table";
     let mut wd = WidgetData {
         computed_at: rows[0].3,
         rows_scanned: rows[0].2,
@@ -951,6 +965,13 @@ pub async fn load_aggregates(
             wd.stat = value;
         } else if is_table {
             wd.rows.push(Point {
+                label: bucket,
+                value,
+            });
+        } else {
+            // bar / hbar / pie / time: bucket đã sắp đúng thứ tự khi lưu
+            // (theo giá trị / theo thời gian) — giữ nguyên vị trí.
+            wd.points.push(Point {
                 label: bucket,
                 value,
             });

@@ -238,6 +238,25 @@ fn normalize_datetime_input(s: &str) -> String {
 pub(crate) fn parse_form_value(field_type: &str, raw: &str) -> Result<Value, String> {
     let raw = raw.trim();
     match field_type {
+        // V2-28: link_to_record qua form web — chuỗi UUID phân tách bằng
+        // phẩy / dòng / khoảng trắng; rỗng xoá sạch liên kết.
+        "link_to_record" => {
+            if raw.is_empty() {
+                return Ok(Value::Array(vec![]));
+            }
+            let ids: Vec<Value> = raw
+                .split([',', '\n', ' '])
+                .map(|t| t.trim())
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    Uuid::parse_str(t)
+                        .map_err(|_| format!("cần id bản ghi UUID, nhận \"{t}\""))
+                        .map(|u| Value::String(u.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Array(ids))
+        }
+
         "number" => {
             if raw.is_empty() {
                 return Ok(Value::Null);
@@ -3812,7 +3831,12 @@ pub async fn share_form_submit(
         }
     };
     if !state.rate_limiter.check(
-        &crate::ratelimit::action_key(addr.ip(), "public_form"),
+        &crate::ratelimit::action_key(
+            crate::authz::client_ip_of(&headers, Some(addr.ip()))
+                .and_then(|s| s.parse::<std::net::IpAddr>().ok())
+                .unwrap_or(addr.ip()),
+            "public_form",
+        ),
         FORM_SUBMIT_ATTEMPTS,
         FORM_WINDOW,
     ) {

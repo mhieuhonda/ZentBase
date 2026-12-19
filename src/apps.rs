@@ -417,15 +417,18 @@ pub fn expand_occurrences(
         }
         return out;
     }
-    // ước lượng số bước tối đa trong khoảng: DAILY 1 ngày, WEEKLY 7, MONTHLY 31.
-    let span_days = (to - from).num_days().max(1) as i32;
+    // 2.11: khoảng lặp cần tính từ starts_at VỀ from, không phải độ dài
+    // cửa sổ hiển thị — sự kiện DAILY tạo 60 ngày trước cần i≈60 trong khi
+    // cửa sổ 30 ngày chỉ cho max_i≈34 (sự kiện "biến mất" khỏi lịch).
+    // Đệm 1 chu kỳ mỗi phía cho múi giờ / ranh giới tháng.
     let step_days = match e.rrule.as_str() {
         "DAILY" => 1,
         "WEEKLY" => 7,
         _ => 31,
     };
-    let max_i = span_days / step_days + 3;
-    for i in -2..=max_i {
+    let back_steps = ((from - e.starts_at).num_days().max(0) / step_days).saturating_add(2) as i32;
+    let fwd_steps = ((to - e.starts_at).num_days().max(0) / step_days).saturating_add(2) as i32;
+    for i in -back_steps..=fwd_steps {
         if let Some(start) = advance(e.starts_at, &e.rrule, i) {
             let end = advance(e.ends_at, &e.rrule, i).unwrap_or(start);
             if start >= from && start <= to {

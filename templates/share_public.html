@@ -26,8 +26,7 @@
 {% else %}
 <div class="share-banner">
     <img class="brand-mini" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true">
-    Chia sẻ qua ZentBase{% if !v.expires.is_empty() %} · hết hạn {{ v.expires }}{% endif %}
-    {% if v.download_only %} · chỉ tải xuống{% endif %}
+    {{ "Chia sẻ qua ZentBase"|tr }}{% if !v.expires.is_empty() %} · {{ "hết hạn"|tr }} {{ v.expires }}{% endif %}{% if v.download_only %} · {{ "chỉ tải xuống"|tr }}{% endif %}
 </div>
 <main class="container">
     <div class="page-head">

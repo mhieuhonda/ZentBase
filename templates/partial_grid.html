@@ -2,7 +2,7 @@
 <p class="muted">{{ "Bảng chưa có trường nào để hiển thị."|tr }}</p>
 {% else %}
 {% if v.grid_frag.g.rows.is_empty() %}
-<p class="muted">{% if v.trashed %}Thùng rác trống.{% else %}Chưa có bản ghi nào khớp bộ lọc.{% endif %}</p>
+<p class="muted">{% if v.trashed %}{{ "Thùng rác trống."|tr }}{% else %}{{ "Chưa có bản ghi nào khớp bộ lọc."|tr }}{% endif %}</p>
 {% endif %}
 {# G17 — chọn nhiều bản ghi để xoá hàng loạt (qua phê duyệt khi vượt ngưỡng).
    Checkbox nằm trong bảng nhưng gắn form qua attribute form="zb-bulk-form"

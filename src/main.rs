@@ -112,6 +112,31 @@ async fn main() -> anyhow::Result<()> {
         meta: Arc::new(cache::MetaCache::default()),
         docs: Arc::new(web_docs::DocCache::new()),
     };
+    /// V2-22: chạy một worker loop dưới giám sát — panic trong vòng làm cả
+    /// future unwind, bị catch_unwind bắt; loop được spawn lại sau 30 giây.
+    /// Trước đây 11 loop spawn-detached: một panic tắt hẳn chức năng (import
+    /// kẹt `running`, webhook ngừng giao...) mà healthcheck không thấy vì
+    /// process vẫn sống.
+    macro_rules! supervise {
+        ($name:literal, $state:expr, $loop:path) => {{
+            let st = $state.clone();
+            tokio::spawn(async move {
+                loop {
+                    let st2 = st.clone();
+                    use futures_util::FutureExt;
+                    let fut = $loop(st2);
+                    let r = std::panic::AssertUnwindSafe(fut).catch_unwind().await;
+                    if r.is_err() {
+                        tracing::error!(worker = $name, "worker panic — chạy lại sau 30 giây");
+                        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                        continue;
+                    }
+                    break;
+                }
+            });
+        }};
+    }
+
     // Worker nền: dọn phiên upload treo mỗi giờ.
     {
         let pool = state.pool.clone();
@@ -128,18 +153,18 @@ async fn main() -> anyhow::Result<()> {
     // G7: vòng quét hub realtime — gỡ kết nối chết, giữ presence đúng.
     tokio::spawn(realtime::sweep_loop(state.hub.clone()));
     // G8: worker giao webhook (HMAC + retry theo lịch) và worker import.
-    tokio::spawn(webhooks::delivery_loop(state.clone()));
-    tokio::spawn(imports::import_loop(state.clone()));
+    supervise!("webhook", state, webhooks::delivery_loop);
+    supervise!("import", state, imports::import_loop);
     // G9: worker quét ảnh mới cho Photos — 30 giây một vòng, đủ cho tiêu chí "trong một phút".
-    tokio::spawn(web_apps::photo_scan_loop(state.clone()));
+    supervise!("photo_scan", state, web_apps::photo_scan_loop);
     // G16: worker tổng hợp tính sẵn cho bảng lớn + gửi báo cáo định kỳ.
-    tokio::spawn(dash_worker::aggregate_loop(state.clone()));
-    tokio::spawn(dash_worker::report_loop(state.clone()));
+    supervise!("dash_aggregate", state, dash_worker::aggregate_loop);
+    supervise!("dash_report", state, dash_worker::report_loop);
     // G17: worker chạy rule tự động hoá + worker xử lý phê duyệt hết hạn.
-    tokio::spawn(automation::automation_loop(state.clone()));
-    tokio::spawn(approvals::expiry_loop(state.clone()));
+    supervise!("automation", state, automation::automation_loop);
+    supervise!("approval_expiry", state, approvals::expiry_loop);
     // G18: worker đồng bộ federation — kéo delta bản ghi, lan thu hồi trong ~1 phút.
-    tokio::spawn(federation::sync_loop(state.clone()));
+    supervise!("federation_sync", state, federation::sync_loop);
     // G19: nhãn hiệu cho filter template của plugin giao diện — trước khi
     // router nhận request đầu tiên.
     brand::init(&state.config.ui);

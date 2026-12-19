@@ -136,7 +136,7 @@
     <h2>{% if mode == "trash" %}Tệp trong thùng rác{% elif mode == "search" %}Tệp{% else %}Tệp{% endif %}</h2>
     {% if files.is_empty() %}
     <p class="muted">
-        {% if mode == "trash" %}Thùng rác trống.
+        {% if mode == "trash" %}{{ "Thùng rác trống."|tr }}
         {% elif mode == "search" %}Không tìm thấy tệp nào.
         {% else %}Chưa có tệp nào trong đây — tải lên tệp đầu tiên.{% endif %}
     </p>

@@ -138,7 +138,7 @@ async fn search_files(
     )
     .bind(can_manage_files)
     .bind(user_id)
-    .bind(format!("%{}", escape_like(q)))
+    .bind(format!("%{}%", escape_like(q)))
     .bind(q)
     .bind(SECTION_LIMIT)
     .fetch_all(pool)
@@ -174,7 +174,7 @@ async fn search_notes(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Searc
          limit $4",
     )
     .bind(user_id)
-    .bind(format!("%{}", escape_like(q)))
+    .bind(format!("%{}%", escape_like(q)))
     .bind(q)
     .bind(SECTION_LIMIT)
     .fetch_all(pool)
@@ -212,7 +212,7 @@ async fn search_events(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Sear
          limit $4",
     )
     .bind(user_id)
-    .bind(format!("%{}", escape_like(q)))
+    .bind(format!("%{}%", escape_like(q)))
     .bind(q)
     .bind(SECTION_LIMIT)
     .fetch_all(pool)
@@ -300,7 +300,7 @@ async fn search_records(
             schema.table.physical_name,
         );
         let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
-            .bind(format!("%{}", escape_like(q)))
+            .bind(format!("%{}%", escape_like(q)))
             .bind(5) // mỗi bảng chỉ gợi ý vài dòng, ưu tiên bảng cập nhật gần nhất
             .fetch_all(pool)
             .await?;

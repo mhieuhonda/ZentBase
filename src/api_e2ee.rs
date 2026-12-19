@@ -103,13 +103,35 @@ pub async fn device_register(
     if !body.public_jwk.trim().starts_with('{') {
         return Ok(bad("public_jwk cần là JSON của khoá công khai"));
     }
-    let existing = e2ee::devices_of(&state.pool, current.user.id).await?;
+    // V2-14: chống race bootstrap bằng advisory lock theo user trong tx —
+    // hai request đồng thời cùng user sẽ serialize ở đây, request sau thấy
+    // đúng thiết bị đầu tiên đã tồn tại (không còn hai "thiết bị gốc" tự
+    // xác nhận lẫn nhau, backup_blob ghi đè lẫn nhau).
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
+    let lock: i64 = i64::from_le_bytes(
+        *current
+            .user
+            .id
+            .as_bytes()
+            .first_chunk::<8>()
+            .unwrap_or(&[0; 8]),
+    );
+    sqlx::query("select pg_advisory_xact_lock($1)")
+        .bind(lock)
+        .execute(&mut *tx)
+        .await?;
+    let existing = e2ee::devices_of_tx(&mut tx, current.user.id).await?;
     let alive_verified = existing
         .iter()
         .any(|d| d.revoked_at.is_none() && e2ee::is_verified(d));
     let device = if alive_verified {
         // Đã có thiết bị sống: đăng ký ở trạng thái chờ xác nhận — bản DEK
         // bọc từ một thiết bị đã có (đẩy lên sau) sẽ hoàn tất xác nhận.
+        drop(tx);
         e2ee::request_device(&state.pool, current.user.id, label, &body.public_jwk).await?
     } else {
         // Thiết bị đầu tiên: bootstrap, tự xác nhận. Bắt buộc xác nhận đã
@@ -117,9 +139,10 @@ pub async fn device_register(
         if !body.backup_acknowledged || body.backup_blob.trim().is_empty() {
             return Ok(bad("bật E2EE cần tải bản sao lưu khoá và xác nhận đã lưu"));
         }
-        let d = e2ee::register_first_device(&state.pool, current.user.id, label, &body.public_jwk)
+        let d = e2ee::register_first_device_tx(&mut tx, current.user.id, label, &body.public_jwk)
             .await?;
-        e2ee::put_backup(&state.pool, current.user.id, &body.backup_blob, true).await?;
+        e2ee::put_backup_tx(&mut tx, current.user.id, &body.backup_blob, true).await?;
+        tx.commit().await?;
         d
     };
     audit(

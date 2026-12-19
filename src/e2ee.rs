@@ -151,8 +151,25 @@ pub async fn user_state(pool: &PgPool, user: Uuid) -> Result<Option<(bool, bool)
 
 /// Đăng ký thiết bị đầu tiên (bootstrap khi bật E2EE) — thiết bị này tự
 /// xác nhận vì nó chính là thiết bị mở đầu.
-pub async fn register_first_device(
-    pool: &PgPool,
+/// Bản transaction của devices_of (V2-14) — đọc trong tx giữ advisory lock.
+pub async fn devices_of_tx(
+    tx: &mut sqlx::PgConnection,
+    user: Uuid,
+) -> Result<Vec<DeviceRow>, AppError> {
+    let rows = sqlx::query_as::<_, DeviceRow>(
+        "select id, user_id, label, public_jwk, fingerprint, verified_at, revoked_at, created_at, last_used_at
+         from e2ee_devices where user_id = $1 order by created_at",
+    )
+    .bind(user)
+    .fetch_all(tx)
+    .await?;
+    Ok(rows)
+}
+
+/// Bản transaction của register_first_device (V2-14): bootstrap trong tx
+/// giữ advisory lock — commit bởi caller.
+pub async fn register_first_device_tx(
+    tx: &mut sqlx::PgConnection,
     user: Uuid,
     label: &str,
     public_jwk: &str,
@@ -169,15 +186,37 @@ pub async fn register_first_device(
     .bind(label)
     .bind(&jwk)
     .bind(&fingerprint)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
         "insert into e2ee_user_state (user_id) values ($1) on conflict (user_id) do nothing",
     )
     .bind(user)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     Ok(row)
+}
+
+/// Bản transaction của put_backup (V2-14).
+pub async fn put_backup_tx(
+    tx: &mut sqlx::PgConnection,
+    user: Uuid,
+    blob: &str,
+    ack: bool,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "insert into e2ee_user_state (user_id, backup_blob, backup_ack_at)
+         values ($1, $2, case when $3 then now() else null end)
+         on conflict (user_id) do update
+             set backup_blob = excluded.backup_blob,
+                 backup_ack_at = case when $3 then now() else e2ee_user_state.backup_ack_at end",
+    )
+    .bind(user)
+    .bind(blob)
+    .bind(ack)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 /// Yêu cầu thêm thiết bị: tạo hàng chưa được xác nhận (verified_at null

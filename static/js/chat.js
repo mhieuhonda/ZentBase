@@ -119,7 +119,7 @@
                     // HTMX nối dòng mới (phòng thường) → dọn ô soạn + cuộn.
                     var msgs = document.getElementById("chat-msgs");
                     if (msgs) {
-                        msgs.addEventListener("htmx:afterSwap", function () { self.afterAppend(); });
+                        msgs.addEventListener("htmx:afterSwap", function () { self.afterAppend(true); });
                     }
                     if (this.isPrivate) { this.initCrypto(); }
                     var history = document.getElementById("chat-history");
@@ -182,16 +182,21 @@
                                 if (old) { old.remove(); }
                             }
                             msgs.insertAdjacentHTML("beforeend", html);
-                            self.afterAppend();
+                            self.afterAppend(false);
                         })
                         .catch(function () {});
                     if (document.visibilityState === "visible") { this.markRead(); }
                 },
 
-                afterAppend: function () {
+                afterAppend: function (ownMessage) {
                     this.decryptPending();
-                    var input = document.getElementById("chat-input");
-                    if (input) { input.value = ""; }
+                    // V2-29: chỉ xoá ô soạn khi CHÍNH MÌNH vừa gửi (echo
+                    // thành công) — tin của người khác đến không còn xoá
+                    // trắng tin đang gõ dở.
+                    if (ownMessage) {
+                        var input = document.getElementById("chat-input");
+                        if (input) { input.value = ""; }
+                    }
                     var history = document.getElementById("chat-history");
                     if (history) { history.scrollTop = history.scrollHeight; }
                 },
@@ -415,7 +420,7 @@
                                 if (empty) { empty.remove(); }
                                 msgs.insertAdjacentHTML("beforeend", html);
                             }
-                            self.afterAppend();
+                            self.afterAppend(true);
                         });
                     }).catch(function () {});
                 },

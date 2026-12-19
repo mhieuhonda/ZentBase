@@ -105,6 +105,9 @@ fn create_table_ddl(physical_name: &str, defs: &[FieldDef]) -> String {
         "created_by uuid".to_owned(),
         "modified_by uuid".to_owned(),
         "deleted_at timestamptz".to_owned(),
+        // V2-10: xoá vĩnh viễn = soft-delete hai tầng; mốc này truyền qua
+        // delta sync federation để mirror gỡ bản ghi đúng lúc.
+        "purged_at timestamptz".to_owned(),
         "seq bigint generated always as identity unique".to_owned(),
     ];
     for def in defs {
@@ -456,6 +459,52 @@ pub async fn remove_field(pool: &PgPool, table_id: Uuid, field_id: Uuid) -> Resu
     )))
     .execute(&mut *tx)
     .await?;
+    // V2-27: view còn sort/filter/group theo field vừa xoá thì mọi lần load
+    // Err → 500 cho cả nhóm dùng view. Dọn ngay trong cùng transaction: bỏ
+    // đúng mục dính tới field, giữ nguyên phần còn lại của config.
+    let views: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, config from db_views v
+         join db_tables t on t.id = v.table_id where t.id = $1",
+    )
+    .bind(table_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (vid, cfg_json) in views {
+        if let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(&cfg_json) {
+            let mut changed = false;
+            for key in ["sorts", "filters"] {
+                if let Some(arr) = cfg.get_mut(key).and_then(|v| v.as_array_mut()) {
+                    let before = arr.len();
+                    arr.retain(|item| {
+                        item.get("field").and_then(|f| f.as_str()) != Some(f.key.as_str())
+                    });
+                    if arr.len() != before {
+                        changed = true;
+                    }
+                }
+            }
+            for key in ["group_field", "card_field", "date_field"] {
+                if cfg.get(key).and_then(|v| v.as_str()) == Some(f.key.as_str()) {
+                    cfg.as_object_mut().unwrap().remove(key);
+                    changed = true;
+                }
+            }
+            if let Some(arr) = cfg.get_mut("form_fields").and_then(|v| v.as_array_mut()) {
+                let before = arr.len();
+                arr.retain(|v| v.as_str() != Some(f.key.as_str()));
+                if arr.len() != before {
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = sqlx::query("update db_views set config = $2 where id = $1")
+                    .bind(vid)
+                    .bind(cfg.to_string())
+                    .execute(&mut *tx)
+                    .await;
+            }
+        }
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -813,6 +862,12 @@ fn sort_column(schema: &TableSchema, key: &str) -> Result<String, AppError> {
             let f = schema
                 .field(key)
                 .ok_or_else(|| AppError(anyhow::anyhow!("trường sắp xếp {key} không tồn tại")))?;
+            // V2-25: created_by/modified_by là CỘT HỆ THỐNG — trước đây rơi
+            // vào nhánh JSONB data->>'key' (luôn NULL) làm sort vô tác dụng
+            // và cursor phân trang trùng/skip.
+            if matches!(f.field_type.as_str(), "created_by" | "modified_by") {
+                return Ok(f.field_type.clone());
+            }
             if fields::ddl_for(&f.key, &f.field_type).is_some() {
                 Ok(fields::column_name(&f.key))
             } else if f.field_type == "auto_number" {
@@ -1380,6 +1435,146 @@ pub async fn update_record(
 
 /// Tính lại các trường formula cho một bản ghi vừa ghi (G4: grid phải hiển thị
 /// giá trị mới ngay sau khi sửa ô, không chờ gọi recompute tay).
+/// Tra (bảng vật lý, khoá trường đích) từ link_field_id + target_field_id
+/// trong config của lookup/rollup (V2-26) — trả None khi cấu hình chưa đủ.
+async fn lookup_target(
+    pool: &PgPool,
+    schema: &TableSchema,
+    f: &FieldRow,
+) -> Result<Option<(String, String, String)>, AppError> {
+    let Some(link_field_id) = f.config.get("link_field_id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let Some(target_field_id) = f.config.get("target_field_id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let Some(link_field) = schema
+        .fields
+        .iter()
+        .find(|lf| lf.id.to_string() == link_field_id)
+    else {
+        return Ok(None);
+    };
+    let link_key = link_field.key.clone();
+    let Some(target_table) = link_field
+        .config
+        .get("target_table_id")
+        .and_then(Value::as_str)
+    else {
+        return Ok(None);
+    };
+    // Bảng vật lý + khoá trường đích theo UUID trong db_tables / fields.
+    let physical: Option<String> =
+        sqlx::query_scalar("select physical_name from db_tables where id = $1")
+            .bind(target_table)
+            .fetch_optional(pool)
+            .await?;
+    let Some(physical) = physical else {
+        return Ok(None);
+    };
+    let target_key: Option<String> = sqlx::query_scalar("select key from fields where id = $1")
+        .bind(target_field_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(target_key) = target_key else {
+        return Ok(None);
+    };
+    Ok(Some((physical, link_key, target_key)))
+}
+
+/// Giá trị lookup: mảng giá trị trường đích của các bản ghi được liên kết.
+async fn compute_lookup_value(
+    pool: &PgPool,
+    schema: &TableSchema,
+    rec: &RecordOut,
+    f: &FieldRow,
+) -> Result<Option<Value>, AppError> {
+    let Some((physical, link_key, target_key)) = lookup_target(pool, schema, f).await? else {
+        return Ok(None);
+    };
+    let ids: Vec<Uuid> = rec
+        .data
+        .get(&link_key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(Some(Value::Array(vec![])));
+    }
+    // Cột riêng f_<key> hoặc JSONB data->>'key': đọc cả hai theo hình dạng
+    // select của bản ghi thường — dùng data (JSONB) cho gọn, đủ cho hiển thị.
+    let rows: Vec<(Uuid, Value)> = sqlx::query_as(AssertSqlSafe(format!(
+        "select id::text, data from (select id, data from {physical}) t where id = any($1)"
+    )))
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError(anyhow::anyhow!("lookup: {e}")))?;
+    let values: Vec<Value> = rows
+        .iter()
+        .map(|(_, data)| data.get(&target_key).cloned().unwrap_or(Value::Null))
+        .collect();
+    Ok(Some(Value::Array(values)))
+}
+
+/// Giá trị rollup: tổng hợp số (sum/avg/min/max/count) trên trường đích của
+/// các bản ghi liên kết (V2-26).
+async fn compute_rollup_value(
+    pool: &PgPool,
+    schema: &TableSchema,
+    rec: &RecordOut,
+    f: &FieldRow,
+) -> Result<Option<Value>, AppError> {
+    let agg = f
+        .config
+        .get("aggregate")
+        .and_then(Value::as_str)
+        .unwrap_or("sum");
+    let Some((physical, link_key, target_key)) = lookup_target(pool, schema, f).await? else {
+        return Ok(None);
+    };
+    let ids: Vec<Uuid> = rec
+        .data
+        .get(&link_key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        // Không có liên kết: count = 0, agg khác không có gì để tính.
+        return Ok(if agg == "count" {
+            Some(Value::from(0i64))
+        } else {
+            None
+        });
+    }
+    let rows: Vec<(Uuid, Value)> = sqlx::query_as(AssertSqlSafe(format!(
+        "select id::text, data from (select id, data from {physical}) t where id = any($1)"
+    )))
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError(anyhow::anyhow!("rollup: {e}")))?;
+    let values: Vec<f64> = rows
+        .iter()
+        .filter_map(|(_, data)| data.get(&target_key))
+        .filter_map(Value::as_number)
+        .filter_map(|n| n.as_f64())
+        .collect();
+    let out =
+        crate::compute::rollup_aggregate(agg, &values).map_err(|e| AppError(anyhow::anyhow!(e)))?;
+    Ok(Some(out))
+}
+
 async fn finalize_computed(
     pool: &PgPool,
     schema: &TableSchema,
@@ -1390,16 +1585,31 @@ async fn finalize_computed(
     };
     let mut patch = Map::new();
     for f in &schema.fields {
-        if f.field_type != "formula" {
-            continue;
-        }
-        let Some(expr_str) = f.config.get("expression").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Ok(expr) = crate::compute::parse_formula(expr_str) {
-            if let Ok(v) = crate::compute::compute_formula(&expr, &rec.data, schema) {
-                patch.insert(f.key.clone(), v);
+        match f.field_type.as_str() {
+            "formula" => {
+                let Some(expr_str) = f.config.get("expression").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Ok(expr) = crate::compute::parse_formula(expr_str) {
+                    if let Ok(v) = crate::compute::compute_formula(&expr, &rec.data, schema) {
+                        patch.insert(f.key.clone(), v);
+                    }
+                }
             }
+            // V2-26: lookup/rollup từng chỉ được viết mà không bao giờ được
+            // tính (cả 4 hàm compute allow(dead_code)) — nối vào pipeline ở
+            // đây: đọc liên kết của bản ghi, nạp hàng đích rồi tra поле.
+            "lookup" => {
+                if let Some(v) = compute_lookup_value(pool, schema, &rec, f).await? {
+                    patch.insert(f.key.clone(), v);
+                }
+            }
+            "rollup" => {
+                if let Some(v) = compute_rollup_value(pool, schema, &rec, f).await? {
+                    patch.insert(f.key.clone(), v);
+                }
+            }
+            _ => {}
         }
     }
     let mut rec = rec;
@@ -1601,7 +1811,23 @@ fn cursor_chain(
         let col = sort_column(schema, &sorts[i].field)?;
         let cmp = if sorts[i].dir == "desc" { "<" } else { ">" };
         let p = ph(i);
-        chain = format!("({col} {cmp} {p} or ({col} = {p} and {chain}))");
+        // 2.12: giá trị cột sort NULL làm cả chuỗi UNKNOWN (col < NULL =
+        // NULL) → trang sau rỗng vĩnh viễn. Xử lý tường minh ba nhánh NULL:
+        //   - cả hai NULL: coi bằng nhau (đi sâu chuỗi id như "=").
+        //   - cursor NULL, cột không NULL: NULL sắp trước mọi giá trị theo
+        //     Postgres (NULLS FIRST khi ASC) → "đứng sau" khi ASC là đúng.
+        //   - cursor không NULL, cột NULL: cột đứng trước → không thoả.
+        let null_cmp = if sorts[i].dir == "desc" {
+            // DESC: NULLS LAST — NULL lớn hơn mọi giá trị: cursor NULL thì
+            // mọi giá trị thật đều "đứng sau"; cột NULL chỉ bằng chuỗi khi
+            // cursor cũng NULL.
+            format!("({col} is not null and {col} {cmp} {p} or ({col} is null and {p} is null))")
+        } else {
+            format!(
+                "({col} {cmp} {p} or ({col} is null and {p} is null) or ({col} is not null and {p} is null))"
+            )
+        };
+        chain = format!("({null_cmp} or ({col} = {p} and {chain}))");
     }
     Ok(chain)
 }
@@ -1953,12 +2179,18 @@ mod g4_filter_tests {
         ];
         let values_stack = vec![serde_json::json!("2026-01-02"), serde_json::json!(7)];
         let chain_stack = cursor_chain(&s, &sorts_stack, 1, &values_stack).unwrap();
+        // 2.12: chuỗi cursor giờ xử lý NULL tường minh — cột asc so sánh
+        // trước `$n`, nhánh NULL-nếu-cả-hai-bằng, và cột null đứng trước.
         assert!(
             chain_stack.contains("f_ngay > $2::text::date"),
             "cột đầu asc: chuỗi {chain_stack}"
         );
         assert!(
-            chain_stack.contains("and (f_sl < $3::bigint"),
+            chain_stack.contains("f_ngay is null and $2::text::date is null"),
+            "cả hai NULL coi bằng (asc): chuỗi {chain_stack}"
+        );
+        assert!(
+            chain_stack.contains("f_sl < $3::bigint"),
             "chồng hai mức: chuỗi {chain_stack}"
         );
         assert!(

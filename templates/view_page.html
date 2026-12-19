@@ -13,7 +13,7 @@
         {% if v.trashed %}
         <a class="btn-ghost" href="/app/views/{{ v.view_id }}">{{ "Bản ghi đang sống"|tr }}</a>
         {% else %}
-        <a class="btn-ghost" href="/app/views/{{ v.view_id }}?trash=1">Thùng rác ({{ v.trashed_count }})</a>
+        <a class="btn-ghost" href="/app/views/{{ v.view_id }}?trash=1">{{ "Thùng rác"|tr }} ({{ v.trashed_count }})</a>
         {% endif %}
         {% endif %}
     </p>
@@ -75,12 +75,12 @@
     {% endif %}
     {% if v.can_share %}
     <form method="post" action="/app/views/{{ v.view_id }}/share" class="inline-form">
-        <button type="submit" class="linklike">{% if v.shared %}Tắt chia sẻ{% else %}Chia sẻ link chỉ đọc{% endif %}</button>
+        <button type="submit" class="linklike">{% if v.shared %}{{ "Tắt chia sẻ"|tr }}{% else %}{{ "Chia sẻ link chỉ đọc"|tr }}{% endif %}</button>
     {% include "csrf_field.html" %}</form>
     {% endif %}
     {% if v.can_admin %}
     <form method="post" action="/app/views/{{ v.view_id }}/lock" class="inline-form">
-        <button type="submit" class="linklike">{% if v.is_locked %}Mở khóa cấu hình{% else %}Khóa cấu hình{% endif %}</button>
+        <button type="submit" class="linklike">{% if v.is_locked %}{{ "Mở khóa cấu hình"|tr }}{% else %}{{ "Khóa cấu hình"|tr }}{% endif %}</button>
     {% include "csrf_field.html" %}</form>
     {% endif %}
     {% if v.is_locked %}

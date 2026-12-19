@@ -181,7 +181,9 @@ async fn render_files_page(
         } else if q.trash.as_deref() == Some("1") {
             (
                 files::trashed_folders(&state.pool, owner).await?,
-                files::files_in(&state.pool, None, owner, true).await?,
+                // V2-18: tệp bị xoá cùng thư mục (thư mục bị xoá cả cây) cũng
+                // phải hiện — dùng đúng hàm của API thay vì liệt kê tệp kho gốc.
+                files::directly_trashed_files(&state.pool, owner).await?,
                 "trash",
             )
         } else {
@@ -366,16 +368,17 @@ async fn upload_via_stream<S>(
 where
     S: futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send,
 {
-    files::check_quota(
-        &state.pool,
-        user,
-        256 * 1024 * 1024,
-        state.config.file_quota_mb,
-    )
-    .await?;
+    // V2-19: bỏ pre-check hằng cứng 256 MB — nó biến 256 MB cuối quota thành
+    // "vùng chết" (không tải nổi cả tệp 1 KB). Kích thước thật chỉ biết sau khi
+    // stream xong; check quota lúc đó là đủ (blob tạm bị dọn nếu vượt).
     let tmp_key = format!("blobs-tmp/{}", Uuid::new_v4());
     let (checksum, size) = state.files.write_streamed(&tmp_key, stream).await?;
-    files::check_quota(&state.pool, user, size as i64, state.config.file_quota_mb).await?;
+    if let Err(e) =
+        files::check_quota(&state.pool, user, size as i64, state.config.file_quota_mb).await
+    {
+        let _ = state.files.delete(&tmp_key).await;
+        return Err(e);
+    }
     files::finalize_blob(&state.files, &tmp_key, &checksum).await?;
     match files::store_content(
         &state.pool,
@@ -593,6 +596,7 @@ pub async fn copy_file_submit(
         id,
         folder,
         current.can(authz::FILE_MANAGE),
+        state.config.file_quota_mb,
     )
     .await
     {
@@ -831,6 +835,7 @@ pub async fn copy_folder_submit(
         id,
         parent,
         current.can(authz::FILE_MANAGE),
+        state.config.file_quota_mb,
     )
     .await
     {
@@ -1230,8 +1235,31 @@ pub struct ShareQuery {
 }
 
 /// Cookie truy cập chia sẻ (cấp sau khi nhập đúng mật khẩu).
-fn share_cookie(share_id: Uuid, key: &str) -> String {
-    format!("zb_fs_{share_id}={key}; Path=/f/; HttpOnly; SameSite=Lax; Max-Age=86400")
+/// Cookie key chia sẻ tệp: Secure theo cấu hình cookie của hệ thống (V2-30),
+/// Max-Age không vượt vòng đời còn lại của share.
+fn share_cookie(
+    share_id: Uuid,
+    key: &str,
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> String {
+    let secure = if std::env::var("ZB_SECURE_COOKIES")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        "; Secure"
+    } else {
+        ""
+    };
+    // Hạn cookie = min(24h, phần đời còn lại của share); share hết hạn thì
+    // cookie cũng chết theo thay vì sống thêm 24 giờ vô nghĩa.
+    let max_age = match expires_at {
+        Some(exp) => {
+            let remain = (exp - chrono::Utc::now()).num_seconds().clamp(0, 86400);
+            remain
+        }
+        None => 86400,
+    };
+    format!("zb_fs_{share_id}={key}; Path=/f/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
 }
 
 fn cookie_key(headers: &HeaderMap, share_id: Uuid) -> Option<String> {
@@ -1438,7 +1466,7 @@ pub async fn share_password_submit(
         .await
         .map_err(|e| AppError(anyhow::anyhow!(e)))?;
     let mut res = Redirect::to(&format!("/f/{token}")).into_response();
-    if let Ok(hv) = HeaderValue::from_str(&share_cookie(share.id, &key)) {
+    if let Ok(hv) = HeaderValue::from_str(&share_cookie(share.id, &key, share.expires_at)) {
         res.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(res)

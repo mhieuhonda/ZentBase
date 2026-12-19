@@ -435,6 +435,9 @@ pub struct UploadRow {
     pub chunk_size: i64,
     pub received: i64,
     pub state: String,
+    /// Content-type phiên upload (V2-20) — hoàn tất sẽ ghi cho bản ghi tệp.
+    #[sqlx(default)]
+    pub content_type: String,
 }
 
 // ---------- khóa object ----------
@@ -872,6 +875,7 @@ pub async fn copy_folder(
     id: Uuid,
     new_parent: Option<Uuid>,
     is_admin: bool,
+    quota_mb: i64,
 ) -> Result<Uuid, String> {
     let f = owned_folder(pool, owner, id, is_admin).await?;
     if f.deleted_at.is_some() {
@@ -883,6 +887,22 @@ pub async fn copy_folder(
             return Err("không thể sao chép vào chính nó hoặc con của nó".into());
         }
     }
+    // V2-17: nhân bản thư mục nhân đôi usage theo kích thước cả cây — kiểm
+    // quota trước khi bắt đầu, không đợi người dùng lặp lại 5 lần 9 GB.
+    let bytes: i64 = sqlx::query_scalar(
+        "with recursive tree(fid) as (
+             select $1::uuid
+             union all
+             select f.id from folders f join tree t on f.parent_id = t.fid
+         )
+         select coalesce(sum(fl.size), 0)::bigint from files fl
+         where fl.folder_id in (select fid from tree) and fl.deleted_at is null",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("{e}"))?;
+    check_quota(pool, f.owner_id, bytes, quota_mb).await?;
     let mut tx = pool
         .begin()
         .await
@@ -1472,12 +1492,15 @@ pub async fn copy_file(
     id: Uuid,
     new_folder: Option<Uuid>,
     is_admin: bool,
+    quota_mb: i64,
 ) -> Result<FileRow, String> {
     let f = owned_file(pool, owner, id, is_admin).await?;
     if f.deleted_at.is_some() {
         return Err("không thể sao chép tệp đang ở thùng rác".into());
     }
     check_parent(pool, f.owner_id, new_folder).await?;
+    // V2-17: bản sao tăng usage đúng kích thước gốc — phải qua quota như upload.
+    check_quota(pool, f.owner_id, f.size, quota_mb).await?;
     let mut name = format!("{} (bản sao)", f.name);
     for i in 2..100 {
         let clash: i64 = sqlx::query_scalar(
@@ -1753,21 +1776,22 @@ pub async fn check_quota(
     extra: i64,
     default_mb: i64,
 ) -> Result<(), String> {
-    // Khóa tư vấn theo user (một khoá cho toàn bộ luồng upload của user):
-    // giữ trong scope này, nhả khi xong — mọi người upload cùng lúc sẽ xếp
-    // hàng tuần tự ở đúng đoạn check → ghi này. Lưu ý: pg_advisory_xact_lock
-    // trả về void — thực thi bằng execute, không decode kết quả.
+    // V2-16: pg_advisory_xact_lock chỉ có ý nghĩa trong transaction — gọi qua
+    // pool tự do thì khoá tự nhả ngay trong cùng câu lệnh (chống TOCTOU
+    // giả). Giờ khoá + đọc usage + so quota nằm trong một tx ngắn, commit
+    // để nhả khoá.
     let lock: i64 = i64::from_le_bytes(*user.as_bytes().first_chunk::<8>().unwrap_or(&[0; 8]));
+    let mut tx = pool.begin().await.map_err(|e| format!("{e}"))?;
     sqlx::query("select pg_advisory_xact_lock($1)")
         .bind(lock)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| format!("{e}"))?;
-    let usage = user_usage(pool, user).await.map_err(|e| format!("{e}"))?;
-    let quota = effective_quota(pool, user, default_mb)
-        .await
-        .map_err(|e| format!("{e}"))?;
+    let usage = user_usage_tx(&mut tx, user).await?;
+    let quota = effective_quota_tx(&mut tx, user, default_mb).await?;
     if usage + extra > quota {
+        // rollback cũng nhả advisory lock — dùng Err như cũ.
+        let _ = tx.rollback().await;
         return Err(format!(
             "vượt quota: đang dùng {}, thêm {} vượt giới hạn {}",
             human_bytes(usage),
@@ -1775,7 +1799,37 @@ pub async fn check_quota(
             human_bytes(quota)
         ));
     }
+    tx.commit().await.map_err(|e| format!("{e}"))?;
     Ok(())
+}
+
+/// user_usage trên một transaction đang giữ advisory lock (V2-16).
+async fn user_usage_tx(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, String> {
+    let n: i64 = sqlx::query_scalar(
+        "select coalesce(sum(v.size), 0)::bigint from file_versions v
+         join files f on f.id = v.file_id
+         where f.owner_id = $1",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| format!("{e}"))?;
+    Ok(n)
+}
+
+/// effective_quota trên một transaction đang giữ advisory lock (V2-16) —
+/// cùng logic hàm gốc: cột quota_bytes (bytes) hoặc mặc định theo MB.
+async fn effective_quota_tx(
+    tx: &mut sqlx::PgConnection,
+    user: Uuid,
+    default_mb: i64,
+) -> Result<i64, String> {
+    let q: Option<Option<i64>> = sqlx::query_scalar("select quota_bytes from users where id = $1")
+        .bind(user)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("{e}"))?;
+    Ok(q.flatten().unwrap_or_else(|| default_mb * 1024 * 1024))
 }
 
 /// Định dạng dung lượng thân thiện: KB / MB / GB.
@@ -1829,6 +1883,7 @@ pub async fn init_upload(
     size: i64,
     checksum: &str,
     chunk_size: i64,
+    content_type: &str,
 ) -> Result<UploadRow, String> {
     let name = sanitize_name(name)?;
     if checksum.len() != 64 || !checksum.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -1849,10 +1904,21 @@ pub async fn init_upload(
     }
     check_parent(pool, owner, folder_id).await?;
     // Quota kiểm tra ngay từ đầu để không nhận rác đã hỏng cấu hình.
-    check_quota(pool, owner, size, cfg.file_quota_mb).await?;
+    // 2.6: usage đếm CẢ các phiên upload active khác của user — N phiên
+    // init song song không còn lọt qua cửa sổ "usage chưa tăng".
+    let pending: i64 = sqlx::query_scalar(
+        "select coalesce(sum(size), 0)::bigint from file_uploads
+         where user_id = $1 and state = 'active' and id <> $2",
+    )
+    .bind(owner)
+    .bind(Uuid::nil())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("{e}"))?;
+    check_quota(pool, owner, size + pending, cfg.file_quota_mb).await?;
     let id: Uuid = sqlx::query_scalar(
-        "insert into file_uploads (user_id, folder_id, name, size, checksum, chunk_size)
-         values ($1, $2, $3, $4, $5, $6) returning id",
+        "insert into file_uploads (user_id, folder_id, name, size, checksum, chunk_size, content_type)
+         values ($1, $2, $3, $4, $5, $6, $7) returning id",
     )
     .bind(owner)
     .bind(folder_id)
@@ -1860,6 +1926,7 @@ pub async fn init_upload(
     .bind(size)
     .bind(checksum)
     .bind(chunk_size)
+    .bind(content_type)
     .fetch_one(pool)
     .await
     .map_err(|e| format!("lỗi tạo phiên upload: {e}"))?;
@@ -1873,12 +1940,14 @@ pub async fn init_upload(
         chunk_size,
         received: 0,
         state: "active".into(),
+        content_type: content_type.to_owned(),
     })
 }
 
 pub async fn upload_of(pool: &PgPool, id: Uuid) -> Result<Option<UploadRow>, AppError> {
     let row = sqlx::query_as::<_, UploadRow>(
-        "select id, user_id, folder_id, name, size, checksum, chunk_size, received, state
+        "select id, user_id, folder_id, name, size, checksum, chunk_size, received, state,
+                content_type
          from file_uploads where id = $1",
     )
     .bind(id)
@@ -2046,7 +2115,7 @@ pub async fn complete_upload(
         &u.name,
         &u.checksum,
         u.size,
-        "",
+        &u.content_type,
         cfg.file_versions,
     )
     .await;
@@ -2331,24 +2400,18 @@ pub fn share_alive(s: &ShareRow) -> bool {
 
 /// Cấp mã truy cập sau khi nhập đúng mật khẩu; cookie giữ mã này.
 pub async fn grant_share_access(pool: &PgPool, share: &ShareRow) -> Result<String, String> {
-    // Key truy cập chỉ cấp MỘT lần cho share: người sau nhập đúng mật khẩu
-    // dùng chung key đã cấp (lưu plaintext trong phiên này rồi trả cho họ) —
-    // không ghi đè hash cũ mà đá người xem trước đó ra ngoài.
-    // Key chưa từng cấp thì sinh mới; đã có thì trả lại bản trong DB không
-    // thể (chỉ lưu hash) — nên share có mật khẩu tạo key ngay khi tạo share.
-    match share.access_key_hash {
-        Some(_) => Err("chia sẻ này đã có người mở khoá — dùng cookie của lần đầu".into()),
-        None => {
-            let key = crate::auth::new_session_token();
-            sqlx::query("update file_shares set access_key_hash = $2 where id = $1")
-                .bind(share.id)
-                .bind(crate::auth::token_hash(&key))
-                .execute(pool)
-                .await
-                .map_err(|e| format!("{e}"))?;
-            Ok(key)
-        }
-    }
+    // 2.3: người xem nào nhập đúng mật khẩu cũng nhận được key truy cập —
+    // chia sẻ có mật khẩu giờ làm việc với nhiều người xem. Key mới nhất ghi
+    // đè hash cũ (người giữ key cũ bị thay) đúng thiết kế "đổi mật khẩu đá
+    // khoá cũ"; người xem trước vẫn mở lại bằng cách nhập mật khẩu lần nữa.
+    let key = crate::auth::new_session_token();
+    sqlx::query("update file_shares set access_key_hash = $2 where id = $1")
+        .bind(share.id)
+        .bind(crate::auth::token_hash(&key))
+        .execute(pool)
+        .await
+        .map_err(|e| format!("{e}"))?;
+    Ok(key)
 }
 
 /// Mã cookie có được cấp cho chia sẻ này không.

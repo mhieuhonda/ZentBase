@@ -795,49 +795,97 @@ async fn files_export(
         }));
     }
 
-    let mut buf = std::io::Cursor::new(vec![]);
-    {
-        let mut zip = ZipWriter::new(&mut buf);
+    // 2.7: mỗi tệp stream từ object store thẳng vào zip qua channel — RAM chỉ
+    // giữ metadata + một khối dữ liệu mỗi lúc; kho 10 GB không còn dồn
+    // server (trước đây Cursor::new(vec![]) nạp toàn bộ kho vào RAM).
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(8);
+    let state2 = state.clone();
+    let frows2 = frows.clone();
+    let folder_path2 = folder_path.clone();
+    let manifest2 = manifest.clone();
+    let folders2 = folders.clone();
+    let tx2 = tx.clone();
+    tokio::spawn(async move {
+        // ZipWriter là io::Write đồng bộ: chạy trong task spawn, channel đầy
+        // thì blocking_send chặn — back-pressure theo đúng tốc độ client đọc.
+        let mut sink = ChannelSink {
+            tx: tx2,
+            buf: Vec::with_capacity(1 << 20),
+        };
+        let mut zip = ZipWriter::new(&mut sink);
         let opts = SimpleFileOptions::default();
-        zip.start_file("manifest.json", opts)
-            .map_err(|e| AppError(anyhow::anyhow!("ghi zip lỗi: {e}")))?;
-        zip.write_all(
-            json!({
-                "exported_at": chrono::Utc::now().to_rfc3339(),
-                "files": manifest,
-                "folders": folders.iter().map(|f| json!({
-                    "id": f.id, "name": f.name, "path": folder_path.get(&f.id),
-                    "created_at": f.created_at.to_rfc3339(),
-                })).collect::<Vec<_>>()
-            })
-            .to_string()
-            .as_bytes(),
-        )
-        .unwrap();
-        for f in &frows {
+        let head = (|| -> Result<(), anyhow::Error> {
+            zip.start_file("manifest.json", opts)
+                .map_err(|e| anyhow::anyhow!("ghi zip lỗi: {e}"))?;
+            zip.write_all(
+                json!({
+                    "exported_at": chrono::Utc::now().to_rfc3339(),
+                    "files": manifest2,
+                    "folders": folders2.iter().map(|f| json!({
+                        "id": f.id, "name": f.name, "path": folder_path2.get(&f.id),
+                        "created_at": f.created_at.to_rfc3339(),
+                    })).collect::<Vec<_>>()
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .map_err(|e| anyhow::anyhow!("ghi zip lỗi: {e}"))?;
+            Ok(())
+        })();
+        if let Err(e) = head {
+            let _ = tx.send(Err(std::io::Error::other(e.to_string()))).await;
+            return;
+        }
+        for f in &frows2 {
             let dir = f
                 .folder_id
-                .and_then(|id| folder_path.get(&id).cloned())
+                .and_then(|id| folder_path2.get(&id).cloned())
                 .unwrap_or_default();
             let entry = if dir.is_empty() {
                 f.name.clone()
             } else {
                 format!("{dir}/{}", f.name)
             };
-            let Ok(blob) = state.files.get(&files::blob_key(&f.checksum)).await else {
+            let Ok(stream) = state2.files.get_stream(&files::blob_key(&f.checksum)).await else {
                 continue; // tệp lỗi không chặn phần còn lại của kho
             };
-            zip.start_file(safe_zip_path(&entry), opts)
-                .map_err(|e| AppError(anyhow::anyhow!("ghi zip lỗi: {e}")))?;
-            zip.write_all(&blob).unwrap();
+            let mut stream = std::pin::pin!(stream);
+            if let Err(e) = zip.start_file(safe_zip_path(&entry), opts) {
+                let _ = tx.send(Err(std::io::Error::other(e.to_string()))).await;
+                return;
+            }
+            while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
+                match chunk {
+                    Ok(b) => {
+                        if let Err(e) = zip.write_all(&b) {
+                            let _ = tx.send(Err(std::io::Error::other(e.to_string()))).await;
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e)).await;
+                        return;
+                    }
+                }
+            }
         }
-        zip.finish().unwrap();
-    }
-    Ok(file_response(
-        "file-store.zip",
-        "application/zip",
-        buf.into_inner(),
-    ))
+        if let Err(e) = zip.finish() {
+            let _ = tx.send(Err(std::io::Error::other(e.to_string()))).await;
+        }
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|chunk| (chunk, rx))
+    });
+    let mut res = Response::new(axum::body::Body::from_stream(stream));
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/zip"),
+    );
+    res.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"file-store.zip\""),
+    );
+    Ok(res)
 }
 
 #[cfg(test)]
@@ -885,5 +933,40 @@ mod tests {
             "Sheet",
             "toàn ký tự cấm thì về tên mặc định"
         );
+    }
+}
+
+/// Sink đồng bộ đẩy dữ liệu zip vào channel async: dồn nhỏ 1 MB trước khi
+/// chặn (channel đầy = back-pressure tự nhiên theo tốc độ client đọc).
+struct ChannelSink {
+    tx: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    buf: Vec<u8>,
+}
+
+impl std::io::Seek for ChannelSink {
+    fn seek(&mut self, _pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        // ZipWriter gọi Seek cho header — với stream không thể quay lại; zip
+        // ghi entry theo thứ tự nên no-op an toàn (0 = vị trí hiện tại).
+        Ok(0)
+    }
+}
+
+impl std::io::Write for ChannelSink {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        if self.buf.len() >= 1 << 20 {
+            self.flush()?;
+        }
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let chunk = std::mem::take(&mut self.buf);
+        self.tx
+            .blocking_send(Ok(bytes::Bytes::from(chunk)))
+            .map_err(|_| std::io::Error::other("client ngắt kết nối"))?;
+        Ok(())
     }
 }

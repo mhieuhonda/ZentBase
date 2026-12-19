@@ -268,8 +268,22 @@ pub async fn import_loop(state: AppState) {
     )
     .execute(&state.pool)
     .await;
+    let mut since_sweep = std::time::Instant::now();
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        // V2-22: sweep định kỳ job running kẹt (panic giữa run_job trước đây
+        // chỉ được dọn lúc boot): quá 30 phút chưa xong là bỏ dở.
+        if since_sweep.elapsed() >= std::time::Duration::from_secs(600) {
+            since_sweep = std::time::Instant::now();
+            let _ = sqlx::query(
+                "update import_jobs set status = 'failed',
+                     error = 'job kẹt trạng thái running quá 30 phút — đánh dấu hỏng',
+                     finished_at = now()
+                 where status = 'running' and started_at < now() - interval '30 minutes'",
+            )
+            .execute(&state.pool)
+            .await;
+        }
         let claimed: Option<Uuid> = sqlx::query_scalar(
             "update import_jobs set status = 'running', started_at = now()
              where id = (

@@ -759,12 +759,36 @@ async fn retention_sweep(state: &AppState) -> sqlx::Result<()> {
     .execute(&state.pool)
     .await?
     .rows_affected();
-    if runs + audit + notif > 0 {
+    // V2-21: ba bảng phình nhanh nhất hệ thống trước đây không có lệnh
+    // DELETE nào — webhook_deliveries sinh hàng mỗi thay đổi bản ghi × mỗi
+    // webhook; import/plugin Runs giữ lại trọn lịch sử chạy.
+    let deliveries: u64 = sqlx::query(
+        "delete from webhook_deliveries where created_at < now() - interval '30 days' and status in ('done', 'dead')",
+    )
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    let imports: u64 = sqlx::query(
+        "delete from import_jobs where created_at < now() - interval '90 days' and status in ('done', 'failed')",
+    )
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    let plugin_runs: u64 = sqlx::query(
+        "delete from plugin_runs where created_at < now() - interval '90 days' and status in ('done', 'failed', 'timeout')",
+    )
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    if runs + audit + notif + deliveries + imports + plugin_runs > 0 {
         tracing::info!(
             runs,
             audit,
             notif,
-            "dọn dữ liệu cũ: runs/audit/notifications"
+            deliveries,
+            imports,
+            plugin_runs,
+            "dọn dữ liệu cũ: runs/audit/notifications/deliveries/imports/plugin_runs"
         );
     }
     Ok(())
