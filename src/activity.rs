@@ -248,6 +248,7 @@ mod tests {
                 base_id: Uuid::nil(),
                 name: "T".into(),
                 physical_name: "rec_x".into(),
+                e2ee_base: false,
             },
             fields: vec![field("ten"), field("so_luong")],
         }

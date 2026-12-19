@@ -48,6 +48,31 @@ const COMPACT_AFTER: i64 = 500;
 /// ngẫu nhiên — trùng 1 xác suất 2⁻⁴⁸, bỏ qua).
 const SERVER_SITE: u64 = 1;
 
+/// Site của MỖI NGƯỜI cho một tệp — trước đây client tự sinh và tự khai,
+/// kẻ ác ý POST op với id `<site_người_khác>:counter_lớn` nuốt chữ của người
+/// thật (Dup) hoặc làm cả batch Malformed (audit V2-3). Giờ server tính
+/// deterministic từ (user, file) bằng SHA-256 rồi cắt 48 bit — người thật
+/// luôn cùng site, người khác không thể mạo danh.
+fn site_of_user(user: Uuid, file_id: Uuid) -> u64 {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(user.as_bytes());
+    h.update(file_id.as_bytes());
+    let d = h.finalize();
+    // 48 bit từ 6 byte đầu (dịch phải 16 bit); cấm 0 và trùng SERVER_SITE (1).
+    let site = u64::from_be_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]) >> 16;
+    if site == 0 || site == SERVER_SITE {
+        return 0xabcdef;
+    }
+    site
+}
+
+/// Trích site từ id dạng dây "site:counter".
+fn site_of_wire(id: &str) -> Option<u64> {
+    let (site, _) = id.split_once(':')?;
+    u64::from_str_radix(site, 16).ok()
+}
+
 // ---------- truy cập ----------
 
 /// Tệp người dùng được mở: chủ tệp hoặc quyền `file.manage`. None = 404
@@ -429,7 +454,14 @@ pub async fn ops_index(
         state.docs.get_or_build(&state, &f).await?;
     }
     let rows = read_rows(&state, f.id, after).await?;
-    Ok(ok_json(json!({ "rows": rows, "replayed": rows.len() })))
+    // Site server gán cho (người dùng, tệp) — client dùng site này để gõ,
+    // không còn tự sinh 48-bit (chống mạo danh site, audit V2-3).
+    let site = site_of_user(current.user.id, f.id);
+    Ok(ok_json(json!({
+        "rows": rows,
+        "replayed": rows.len(),
+        "site": format!("{site:x}"),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -500,6 +532,24 @@ pub async fn ops_submit(
             ))
         }
     };
+    // Chống mạo danh site (V2-3): mọi op phải mang đúng site server gán
+    // cho (người gửi, tệp) — không chấp nhận site của người khác.
+    let expected_site = site_of_user(current.user.id, f.id);
+    for op in &parsed {
+        let site_in_op = match op {
+            crdt::WireOp::Ins { id, .. } => site_of_wire(id),
+            crdt::WireOp::Del { id, .. } => site_of_wire(id),
+        };
+        match site_in_op {
+            Some(site) if site == expected_site || site == SERVER_SITE => {}
+            _ => {
+                return Ok(err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "thao tác không hợp lệ",
+                ));
+            }
+        }
+    }
     let mut guard = state.docs.inner.lock().await;
     let mut st = match guard.get(&f.id) {
         Some(s) => s.clone(),

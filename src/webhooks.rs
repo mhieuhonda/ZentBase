@@ -118,16 +118,24 @@ pub async fn enqueue_for_owner(state: &AppState, owner: Uuid, event: &str, paylo
 /// Vòng quét worker: giao các giao hàng đến hạn, hẹn retry hoặc chôn, và
 /// tắt tạm webhook lỗi kéo dài.
 pub async fn delivery_loop(state: AppState) {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .expect("không dựng được HTTP client cho webhook");
+    let client = webhook_client();
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         if let Err(e) = run_one_round(&state, &client).await {
             tracing::warn!(%e, "vòng giao webhook lỗi");
         }
     }
+}
+
+/// HTTP client gửi webhook: không theo redirect. Guard chỉ xét URL khai báo
+/// lúc tạo; một redirect 302 từ domain công cộng về 169.254.169.254 có thể
+/// kéo payload (dữ liệu bản ghi + chữ ký) vào mạng nội bộ — chặn ngang.
+pub fn webhook_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("không dựng được HTTP client cho webhook")
 }
 
 #[derive(sqlx::FromRow)]
@@ -551,6 +559,7 @@ async fn test_api(
     let signature = sign_payload(&secret, &body);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| AppError(anyhow::anyhow!("không dựng được HTTP client: {e}")))?;
     let outcome = client

@@ -453,6 +453,9 @@ pub struct RemoteWellKnown {
 pub fn fed_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        // Không theo redirect: URL peer được guard lúc khai báo, redirect
+        // không kiểm soát có thể kéo request signed đi endpoint khác.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("không dựng được HTTP client federation")
 }
@@ -2885,10 +2888,12 @@ async fn render_page(
     let rows = outbound_rows(&state.pool).await?;
     let mut outbound = vec![];
     for s in &rows {
+        // fed_shares chỉ có pending/accepted/revoked/closed — mã mời chỉ có
+        // ý nghĩa khi share còn pending (chờ bên nhận) hoặc accepted.
         let invite = match peers
             .iter()
             .find(|p| p.id == s.peer_id)
-            .filter(|_| s.status == "active")
+            .filter(|_| s.status == "pending" || s.status == "accepted")
         {
             Some(p) => {
                 invitation_code(

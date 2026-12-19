@@ -28,6 +28,10 @@ pub struct TableRow {
     pub base_id: Uuid,
     pub name: String,
     pub physical_name: String,
+    /// Bảng thuộc base E2EE: dữ liệu từng bản ghi là ciphertext client mã
+    /// hoá; server không validate giá trị plaintext (G13, audit V2-1).
+    #[sqlx(default)]
+    pub e2ee_base: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -63,7 +67,7 @@ impl TableSchema {
 
 pub async fn load_schema(pool: &PgPool, table_id: Uuid) -> Result<Option<TableSchema>, AppError> {
     let table = sqlx::query_as::<_, TableRow>(
-        "select id, base_id, name, physical_name from db_tables where id = $1",
+        "select id, base_id, name, physical_name, e2ee_base from db_tables where id = $1",
     )
     .bind(table_id)
     .fetch_optional(pool)
@@ -995,6 +999,33 @@ async fn check_attachments(
     Ok(())
 }
 
+/// Hình dạng bản ghi mã hoá đầu-cuối (G13): client gửi duy nhất một cặp
+/// `{enc, iv}` — toàn bộ giá trị trường đã được AES-GCM bằng DEK không gian.
+/// Server không validate gì thêm: không thấy gì để validate.
+pub fn validate_encrypted_record(data: &Value) -> Result<Map<String, Value>, AppError> {
+    let obj = data
+        .as_object()
+        .ok_or_else(|| AppError(anyhow::anyhow!("dữ liệu bản ghi cần là đối tượng")))?;
+    let enc = obj
+        .get("enc")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError(anyhow::anyhow!("bảng E2EE: thiếu ciphertext `enc`")))?;
+    let iv = obj
+        .get("iv")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError(anyhow::anyhow!("bảng E2EE: thiếu nonce `iv`")))?;
+    if enc.is_empty() || enc.len() > 8192 {
+        return Err(AppError(anyhow::anyhow!("ciphertext bản ghi quá lớn")));
+    }
+    if iv.is_empty() || iv.len() > 64 {
+        return Err(AppError(anyhow::anyhow!("nonce bản ghi không hợp lệ")));
+    }
+    let mut clean = Map::new();
+    clean.insert("enc".into(), Value::String(enc.into()));
+    clean.insert("iv".into(), Value::String(iv.into()));
+    Ok(clean)
+}
+
 /// Kiểm tra bản vá một phần (G4: sửa ô / panel): mỗi trường gửi lên đều phải
 /// hợp lệ, nhưng không bắt buộc gửi đủ trường bắt buộc như khi tạo mới.
 pub fn validate_patch(schema: &TableSchema, data: &Value) -> Result<Map<String, Value>, AppError> {
@@ -1078,10 +1109,42 @@ pub async fn insert_record(
 ) -> Result<RecordOut, AppError> {
     // G18: bảng mirror federation chỉ đọc — chặn trước khi validate.
     crate::federation::ensure_table_writable(pool, schema.table.id).await?;
-    let clean = validate_write(schema, data)?;
-    check_attachments(pool, user, schema, &clean).await?;
     let id = Uuid::new_v4();
     let physical = &schema.table.physical_name;
+    if schema.table.e2ee_base {
+        // V2-1: base E2EE — dữ liệu là ciphertext client mã hoá, ghi thẳng
+        // cột data; validate trường / attachment / công thức đều không áp
+        // dụng (server không thấy plaintext).
+        let clean = validate_encrypted_record(data)?;
+        let mut tx = pool.begin().await?;
+        sqlx::query(AssertSqlSafe(format!(
+            "insert into {physical} (id, created_by, modified_by, data) values ($1, $2, $3, $4::jsonb)"
+        ).as_str()))
+        .bind(id)
+        .bind(user)
+        .bind(user)
+        .bind(Value::Object(clean))
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| map_db_error(e, "tạo bản ghi E2EE"))?;
+        tx.commit().await?;
+        if user != Uuid::nil() {
+            crate::activity::log_record(
+                pool,
+                Some(user),
+                schema.table.id,
+                id,
+                "record.created",
+                serde_json::json!({ "e2ee": true }),
+            )
+            .await;
+        }
+        return get_record(pool, schema, id)
+            .await?
+            .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi vừa tạo không tìm thấy")));
+    }
+    let clean = validate_write(schema, data)?;
+    check_attachments(pool, user, schema, &clean).await?;
     let split = split_write(schema, &clean);
 
     let mut col_list: Vec<String> = vec!["id".into(), "created_by".into(), "modified_by".into()];
@@ -1168,6 +1231,42 @@ pub async fn update_record(
 ) -> Result<RecordOut, AppError> {
     // G18: bảng mirror federation chỉ đọc.
     crate::federation::ensure_table_writable(pool, schema.table.id).await?;
+    if schema.table.e2ee_base {
+        // V2-1: sửa bản ghi E2EE = thay toàn bộ ciphertext (client luôn gửi
+        // lại {enc, iv} của cả bản ghi sau khi giải — sửa ô tái mã hoá cả khối).
+        let clean = validate_encrypted_record(data)?;
+        let physical = &schema.table.physical_name;
+        let result = sqlx::query(AssertSqlSafe(
+            format!(
+                "update {physical} set modified_at = now(), modified_by = $1, data = $2::jsonb
+             where id = $3::uuid and deleted_at is null"
+            )
+            .as_str(),
+        ))
+        .bind(user)
+        .bind(Value::Object(clean))
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| map_db_error(e, "sửa bản ghi E2EE"))?;
+        if result.rows_affected() == 0 {
+            return Err(AppError(anyhow::anyhow!(
+                "bản ghi không tồn tại hoặc đã bị xoá"
+            )));
+        }
+        crate::activity::log_record(
+            pool,
+            Some(user),
+            schema.table.id,
+            id,
+            "record.updated",
+            serde_json::json!({ "e2ee": true }),
+        )
+        .await;
+        return get_record(pool, schema, id)
+            .await?
+            .ok_or_else(|| AppError(anyhow::anyhow!("bản ghi không tồn tại hoặc đã bị xoá")));
+    }
     // G4: bản vá một phần — chỉ các trường gửi lên mới được đổi.
     let clean = validate_patch(schema, data)?;
     check_attachments(pool, user, schema, &clean).await?;
@@ -1696,6 +1795,7 @@ mod g4_filter_tests {
                 base_id: Uuid::nil(),
                 name: "T".into(),
                 physical_name: "rec_x".into(),
+                e2ee_base: false,
             },
             fields: vec![
                 FieldRow {

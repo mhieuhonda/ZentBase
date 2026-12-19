@@ -670,6 +670,7 @@ mod tests {
                 base_id: Uuid::nil(),
                 name: "Sản phẩm".into(),
                 physical_name: "rec_abc".into(),
+                e2ee_base: false,
             },
             fields: vec![
                 FieldRow {

@@ -477,7 +477,9 @@ async fn ensure_blob(
     Ok(())
 }
 
-/// Tăng / giảm refcount; trả về refcount mới, 0 nghĩa là cần dọn object.
+/// Tăng / giảm refcount. Không tự xoá dòng đếm khi về 0: file_versions vẫn
+/// có thể trỏ checksum này (FK không có on delete), việc dọn chỉ được thực
+/// hiện ở `cleanup_blob` sau khi đếm số version thật sự còn sót.
 async fn bump_blob(pool: &PgPool, checksum: &str, delta: i32) -> Result<i32, String> {
     let n: i32 = sqlx::query_scalar(
         "update file_blobs set refcount = refcount + $2 where checksum = $1 returning refcount",
@@ -488,18 +490,11 @@ async fn bump_blob(pool: &PgPool, checksum: &str, delta: i32) -> Result<i32, Str
     .await
     .map_err(|e| format!("lỗi đếm tham chiếu blob: {e}"))?
     .unwrap_or(0);
-    if n == 0 {
-        // refcount về 0 (hoặc blob không còn dòng) — bỏ dòng đếm để dọn object.
-        sqlx::query("delete from file_blobs where checksum = $1 and refcount <= 0")
-            .bind(checksum)
-            .execute(pool)
-            .await
-            .map_err(|e| format!("lỗi dọn blob: {e}"))?;
-    }
     Ok(n)
 }
 
-/// Dọn object khi không còn phiên bản nào trỏ tới.
+/// Dọn object khi không còn phiên bản nào trỏ tới. Đây là nơi duy nhất được
+/// xoá dòng `file_blobs` — sau khi đã xác nhận không còn version tham chiếu.
 async fn cleanup_blob(store: &FileStore, pool: &PgPool, checksum: &str) -> Result<(), String> {
     let n: i64 = sqlx::query_scalar("select count(*) from file_versions where checksum = $1")
         .bind(checksum)
@@ -854,6 +849,7 @@ pub async fn purge_folder(
     .await
     .map_err(|e| format!("{e}"))?;
     let mut removed = 0;
+    // Giảm refcount trước khi cascade xoá file_versions (cùng lý do purge_file).
     for checksum in &checksums {
         let _ = bump_blob(pool, checksum, -1).await?;
     }
@@ -1639,13 +1635,18 @@ pub async fn purge_file(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("{e}"))?;
+    // Giảm refcount TRƯỚC khi xoá file: lúc này file_versions vẫn còn trỏ
+    // blob nên bump_blob không dọn file_blobs sớm — cleanup_blob chỉ xoá
+    // dòng đếm khi đã không còn version nào trỏ tới (FK không vi phạm).
+    for checksum in &checksums {
+        let _ = bump_blob(pool, checksum, -1).await?;
+    }
     sqlx::query("delete from files where id = $1")
         .bind(f.id)
         .execute(pool)
         .await
         .map_err(|e| format!("{e}"))?;
     for checksum in &checksums {
-        let _ = bump_blob(pool, checksum, -1).await?;
         cleanup_blob(store, pool, checksum).await?;
     }
     Ok(())
