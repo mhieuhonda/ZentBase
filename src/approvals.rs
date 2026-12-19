@@ -889,20 +889,20 @@ async fn render_page(
                 }),
             }
         }
-        users = sqlx::query_scalar(
-            "select username || case when display_name <> '' then ' (' || display_name || ')' else '' end
+        users = sqlx::query_as(
+            "select id::text, username || case when display_name <> '' then ' (' || display_name || ')' else '' end
              from users where is_active and not is_service order by username",
         )
         .fetch_all(&state.pool)
         .await?;
-        tables = sqlx::query_scalar(
-            "select b.name || ' / ' || t.name from db_tables t join bases b on b.id = t.base_id order by b.created_at, t.position",
+        tables = sqlx::query_as(
+            "select t.id::text, b.name || ' / ' || t.name from db_tables t join bases b on b.id = t.base_id order by b.created_at, t.position",
         )
         .fetch_all(&state.pool)
         .await?;
         // Thiết bị còn sống kèm chủ: "chủ — nhãn (id)".
-        devices = sqlx::query_scalar(
-            "select u.username || ' — ' || coalesce(d.label, 'thiết bị') || ' (' || d.id::text || ')'
+        devices = sqlx::query_as(
+            "select d.id::text, u.username || ' — ' || coalesce(d.label, 'thiết bị') || ' (' || d.id::text || ')'
              from e2ee_devices d join users u on u.id = d.user_id
              where d.revoked_at is null
              order by u.username, d.created_at",

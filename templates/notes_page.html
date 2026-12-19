@@ -46,7 +46,7 @@
             <input type="text" name="title" required maxlength="300" placeholder="{{ "Họp tuần, ý tưởng sản phẩm…"|tr }}">
         </label>
         <label>{{ "Nội dung (markdown)"|tr }}
-            <textarea name="body" rows="6" required placeholder="{{ "# Đầu đề&#10;- danh sách&#10;**đậm**, *nghiêng*, `code`"|tr }}"></textarea>
+            <textarea name="body" rows="6" required placeholder="{{ "# Đầu đề&#10;- danh sách&#10;**đậm**, *nghiêng*, `code`"|tr|safe }}"></textarea>
         </label>
         <label>{{ "Tag (phân cách bằng dấu phẩy)"|tr }}
             <input type="text" name="tags" maxlength="300" placeholder="{{ "viec, du-an"|tr }}">

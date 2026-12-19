@@ -303,9 +303,10 @@ img.brand-mini {
     top: 0;
     z-index: 10;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.4rem 0.75rem;
     padding: 0.6rem clamp(1rem, 4vw, 2rem);
     background: var(--surface);
     border-bottom: 1px solid var(--line);
@@ -333,8 +334,9 @@ img.brand-mini {
 
 .topbar-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.65rem;
+    gap: 0.4rem 0.65rem;
     min-width: 0;
 }
 
@@ -547,7 +549,8 @@ img.brand-mini {
 
 .topbar-nav {
     display: flex;
-    gap: 0.9rem;
+    flex-wrap: wrap;
+    gap: 0.55rem 0.9rem;
 }
 
 .topbar-nav a {
@@ -555,6 +558,7 @@ img.brand-mini {
     text-decoration: none;
     font-size: 0.92rem;
     font-weight: 550;
+    white-space: nowrap;
 }
 
 .topbar-nav a:hover,

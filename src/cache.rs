@@ -256,7 +256,9 @@ pub async fn static_etag(req: Request, next: Next) -> Response {
     hasher.update(last_modified.as_bytes());
     hasher.update(length.as_bytes());
     let etag = format!("\"{:x}\"", hasher.finalize());
-    let cache_control = "public, max-age=86400";
+    // no-cache + ETag: trình duyệt luôn kiểm tra lại — sau mỗi lần deploy CSS/JS
+// mới phục vụ ngay, không giữ bản cũ cả ngày; không đổi thì trả 304 nhẹ.
+    let cache_control = "no-cache";
     if etag_matches(inm.as_deref(), &etag) {
         let mut not_modified = Response::builder()
             .status(StatusCode::NOT_MODIFIED)

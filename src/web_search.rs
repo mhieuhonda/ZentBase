@@ -13,7 +13,7 @@ use crate::templates::{HtmlTemplate, SearchPageTemplate, UserView};
 
 #[derive(Deserialize)]
 pub struct SearchPageQuery {
-    pub q: String,
+    pub q: Option<String>,
 }
 
 pub async fn search_page(
@@ -21,7 +21,7 @@ pub async fn search_page(
     current: CurrentUser,
     Query(q): Query<SearchPageQuery>,
 ) -> Result<Response, AppError> {
-    let query = q.q.trim().to_owned();
+    let query = q.q.unwrap_or_default().trim().to_owned();
     let results = search::global_search(
         &state.pool,
         &state.meta,

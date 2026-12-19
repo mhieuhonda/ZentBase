@@ -141,6 +141,18 @@ fn display_value(
                 .cloned()
                 .or_else(|| Some(format!("{}…", id.chars().take(8).collect::<String>())))
         }),
+        "datetime" | "created_time" | "modified_time" => v.as_str().and_then(|s| {
+            // Lưới hiện thời gian theo múi giờ đã cấu hình (mặc định
+            // Asia/Ho_Chi_Minh) — không đổ nguyên chuỗi RFC3339 dài xuống ô.
+            chrono::DateTime::parse_from_rfc3339(s)
+                .ok()
+                .map(|t| {
+                    let tz = crate::config::TZ_FALLBACK
+                        .get_or_init(|| chrono_tz::Asia::Ho_Chi_Minh);
+                    t.with_timezone(tz).format("%d/%m/%Y %H:%M").to_string()
+                })
+                .or_else(|| cell_text(v))
+        }),
         "attachment" => v.as_array().map(|arr| {
             let names: Vec<String> = arr
                 .iter()
