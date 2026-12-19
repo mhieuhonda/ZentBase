@@ -63,7 +63,9 @@ pub async fn provision(state: &AppState) -> anyhow::Result<()> {
                  interval_secs = excluded.interval_secs,
                  timeout_secs = excluded.timeout_secs,
                  write = excluded.write,
-                 is_active = true
+                 -- V2-24: không đè is_active — admin đã tắt plugin thì deploy
+                 -- sau không tự bật lại (plugin write=true chạy lại).
+                 is_active = plugins.is_active
              returning id",
         )
         .bind(&decl.name)
@@ -100,12 +102,15 @@ pub async fn provision(state: &AppState) -> anyhow::Result<()> {
         .bind(user_id)
         .execute(&state.pool)
         .await?;
+        // Token plugin có hạn (mặc định 30 ngày theo TOKEN_DEFAULT_DAYS) —
+        // xoay mỗi restart nên 30 ngày dư sức; không còn token "vĩnh viễn"
+        // tích tụ trong api_tokens (V2-24 / V2-8).
         let (trow, token) = crate::api_tokens::create_token(
             &state.pool,
             user_id,
             &format!("plugin auto: {}", decl.name),
             decl.write,
-            None,
+            Some(crate::api_tokens::TOKEN_DEFAULT_DAYS),
         )
         .await
         .map_err(anyhow::Error::msg)?;

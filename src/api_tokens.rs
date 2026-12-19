@@ -61,6 +61,25 @@ fn sha256_hex(s: &str) -> String {
 }
 
 /// Tạo token cho một người dùng; trả về (hàng, token đầy đủ để hiển thị một lần).
+/// Trần hạn token (V2-8): token là cửa sau chạy không cần phiên — không để
+/// "không hết hạn" như trước đây, trần 1 năm cho tác vụ tích hợp dài hạn.
+pub const TOKEN_MAX_DAYS: i64 = 365;
+/// Hạn mặc định khi người dùng bỏ trống ô số ngày.
+pub const TOKEN_DEFAULT_DAYS: i64 = 30;
+
+/// Thu hồi toàn bộ token của một người dùng (V2-9): gọi khi vô hiệu hoá tài
+/// khoản — activate lại sau đó không "hồi sinh" cửa sau đã bị đóng.
+pub async fn revoke_all_for_user(pool: &PgPool, user: Uuid) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query(
+        "update api_tokens set revoked_at = now()
+         where user_id = $1 and revoked_at is null",
+    )
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected())
+}
+
 pub async fn create_token(
     pool: &PgPool,
     user: Uuid,
@@ -73,8 +92,8 @@ pub async fn create_token(
         return Err(format!("tên token cần 1–{NAME_MAX} ký tự"));
     }
     if let Some(d) = expires_in_days {
-        if !(1..=3650).contains(&d) {
-            return Err("số ngày hết hạn cần từ 1 đến 3650, hoặc bỏ trống".into());
+        if !(1..=TOKEN_MAX_DAYS).contains(&d) {
+            return Err(format!("số ngày hết hạn cần từ 1 đến {TOKEN_MAX_DAYS}"));
         }
     }
     let token = new_token();
@@ -83,9 +102,12 @@ pub async fn create_token(
     } else {
         json!(["read"])
     };
-    // Kẹp số ngày vào 1..=3650: form có thể gửi số lạ, Duration::days tràn sẽ panic.
-    let expires =
-        expires_in_days.map(|d| chrono::Utc::now() + chrono::Duration::days(d.clamp(1, 3650)));
+    // V2-8: token bắt buộc có hạn — không còn "vĩnh viễn". Bỏ trống thì lấy
+    // mặc định 30 ngày; trần 365 ngày, form gửi số lạ bị kẹp lại thay vì panic.
+    let d = expires_in_days
+        .unwrap_or(TOKEN_DEFAULT_DAYS)
+        .clamp(1, TOKEN_MAX_DAYS);
+    let expires = Some(chrono::Utc::now() + chrono::Duration::days(d));
     let row = sqlx::query_as::<_, TokenRow>(
         "insert into api_tokens (user_id, name, token_hash, prefix, scopes, expires_at)
          values ($1, $2, $3, $4, $5::jsonb, $6)

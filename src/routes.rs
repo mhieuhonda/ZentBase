@@ -1,6 +1,6 @@
 //! Định tuyến HTTP của ứng dụng.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::extract::Request;
@@ -1107,7 +1107,7 @@ async fn login_submit(
 ) -> Result<Response, AppError> {
     let ip = client_ip(&headers, &addr);
     if !state.rate_limiter.check(
-        &ratelimit::action_key(addr.ip(), "login"),
+        &ratelimit::action_key(real_ip(&headers, &addr), "login"),
         LOGIN_ATTEMPTS,
         ATTEMPT_WINDOW,
     ) {
@@ -1228,7 +1228,7 @@ async fn register_submit(
 ) -> Result<Response, AppError> {
     let ip = client_ip(&headers, &addr);
     if !state.rate_limiter.check(
-        &ratelimit::action_key(addr.ip(), "register"),
+        &ratelimit::action_key(real_ip(&headers, &addr), "register"),
         REGISTER_ATTEMPTS,
         ATTEMPT_WINDOW,
     ) {
@@ -1530,7 +1530,7 @@ async fn change_password(
     let ip = client_ip(&headers, &addr);
     // Đổi mật khẩu là cánh cửa nhạy cảm: giới hạn số lần thử như đăng nhập.
     if !state.rate_limiter.check(
-        &ratelimit::action_key(addr.ip(), "password"),
+        &ratelimit::action_key(real_ip(&headers, &addr), "password"),
         LOGIN_ATTEMPTS,
         ATTEMPT_WINDOW,
     ) {
@@ -1909,18 +1909,22 @@ async fn deactivate_submit(
         .await);
     }
 
-    // Vô hiệu hoá kéo theo thu hồi mọi phiên đang chạy của người đó.
+    // Vô hiệu hoá kéo theo thu hồi mọi phiên đăng running của người đó.
     sqlx::query("update users set is_active = false, updated_at = now() where id = $1")
         .bind(target_id)
         .execute(&state.pool)
         .await?;
     auth::revoke_all_sessions(&state.pool, target_id, None).await?;
+    // V2-9: API token cũng phải chết cùng tài khoản — nếu không, chu kỳ
+    // deactivate → activate hồi sinh tức thì mọi token cũ làm "cửa hậu sống
+    // sót" chạy không cần phiên.
+    let revoked_tokens = crate::api_tokens::revoke_all_for_user(&state.pool, target_id).await?;
     auth::audit(
         &state.pool,
         Some(current.current.user.id),
         "member.deactivated",
         &target.username,
-        json!({ "user_id": target_id }),
+        json!({ "user_id": target_id, "api_tokens_revoked": revoked_tokens }),
         ip.as_deref(),
     )
     .await?;
@@ -2187,7 +2191,7 @@ async fn invite_register_submit(
     };
 
     if !state.rate_limiter.check(
-        &ratelimit::action_key(addr.ip(), "invite"),
+        &ratelimit::action_key(real_ip(&headers, &addr), "invite"),
         REGISTER_ATTEMPTS,
         ATTEMPT_WINDOW,
     ) {
@@ -2477,6 +2481,15 @@ async fn role_id_by_key(pool: &sqlx::PgPool, key: &str) -> Result<Option<Uuid>, 
 /// IP của client (có tính X-Forwarded-For chỉ khi kết nối từ proxy đáng tin).
 fn client_ip(headers: &HeaderMap, addr: &SocketAddr) -> Option<String> {
     authz::client_ip_of(headers, Some(addr.ip()))
+}
+
+/// IP thật của client cho khoá rate-limit (2.2): X-Forwarded-For từ proxy
+/// đáng tin, fallback socket peer — sau reverse proxy mọi request không còn
+/// gộp chung một bucket.
+fn real_ip(headers: &HeaderMap, addr: &SocketAddr) -> IpAddr {
+    authz::client_ip_of(headers, Some(addr.ip()))
+        .and_then(|s| s.parse::<IpAddr>().ok())
+        .unwrap_or(addr.ip())
 }
 
 fn set_cookie(res: &mut Response, value: &str) {
