@@ -343,7 +343,10 @@ impl Config {
     pub fn tz(&self) -> chrono_tz::Tz {
         static CACHE: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
         *CACHE.get_or_init(|| {
-            let parsed = self.timezone.parse().unwrap_or(chrono_tz::Asia::Ho_Chi_Minh);
+            let parsed = self
+                .timezone
+                .parse()
+                .unwrap_or(chrono_tz::Asia::Ho_Chi_Minh);
             let _ = TZ_FALLBACK.set(parsed);
             parsed
         })

@@ -50,3 +50,10 @@ services:
 volumes:
   db-data:
   file-data:
+
+# Federation seed key (bắt buộc khi bật federation)
+ZB_FED_SEED_KEY=
+# Allowlist host webhook (nếu dùng)
+ZB_WEBHOOK_ALLOW_HOSTS=
+# Múi giờ hiển thị lịch (IANA)
+ZB_TIMEZONE=Asia/Ho_Chi_Minh

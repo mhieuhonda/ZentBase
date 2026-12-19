@@ -47,3 +47,8 @@ alter table fed_inbound_shares
 -- và notification không lặp mỗi vòng.
 alter table fed_inbound_shares
     add column if not exists last_error_at timestamptz;
+
+-- V2-53: absolute timeout cho phiên — sliding không kéo dài quá trần này.
+alter table sessions
+    add column if not exists absolute_expires_at timestamptz
+    not null default now() + interval '30 days';

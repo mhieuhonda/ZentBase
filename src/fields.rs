@@ -412,11 +412,31 @@ pub fn valid_key(key: &str) -> bool {
 /// Tên cột hệ thống của bảng rec_* + từ khoá hay dùng — không dùng làm field
 /// key mới (V2-35).
 pub const RESERVED_KEYS: &[&str] = &[
-    "id", "seq", "data", "created_at", "modified_at", "created_by", "modified_by",
-    "deleted_at", "purged_at", "select", "from", "where", "group", "order", "limit",
-    "offset", "table", "check", "primary", "foreign", "unique", "default", "index",
+    "id",
+    "seq",
+    "data",
+    "created_at",
+    "modified_at",
+    "created_by",
+    "modified_by",
+    "deleted_at",
+    "purged_at",
+    "select",
+    "from",
+    "where",
+    "group",
+    "order",
+    "limit",
+    "table",
+    "check",
+    "primary",
+    "foreign",
+    "unique",
+    "default",
+    "index",
     // các key hệ thống logic mà pack_record ghi vào data
-    "created_time", "modified_time",
+    "created_time",
+    "modified_time",
 ];
 
 #[cfg(test)]

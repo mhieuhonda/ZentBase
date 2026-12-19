@@ -894,7 +894,8 @@ async fn build_kanban(
         .fetch_all(&state.pool)
         .await
         .ok()?;
-        Some(rows.into_iter()
+        Some(
+            rows.into_iter()
                 .filter_map(|(g, c)| g.map(|g| (g, c)))
                 .collect::<HashMap<String, i64>>(),
         )

@@ -111,7 +111,9 @@ pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Resu
             .await?;
         crate::activity::cleanup_record_tx(&mut tx, schema.table.id, id).await?;
     }
-    tx.commit().await.map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
+    tx.commit()
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
     Ok(result.rows_affected() > 0)
 }
 

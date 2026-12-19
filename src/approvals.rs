@@ -697,7 +697,7 @@ async fn expire_round(state: &AppState) -> Result<(), AppError> {
     .fetch_all(&state.pool)
     .await?;
     let _ = stuck; // hàng kẹt hiếm; audit qua vòng expired bên dưới không áp dụng
-    // Không còn ai để chuyển → hết hạn, báo người yêu cầu.
+                   // Không còn ai để chuyển → hết hạn, báo người yêu cầu.
     let expired: Vec<Uuid> = sqlx::query_scalar(
         "update approval_requests
          set status = 'expired', decided_at = now()

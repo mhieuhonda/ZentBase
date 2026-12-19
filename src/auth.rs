@@ -204,9 +204,11 @@ pub async fn session_user(
         let near_expiry = row.expires_at - Utc::now() < ttl / 2;
         let seen_stale = Utc::now() - row.last_seen_at > chrono::Duration::seconds(60);
         if near_expiry || seen_stale {
+            // V2-53: absolute timeout — sliding renewal không kéo dài quá
+            // trần absolute (mặc định 30 ngày) để tab nền không giữ phiên vô hạn.
             sqlx::query(
                 "update sessions
-                 set expires_at = now() + make_interval(secs => $1),
+                 set expires_at = least(now() + make_interval(secs => $1), absolute_expires_at),
                      last_seen_at = now()
                  where id = $2",
             )

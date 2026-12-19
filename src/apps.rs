@@ -985,10 +985,7 @@ pub async fn album_photos(
 }
 
 /// Album đang ở thùng rác (V2-58) — hiển thị kèm nút khôi phục.
-pub async fn list_trashed_albums(
-    pool: &PgPool,
-    owner: Uuid,
-) -> Result<Vec<AlbumRow>, AppError> {
+pub async fn list_trashed_albums(pool: &PgPool, owner: Uuid) -> Result<Vec<AlbumRow>, AppError> {
     let rows = sqlx::query_as::<_, AlbumRow>(
         "select id, owner_id, name, cover_file_id, deleted_at, created_at, updated_at
          from photo_albums where owner_id = $1 and deleted_at is not null
@@ -1285,7 +1282,10 @@ pub fn parse_ical(content: &str) -> (Vec<PendingEvent>, Vec<String>) {
                 };
                 cur.push((base.trim().to_ascii_uppercase(), value.to_owned()));
                 if !params.is_empty() {
-                    cur.push((format!("{}_PARAMS", base.trim().to_ascii_uppercase()), params));
+                    cur.push((
+                        format!("{}_PARAMS", base.trim().to_ascii_uppercase()),
+                        params,
+                    ));
                 }
             }
         }
@@ -1474,8 +1474,7 @@ fn parse_ical_dt_tz(raw: &str, tz: Option<chrono_tz::Tz>) -> Option<DateTime<Utc
         let h = digits[8..10].parse::<u32>().ok()?;
         let mi = digits[10..12].parse::<u32>().ok()?;
         let se = digits[12..14].parse::<u32>().ok()?;
-        let naive = chrono::NaiveDate::from_ymd_opt(y, mo, d)?
-            .and_hms_opt(h, mi, se)?;
+        let naive = chrono::NaiveDate::from_ymd_opt(y, mo, d)?.and_hms_opt(h, mi, se)?;
         if let Some(end_z) = s.strip_suffix('Z') {
             let _ = end_z; // đã có Z: giờ UTC thật
             return Some(naive.and_utc());

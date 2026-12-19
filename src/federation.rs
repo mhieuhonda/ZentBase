@@ -687,13 +687,11 @@ pub async fn ping_peer(state: &AppState, peer: &PeerRow) -> Result<(), String> {
             };
             if let Some(v) = new_ver {
                 if v != peer.their_version {
-                    let _ = sqlx::query(
-                        "update fed_peers set their_version = $2 where id = $1",
-                    )
-                    .bind(peer.id)
-                    .bind(&v)
-                    .execute(&state.pool)
-                    .await;
+                    let _ = sqlx::query("update fed_peers set their_version = $2 where id = $1")
+                        .bind(peer.id)
+                        .bind(&v)
+                        .execute(&state.pool)
+                        .await;
                 }
             }
             sqlx::query("update fed_peers set last_ok_at = now(), last_error = '' where id = $1")
@@ -2643,13 +2641,11 @@ async fn sync_file(
     // V2-40: trừ refcount của blob CŨ — mỗi lần đổi nội dung là một blob rơi
     // khỏi tham chiếu; không trừ thì object store rò rỉ tuyến tính theo số
     // lần sửa.
-    sqlx::query(
-        "update file_blobs set refcount = greatest(refcount - 1, 0) where checksum = $1",
-    )
-    .bind(&checksum)
-    .execute(&state.pool)
-    .await
-    .ok();
+    sqlx::query("update file_blobs set refcount = greatest(refcount - 1, 0) where checksum = $1")
+        .bind(&checksum)
+        .execute(&state.pool)
+        .await
+        .ok();
     let actor = inbound.accepted_by;
     sqlx::query(
         "update files set checksum = $2, size = $3, content_type = $4, updated_at = now()

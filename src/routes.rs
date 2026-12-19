@@ -2264,11 +2264,7 @@ async fn invite_register_submit(
     // 3.4: email của lời mời trùng tài khoản đã có → 422 thân thiện, không
     // để unique index bắn 500 (register_submit đã check, đây là chỗ thiếu).
     if email_taken(&state.pool, &row.email).await? {
-        return Ok(redisplay(
-            row,
-            i18n::tr("Email đã được sử dụng."),
-            username,
-        ));
+        return Ok(redisplay(row, i18n::tr("Email đã được sử dụng."), username));
     }
 
     let hash = auth::hash_password(&form.password)?;
@@ -2437,7 +2433,9 @@ async fn notifications_page(
         })
         .collect();
     let unread = comments::unread_notifications(&state.pool, current.user.id).await?;
-    comments::mark_all_read(&state.pool, current.user.id).await?;
+    // V2-52: GET không đổi trạng thái — mark_all_read chuyển hẳn sang
+    // notifications_read_submit (POST); trước đây bấm link top-level (Lax
+    // cho phép) là tẩy sạch thông báo chưa đọc của nạn nhân.
     Ok(HtmlTemplate(NotificationsTemplate {
         user: user_view(&current),
         items,
