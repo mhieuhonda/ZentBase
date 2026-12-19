@@ -39,6 +39,11 @@ use crate::views::{self, DisplayPrefs, ViewConfig};
 const GRID_BLOCK: i64 = 50;
 /// Giới hạn nạp cho kanban / gallery / calendar trong một trang.
 const BOARD_LIMIT: i64 = 500;
+
+/// V2-31: board (kanban/gallery/calendar) nhận limit từ query — mặc định
+/// 500, trần 2000; badge đếm cột giờ tính theo COUNT thật (như API) thay vì
+/// số dòng hiển thị.
+const BOARD_LIMIT_MAX: i64 = 2000;
 /// Tối đa dòng khi xuất CSV nhanh.
 const CSV_MAX: usize = 10_000;
 /// Form công khai: tối đa 10 lần gửi mỗi 5 phút cho một IP.
@@ -542,6 +547,8 @@ pub struct ViewPageQuery {
     pub cursor_id: Option<String>,
     pub month: Option<String>,
     pub ok: Option<String>,
+    /// V2-31: số bản ghi tối đa cho board (kanban/gallery/calendar).
+    pub limit: Option<String>,
 }
 
 fn parse_cursor(q: &ViewPageQuery) -> Option<(Vec<Value>, Uuid)> {
@@ -808,22 +815,29 @@ async fn build_kanban(
     state: &AppState,
     schema: &TableSchema,
     cfg: &ViewConfig,
+    limit: i64,
 ) -> Result<KanbanCtx, AppError> {
     let Some(group_key) = cfg.group_field.clone() else {
         return Ok(KanbanCtx {
             columns: vec![],
             needs_config: true,
+            truncated: false,
+            shown: 0,
+            total: 0,
         });
     };
     let Some(gf) = schema.field(&group_key) else {
         return Ok(KanbanCtx {
             columns: vec![],
             needs_config: true,
+            truncated: false,
+            shown: 0,
+            total: 0,
         });
     };
     let params = ListParams {
         sorts: effective_sorts(cfg),
-        limit: BOARD_LIMIT,
+        limit,
         cursor: None,
         trashed: false,
         search: None,
@@ -868,6 +882,25 @@ async fn build_kanban(
         .primary_field()
         .map(|p| p.key.clone())
         .unwrap_or_default();
+    // V2-31: badge đếm cột tính bằng COUNT(*) trên bảng — không lệch khi
+    // bảng lớn hơn limit hiển thị (đếm trước đây = số thẻ hiển thị).
+    let count_col: HashMap<String, i64> = (|| async {
+        let (col, _) = data::aggregate_col_typed(schema, &group_key).ok()?;
+        let physical = &schema.table.physical_name;
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "select {col}::text as g, count(*) from {physical}
+             where deleted_at is null group by {col}::text",
+        )))
+        .fetch_all(&state.pool)
+        .await
+        .ok()?;
+        Some(rows.into_iter()
+                .filter_map(|(g, c)| g.map(|g| (g, c)))
+                .collect::<HashMap<String, i64>>(),
+        )
+    })()
+    .await
+    .unwrap_or_default();
     let mut extra_ids: Vec<String> = vec![];
     for r in &records {
         if let Some(Value::String(id)) = r.data.get(&group_key) {
@@ -931,12 +964,25 @@ async fn build_kanban(
             }
             None => columns.len() - 1,
         };
-        columns[idx].count += 1;
         columns[idx].cards.push(card);
     }
+    // V2-31: badge = tổng thật theo count_col; số thẻ hiển thị có thể ít hơn.
+    for c in columns.iter_mut() {
+        c.count = match c.value.as_deref() {
+            Some(v) => *count_col.get(v).unwrap_or(&0),
+            None => 0,
+        };
+    }
+    // V2-31: tổng = SUM(count thật); shown = số thẻ render trong limit.
+    let total: i64 = count_col.values().sum();
+    let shown: i64 = columns.iter().map(|c| c.cards.len() as i64).sum();
+    let truncated = shown < total;
     Ok(KanbanCtx {
         columns,
         needs_config: false,
+        truncated,
+        shown,
+        total,
     })
 }
 
@@ -944,6 +990,7 @@ async fn build_gallery(
     state: &AppState,
     schema: &TableSchema,
     cfg: &ViewConfig,
+    limit: i64,
 ) -> Result<GalleryCtx, AppError> {
     // G6: trường thẻ phải là attachment để gallery thành thư viện ảnh;
     // chưa cấu hình thì tự lấy attachment đầu tiên của bảng.
@@ -966,7 +1013,7 @@ async fn build_gallery(
     let has_card = !card_key.is_empty();
     let params = ListParams {
         sorts: effective_sorts(cfg),
-        limit: BOARD_LIMIT,
+        limit,
         cursor: None,
         trashed: false,
         search: None,
@@ -1018,6 +1065,7 @@ async fn build_calendar(
     schema: &TableSchema,
     cfg: &ViewConfig,
     month: Option<&str>,
+    limit: i64,
 ) -> Result<crate::templates::CalendarCtx, AppError> {
     let Some(date_key) = cfg.date_field.clone() else {
         return Ok(crate::templates::CalendarCtx {
@@ -1079,7 +1127,7 @@ async fn build_calendar(
     });
     let params = ListParams {
         sorts: effective_sorts(cfg),
-        limit: BOARD_LIMIT,
+        limit,
         cursor: None,
         trashed: false,
         search: None,
@@ -1093,6 +1141,37 @@ async fn build_calendar(
 
     let mut by_day: HashMap<String, Vec<CalEventCtx>> = HashMap::new();
     let mut undated: Vec<CalEventCtx> = vec![];
+    // V2-32: bản ghi CHƯA CÓ NGÀY bị filter gte/lt loại NULL ngay từ truy
+    // vấn — nhánh "Chưa có ngày" phía dưới là code chết. Query riêng: op
+    // "is_empty" của trống/NULL (không qua khoảng thời gian).
+    {
+        let mut empty_filters = cfg.filters.clone();
+        empty_filters.push(FilterCond {
+            field: date_key.clone(),
+            op: "is_empty".into(),
+            value: Value::Null,
+        });
+        let empty_params = ListParams {
+            sorts: effective_sorts(cfg),
+            limit,
+            cursor: None,
+            trashed: false,
+            search: None,
+            filters: empty_filters,
+        };
+        let (undated_records, _) = data::list_records(&state.pool, schema, &empty_params).await?;
+        for r in &undated_records {
+            let label = r
+                .data
+                .get(&primary_key)
+                .and_then(cell_text)
+                .unwrap_or_else(|| r.id.to_string());
+            undated.push(CalEventCtx {
+                record_id: r.id.to_string(),
+                label,
+            });
+        }
+    }
     for r in &records {
         let label = r
             .data
@@ -1109,13 +1188,39 @@ async fn build_calendar(
                 .get(&date_key)
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            "datetime" => r
-                .data
-                .get(&date_key)
-                .and_then(Value::as_str)
-                .map(|s| s[..10.min(s.len())].to_owned()),
-            "created_time" => Some(r.created_at[..10].to_owned()),
-            "modified_time" => Some(r.modified_at[..10].to_owned()),
+            // V2-33: cắt 10 ký tự UTC làm sự kiện lệch ngày với mọi người
+            // dùng ngoài UTC (VN: +7 — tối muộn chạy sang ngày sau). Chuyển
+            // về múi giờ hiển thị trước khi lấy ngày.
+            "datetime" => r.data.get(&date_key).and_then(Value::as_str).map(|s| {
+                chrono::DateTime::parse_from_rfc3339(s)
+                    .map(|dt| {
+                        dt.with_timezone(&state.config.tz())
+                            .date_naive()
+                            .format("%Y-%m-%d")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| s[..10.min(s.len())].to_owned())
+            }),
+            "created_time" => Some(
+                chrono::DateTime::parse_from_rfc3339(&r.created_at)
+                    .map(|dt| {
+                        dt.with_timezone(&state.config.tz())
+                            .date_naive()
+                            .format("%Y-%m-%d")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| r.created_at[..10].to_owned()),
+            ),
+            "modified_time" => Some(
+                chrono::DateTime::parse_from_rfc3339(&r.modified_at)
+                    .map(|dt| {
+                        dt.with_timezone(&state.config.tz())
+                            .date_naive()
+                            .format("%Y-%m-%d")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| r.modified_at[..10].to_owned()),
+            ),
             _ => None,
         };
         match date_part {
@@ -1289,16 +1394,27 @@ async fn build_view_ctx(
         }
     };
 
+    // V2-31: board views nhận ?limit= để nạp thêm khi bảng lớn (mặc định
+    // 500 — trước đây cắt lặng lẽ, badge cột sai số).
+    let board_limit = q
+        .limit
+        .as_deref()
+        .and_then(|l| l.parse::<i64>().ok())
+        .map(|l| l.clamp(50, BOARD_LIMIT_MAX))
+        .unwrap_or(BOARD_LIMIT);
     let kanban = if view.view_type == "kanban" {
-        build_kanban(state, &schema, &cfg).await?
+        build_kanban(state, &schema, &cfg, board_limit).await?
     } else {
         KanbanCtx {
             columns: vec![],
             needs_config: false,
+            truncated: false,
+            shown: 0,
+            total: 0,
         }
     };
     let gallery = if view.view_type == "gallery" {
-        build_gallery(state, &schema, &cfg).await?
+        build_gallery(state, &schema, &cfg, board_limit).await?
     } else {
         GalleryCtx {
             has_card: false,
@@ -1306,7 +1422,7 @@ async fn build_view_ctx(
         }
     };
     let calendar = if view.view_type == "calendar" {
-        build_calendar(state, &schema, &cfg, q.month.as_deref()).await?
+        build_calendar(state, &schema, &cfg, q.month.as_deref(), board_limit).await?
     } else {
         crate::templates::CalendarCtx {
             month_label: String::new(),

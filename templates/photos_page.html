@@ -46,6 +46,28 @@
         </a>
         {% endfor %}
     </div>
+    {% if !more_url.is_empty() %}
+    <p><a class="btn-ghost" href="{{ more_url }}">{{ "Xem thêm ảnh cũ hơn"|tr }}</a></p>
+    {% endif %}
+    {% endif %}
+    {% if !trashed_albums.is_empty() %}
+    <h3>{{ "Album trong thùng rác"|tr }}</h3>
+    <div class="table-wrap">
+        <table class="table">
+            <tbody>
+                {% for a in trashed_albums %}
+                <tr>
+                    <td><strong>{{ a.name }}</strong></td>
+                    <td>
+                        <form method="post" action="/app/photos/albums/{{ a.id }}/restore" class="inline-form">
+                            <button type="submit" class="linklike">{{ "Khôi phục"|tr }}</button>
+                        {% include "csrf_field.html" %}</form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
     {% endif %}
 </section>
 
@@ -78,7 +100,8 @@
                                 <form method="post" action="/app/photos/albums/{{ a.id }}/unshare">
                                     <button type="submit" class="linklike">{{ "Thu hồi link"|tr }}</button>
                                 {% include "csrf_field.html" %}</form>
-                                <form method="post" action="/app/photos/albums/{{ a.id }}/trash">
+                                <form method="post" action="/app/photos/albums/{{ a.id }}/trash"
+                                      data-confirm="{{ "Album vào thùng rác — khôi phục được ở mục Thùng rác album bên dưới."|tr }}" x-data="zbConfirm" @submit="guard">
                                     <button type="submit" class="linklike danger">{{ "Bỏ vào thùng rác"|tr }}</button>
                                 {% include "csrf_field.html" %}</form>
                             </div>

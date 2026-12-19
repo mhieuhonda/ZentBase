@@ -74,14 +74,42 @@ fn sign_payload(secret: &str, body: &str) -> String {
 
 /// Xếp hàng giao hàng tới mọi webhook đang bật, đăng ký đúng sự kiện, có
 /// lọc theo bảng (record events) hoặc thuộc đúng chủ sở hữu (file events).
+/// Bảng có nằm trong base E2EE không (V2-45) — false khi bảng/base không còn.
+async fn table_base_e2ee(pool: &sqlx::PgPool, table_id: Uuid) -> bool {
+    let base: Option<Uuid> = sqlx::query_scalar("select base_id from db_tables where id = $1")
+        .bind(table_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    let Some(bid) = base else { return false };
+    matches!(crate::e2ee::space_of(pool, "base", bid).await, Ok(Some(_)))
+}
+
 pub async fn enqueue_for_table(state: &AppState, table_id: Uuid, event: &str, payload: Value) {
+    // V2-45: base E2EE không bao giờ enqueue webhook — ciphertext + metadata
+    // không rời máy chủ tới URL ngoài (automation đã chặn, webhook thiếu).
+    if table_base_e2ee(&state.pool, table_id).await {
+        return;
+    }
+    // 3.2: re-check quyền lúc GIAO hàng (giống can_access_base): webhook của
+    // user đã mất quyền với base của bảng không còn nhận payload bản ghi.
     let res = sqlx::query(
         "insert into webhook_deliveries (webhook_id, event, payload)
          select w.id, $1, $2::jsonb
          from webhooks w
+         join db_tables t on t.id = $4
+         join bases b on b.id = t.base_id
          where w.is_active
            and w.events @> $3::jsonb
-           and (w.table_id is null or w.table_id = $4)",
+           and (w.table_id is null or w.table_id = $4)
+           and exists (select 1 from users u where u.id = w.user_id and u.is_active)
+           and (
+               w.user_id = b.owner_id
+               or exists (
+                   select 1 from user_roles ur
+                   where ur.user_id = w.user_id and ur.base_id = t.base_id)
+           )",
     )
     .bind(event)
     .bind(&payload)
@@ -118,9 +146,24 @@ pub async fn enqueue_for_owner(state: &AppState, owner: Uuid, event: &str, paylo
 /// Vòng quét worker: giao các giao hàng đến hạn, hẹn retry hoặc chôn, và
 /// tắt tạm webhook lỗi kéo dài.
 pub async fn delivery_loop(state: AppState) {
+    // V2-48: hàng claimed mồ côi (worker chết giữa chừng) về pending lại sau
+    // 5 phút — không kẹt vĩnh viễn ở trạng thái không ai xử lý.
+    let _ = sqlx::query(
+        "update webhook_deliveries set status = 'pending'
+         where status = 'claimed' and updated_at < now() - interval '5 minutes'",
+    )
+    .execute(&state.pool)
+    .await;
     let client = webhook_client();
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        // claimed lâu quá 5 phút mà chưa xong = mồ côi lần chạy cũ.
+        let _ = sqlx::query(
+            "update webhook_deliveries set status = 'pending'
+             where status = 'claimed' and updated_at < now() - interval '5 minutes'",
+        )
+        .execute(&state.pool)
+        .await;
         if let Err(e) = run_one_round(&state, &client).await {
             tracing::warn!(%e, "vòng giao webhook lỗi");
         }
@@ -148,16 +191,38 @@ struct DueRow {
 }
 
 async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Result<()> {
-    let due: Vec<DueRow> = sqlx::query_as::<_, DueRow>(
-        "select id, webhook_id, event, payload, attempts
-         from webhook_deliveries
-         where status = 'pending' and next_attempt_at <= now()
-         order by created_at
-         limit $1",
+    // V2-48: claim nguyên tử theo hàng — FOR UPDATE SKIP LOCKED + đổi trạng
+    // thái ngay khi nhận (chuẩn imports.rs làm); hai instance cùng chạy
+    // không còn double-delivery.
+    let claimed: Vec<Uuid> = sqlx::query_scalar(
+        "update webhook_deliveries set status = 'claimed', updated_at = now()
+         where id in (
+             select id from webhook_deliveries
+             where status = 'pending' and next_attempt_at <= now()
+             order by created_at
+             limit $1
+             for update skip locked
+         )
+         returning id",
     )
     .bind(DELIVERY_BATCH)
     .fetch_all(&state.pool)
     .await?;
+    let due: Vec<DueRow> = if claimed.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as::<_, DueRow>(
+            "select id, webhook_id, event, payload, attempts
+             from webhook_deliveries
+             where id = any($1) and status = 'claimed'",
+        )
+        .bind(&claimed)
+        .fetch_all(&state.pool)
+        .await?
+    };
+    if claimed.is_empty() {
+        return Ok(());
+    }
 
     for d in due {
         // Webhook đã bị xoá / tắt trong lúc chờ → chôn luôn giao hàng.
@@ -170,7 +235,7 @@ async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Resu
         let Some(hook) = hook.filter(|h| h.is_active) else {
             let _ = sqlx::query(
                 "update webhook_deliveries set status = 'dead', last_error = 'webhook bị tắt hoặc xoá'
-                 where id = $1",
+                 where id = $1 and status = 'claimed'",
             )
             .bind(d.id)
             .execute(&state.pool)
@@ -180,8 +245,19 @@ async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Resu
 
         let body = d.payload.to_string();
         // Soát lại URL ngay trước khi gửi: hook tạo trước khi có kiểm tra vẫn bị chặn.
+        // 3.3: chặn thì đánh dấu dead NGAY — `continue` không update khiến
+        // hàng đó được lấy lại mỗi vòng 10 giây, log spam + bảng phình vô hạn.
         if let Err(e) = crate::api::guard_outbound_url(&hook.url) {
             tracing::warn!(%e, "webhook {} bị chặn", d.webhook_id);
+            let _ = sqlx::query(
+                "update webhook_deliveries
+                 set status = 'dead', last_error = $2
+                 where id = $1 and status = 'claimed'",
+            )
+            .bind(d.id)
+            .bind(format!("URL bị guard SSRF chặn: {e}"))
+            .execute(&state.pool)
+            .await;
             continue;
         }
         let signature = sign_payload(&secret_of(state, d.webhook_id).await, &body);
@@ -220,11 +296,13 @@ async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Resu
                     Err(e) => format!("lỗi kết nối: {e}"),
                 };
                 let attempts = d.attempts + 1;
-                if (attempts as usize) < RETRY_SCHEDULE_SECS.len() {
+                // V2-44: `<` làm mức 1h là code chết (chết sau 5 lần thay vì
+                // 6); dùng <= khớp header module + migration 0016.
+                if (attempts as usize) <= RETRY_SCHEDULE_SECS.len() {
                     let wait = RETRY_SCHEDULE_SECS[(attempts - 1) as usize];
                     sqlx::query(
                         "update webhook_deliveries
-                         set attempts = $1, last_error = $2,
+                         set attempts = $1, last_error = $2, status = 'pending',
                              next_attempt_at = now() + make_interval(secs => $3)
                          where id = $4",
                     )

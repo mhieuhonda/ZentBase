@@ -35,7 +35,7 @@
 
 {% if can_upload && mode == "browse" %}
 <div class="view-toolbar">
-    <form method="post" action="/app/files/upload?zb_csrf={{ user.csrf }}" enctype="multipart/form-data" class="upload-form">
+    <form method="post" action="/app/files/upload" enctype="multipart/form-data""multipart/form-data" class="upload-form">
         <input type="hidden" name="folder_id" value="{{ folder }}">
         <input type="file" name="file" multiple required>
         <button type="submit" class="btn-ghost">{{ "Tải lên"|tr }}</button>

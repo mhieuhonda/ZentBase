@@ -679,6 +679,23 @@ pub async fn ping_peer(state: &AppState, peer: &PeerRow) -> Result<(), String> {
     let resp = signed_call(state, peer, "POST", "/fed/v1/ping", Vec::new()).await;
     match resp {
         Ok(r) if r.status().is_success() => {
+            // V2-38: cập nhật their_version từ response — trước đây ghim
+            // lúc add_peer khiến gate major chạy trên dữ liệu cũ vô hạn.
+            let new_ver = match fed_json::<serde_json::Value>(r).await {
+                Ok(v) => v["version"].as_str().map(str::to_owned),
+                Err(_) => None,
+            };
+            if let Some(v) = new_ver {
+                if v != peer.their_version {
+                    let _ = sqlx::query(
+                        "update fed_peers set their_version = $2 where id = $1",
+                    )
+                    .bind(peer.id)
+                    .bind(&v)
+                    .execute(&state.pool)
+                    .await;
+                }
+            }
             sqlx::query("update fed_peers set last_ok_at = now(), last_error = '' where id = $1")
                 .bind(peer.id)
                 .execute(&state.pool)
@@ -899,7 +916,8 @@ async fn close_share(pool: &PgPool, share_id: Uuid, peer_name: &str) {
 #[derive(sqlx::FromRow, Clone)]
 pub struct InboundRow {
     pub id: Uuid,
-    pub origin_peer_id: Uuid,
+    /// V2-41: peer bị xoá → set null nhưng hàng lịch sử share ở lại.
+    pub origin_peer_id: Option<Uuid>,
     pub origin_share_id: Uuid,
     pub kind: String,
     pub local_table_id: Option<Uuid>,
@@ -1836,6 +1854,9 @@ async fn fed_share_records(
                 "data": fields,
                 "created_at": created.to_rfc3339(),
                 "modified_at": modified.to_rfc3339(),
+                // 3.19: gửi mốc xoá THẬT — mirror trước đây fallback giờ nhận,
+                // làm "Xoá lúc" sai ngữ nghĩa.
+                "deleted_at": deleted.map(|d| d.to_rfc3339()),
                 "deleted": deleted.is_some(),
                 // V2-10: purged = xoá hẳn phía gốc — mirror gỡ dòng thật.
                 "purged": purged.is_some(),
@@ -1967,6 +1988,43 @@ pub async fn sync_loop(state: AppState) {
                 async move {
                     if let Err(e) = sync_one(&state, &inbound).await {
                         tracing::warn!(%e, share = %inbound.origin_share_id, "đồng bộ federation lỗi");
+                        // V2-42: 401/5xx trước đây chỉ return Err — không set
+                        // last_error, không notification: federation đứt hoàn
+                        // toàn im lặng. Ghi vào hàng share + báo người nhận
+                        // một lần khi last_error đổi (không spam mỗi vòng).
+                        let _ = sqlx::query(
+                            "update fed_inbound_shares
+                             set last_error = $2,
+                                 last_error_at = now()
+                             where id = $1 and (last_error is distinct from $2 or last_error_at < now() - interval '1 hour')",
+                        )
+                        .bind(inbound.id)
+                        .bind(&e)
+                        .execute(&state.pool)
+                        .await;
+                        if let Some(owner) = inbound.accepted_by {
+                            let changed: bool = sqlx::query_scalar(
+                                "select last_error = $2 from fed_inbound_shares where id = $1",
+                            )
+                            .bind(inbound.id)
+                            .bind(&e)
+                            .fetch_one(&state.pool)
+                            .await
+                            .unwrap_or(true);
+                            if changed {
+                                let _ = sqlx::query(
+                                    "insert into notifications (user_id, kind, body, link)
+                                     values ($1, 'federation', $2, '/app/federation')",
+                                )
+                                .bind(owner)
+                                .bind(format!(
+                                    "Đồng bộ chia sẻ “{}” lỗi: {e}",
+                                    inbound.item_name
+                                ))
+                                .execute(&state.pool)
+                                .await;
+                            }
+                        }
                     }
                 }
             })
@@ -2582,6 +2640,16 @@ async fn sync_file(
         .execute(&state.pool)
         .await
         .map_err(|e| format!("không đếm tham chiếu blob: {e}"))?;
+    // V2-40: trừ refcount của blob CŨ — mỗi lần đổi nội dung là một blob rơi
+    // khỏi tham chiếu; không trừ thì object store rò rỉ tuyến tính theo số
+    // lần sửa.
+    sqlx::query(
+        "update file_blobs set refcount = greatest(refcount - 1, 0) where checksum = $1",
+    )
+    .bind(&checksum)
+    .execute(&state.pool)
+    .await
+    .ok();
     let actor = inbound.accepted_by;
     sqlx::query(
         "update files set checksum = $2, size = $3, content_type = $4, updated_at = now()

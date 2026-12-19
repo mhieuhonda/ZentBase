@@ -834,6 +834,10 @@ pub struct PanelPageTemplate {
 pub struct KanbanCtx {
     pub columns: Vec<KanbanColCtx>,
     pub needs_config: bool,
+    /// V2-31: board cắt theo limit — hiển thị cảnh báo khi còn bản ghi chưa nạp.
+    pub truncated: bool,
+    pub shown: i64,
+    pub total: i64,
 }
 
 pub struct KanbanColCtx {
@@ -1266,9 +1270,13 @@ pub struct PhotosPageTemplate {
     pub user: UserView,
     pub photos: Vec<PhotoItem>,
     pub albums: Vec<AlbumView>,
+    /// V2-58: album đang ở thùng rác, hiển thị kèm nút khôi phục.
+    pub trashed_albums: Vec<AlbumView>,
     pub error: String,
     pub ok: String,
     pub share_link: Option<String>,
+    /// V2-64: link "xem thêm ảnh" — rỗng khi đã hết.
+    pub more_url: String,
 }
 
 pub struct PhotoItem {

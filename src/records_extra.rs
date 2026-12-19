@@ -89,22 +89,29 @@ pub async fn purge_record(pool: &PgPool, schema: &TableSchema, id: Uuid) -> Resu
     // tồn tại). Đổi thành xoá mềm hai tầng: purged_at + modified_at mới —
     // đồng bộ federation thấy bản ghi chuyển "purged" và gỡ khỏi mirror;
     // grid / thùng rác vẫn ẩn vì mọi truy vấn lọc deleted_at is null.
+    // 3.12: bọc transaction — crash giữa chừng không còn để lại mồ côi
+    // (purged nhưng record_links/comments còn sống, đếm unread lệch).
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
     let result = sqlx::query(AssertSqlSafe(format!(
         "update {physical}
          set purged_at = now(), modified_at = now()
          where id = $1::uuid and deleted_at is not null and purged_at is null"
     )))
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     if result.rows_affected() > 0 {
         // Link nơi bản ghi là nguồn (source_id) lẫn đích (target_id) đều bỏ.
         sqlx::query("delete from record_links where source_id = $1 or target_id = $1")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
-        crate::activity::cleanup_record(pool, schema.table.id, id).await?;
+        crate::activity::cleanup_record_tx(&mut tx, schema.table.id, id).await?;
     }
+    tx.commit().await.map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
     Ok(result.rows_affected() > 0)
 }
 

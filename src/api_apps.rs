@@ -137,11 +137,15 @@ pub async fn get_note_api(
     access: Access<AppUse>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let rows = apps::list_notes(&state.pool, access.current.user.id, None, None).await?;
-    let Some(n) = rows.iter().find(|n| n.id == id) else {
+    // V2-57: query thẳng theo id — list_notes giới hạn 200 khiến ghi chú cũ
+    // trả 404 dù sửa/xoá được (dấu hiệu mâu thuẫn).
+    let n = apps::note_of(&state.pool, access.current.user.id, id)
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!(e)))?;
+    let Some(n) = n else {
         return Ok(not_found());
     };
-    Ok(ok_json(note_json(n)))
+    Ok(ok_json(note_json(&n)))
 }
 
 pub async fn update_note_api(
@@ -266,18 +270,14 @@ pub async fn get_event_api(
     access: Access<AppUse>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let now = chrono::Utc::now();
-    let events = apps::list_events_in(
-        &state.pool,
-        access.current.user.id,
-        now - chrono::Duration::days(3650),
-        now + chrono::Duration::days(3650),
-    )
-    .await?;
-    let Some((e, _)) = events.iter().find(|(e, _)| e.id == id) else {
+    // V2-57: query thẳng theo id — trước đây quét ±10 năm rồi mới dò id.
+    let e = apps::event_of(&state.pool, access.current.user.id, id)
+        .await
+        .map_err(|e| AppError(anyhow::anyhow!(e)))?;
+    let Some(e) = e else {
         return Ok(not_found());
     };
-    Ok(ok_json(event_json(e)))
+    Ok(ok_json(event_json(&e)))
 }
 
 pub async fn update_event_api(

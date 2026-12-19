@@ -167,6 +167,29 @@ async fn supplied_token(req: Request) -> (Option<String>, Request) {
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with("application/x-www-form-urlencoded"));
+    let is_multipart = req
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("multipart/form-data"));
+    // 3.18: multipart cũng đọc token trong body (hidden input csrf_field) —
+    // không còn token trong query string lộ vào access log/Referer. Chỉ quét
+    // phần đầu body trong giới hạn nhỏ: token đứng trước các part tệp lớn.
+    if is_multipart {
+        let (parts, body) = req.into_parts();
+        // Đọc tối đa 64 KB đầu — đủ chứa boundary + part csrf, không chờ tệp.
+        let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+            Ok(b) => b,
+            Err(_) => return (None, Request::from_parts(parts, Body::empty())),
+        };
+        let token = multipart_token(&bytes).or_else(|| {
+            // Quá 64 KB không thấy part csrf (csrf đặt sau tệp lớn) — không
+            // token: rơi vào lớp 2 same-origin phía trên.
+            None
+        });
+        let req = Request::from_parts(parts, Body::from(bytes));
+        return (token, req);
+    }
     if !is_urlencoded {
         return (None, req);
     }
@@ -344,4 +367,25 @@ mod tests {
         assert_eq!(percent_decode("deadbeef"), Some("deadbeef".into()));
         assert_eq!(percent_decode("%zz"), Some("%zz".into()));
     }
+}
+
+/// Tìm part `zb_csrf` trong 64 KB đầu của body multipart (3.18): part thường
+/// đứng trước các part tệp (csrf_field.html render đầu form).
+fn multipart_token(buf: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(buf);
+    for raw in text.split("--") {
+        // part dạng: headers\r\n\r\nvalue — chỉ lấy part có name="zb_csrf".
+        let lower = raw.to_ascii_lowercase();
+        if let Some(pos) = lower.find("name=\"zb_csrf\"") {
+            let after = &raw[pos + "name=\"zb_csrf\"".len()..];
+            if let Some(body_start) = after.find("\r\n\r\n") {
+                let val = &after[body_start + 4..];
+                let val = val.trim_end_matches('\r').trim();
+                if !val.is_empty() && !val.starts_with("--") {
+                    return Some(val.to_owned());
+                }
+            }
+        }
+    }
+    None
 }

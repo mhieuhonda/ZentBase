@@ -92,7 +92,7 @@
     <p class="muted">{{ "Xuất toàn bộ sự kiện ra"|tr }} <code>{{ ".ics"|tr }}</code> {{ "để dùng với Google Calendar, Apple Calendar; nhập lại từ file iCal bất kỳ."|tr }}</p>
     <div class="view-toolbar">
         <a class="btn-ghost" href="/app/calendar/export.ics">{{ "⬇ Xuất .ics"|tr }}</a>
-        <form method="post" action="/app/calendar/import?zb_csrf={{ user.csrf }}" enctype="multipart/form-data" class="upload-form">
+        <form method="post" action="/app/calendar/import" enctype="multipart/form-data""multipart/form-data" class="upload-form">
             <input type="file" name="file" accept=".ics,text/calendar" required>
             <button type="submit" class="btn-ghost">{{ "Nhập iCal"|tr }}</button>
         </form>

@@ -2603,7 +2603,18 @@ fn extract_pptx(bytes: &[u8]) -> Option<String> {
 
 /// Sinh thumbnail PNG cạnh lớn nhất 512px từ bytes ảnh.
 pub fn make_thumbnail(data: &[u8]) -> Option<bytes::Bytes> {
-    let img = image::load_from_memory(data).ok()?;
+    // 3.1: giải mã có Limits — PNG bomb nhỏ (vài MB) không còn giải mã thành
+    // hàng GB pixel trước khi tới bước thumbnail.
+    let mut lim = image::io::Limits::default();
+    lim.max_image_width = Some(20_000);
+    lim.max_image_height = Some(20_000);
+    lim.max_alloc = Some(256 * 1024 * 1024);
+    let img = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let mut img = img;
+    img.limits(lim);
+    let img = img.decode().ok()?;
     let thumb = img.thumbnail(512, 512);
     let mut buf = Vec::new();
     image::DynamicImage::ImageRgb8(thumb.to_rgb8())

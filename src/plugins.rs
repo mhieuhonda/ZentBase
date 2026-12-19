@@ -224,7 +224,23 @@ pub async fn plugin_loop(state: AppState) {
                 tracing::warn!(plugin = %row.name, "plugin không có token — provisioning lỗi?");
                 continue;
             };
-            tokio::spawn(run_one_guarded(state.clone(), row, token));
+            // 3.13: ghi hàng plugin_runs 'running' NGAY TRƯỚC khi spawn —
+            // trước đây INSERT nằm trong task nên vòng quét kế (5 giây) rơi
+            // vào window trống và claim lần hai: plugin write=true chạy đôi.
+            let run_id: Uuid = match sqlx::query_scalar(
+                "insert into plugin_runs (plugin_id) values ($1) returning id",
+            )
+            .bind(row.id)
+            .fetch_one(&state.pool)
+            .await
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    tracing::warn!(%e, plugin = %row.name, "không ghi được plugin_runs");
+                    continue;
+                }
+            };
+            tokio::spawn(run_one_guarded(state.clone(), row, token, run_id));
         }
     }
 }
@@ -232,11 +248,11 @@ pub async fn plugin_loop(state: AppState) {
 /// Vỏ bọc panic-an-toàn quanh run_one: task bị spawn mà panic thì hàng
 /// plugin_runs 'running' kẹt vĩnh viễn (vòng quét không bao giờ nhận lại
 /// plugin đó). Bắt unwind ở đây để đánh dấu failed và vòng sau chạy tiếp.
-async fn run_one_guarded(state: AppState, row: DueRow, token: String) {
+async fn run_one_guarded(state: AppState, row: DueRow, token: String, run_id: Uuid) {
     use futures_util::FutureExt;
     let state2 = state.clone();
     let row2 = row.clone();
-    let result = std::panic::AssertUnwindSafe(run_one(state, row, token))
+    let result = std::panic::AssertUnwindSafe(run_one(state, row, token, run_id))
         .catch_unwind()
         .await;
     if let Err(panic) = result {
@@ -260,20 +276,8 @@ async fn run_one_guarded(state: AppState, row: DueRow, token: String) {
 
 /// Chạy một plugin: ghi nhật ký running, spawn tiến trình với token trong môi
 /// trường, chặn đúng trần thời gian, ghi kết quả + audit entry của chính plugin.
-async fn run_one(state: AppState, row: DueRow, token: String) {
+async fn run_one(state: AppState, row: DueRow, token: String, run_id: Uuid) {
     let args: Vec<String> = serde_json::from_value(row.args.clone()).unwrap_or_default();
-    let run_id: Uuid =
-        match sqlx::query_scalar("insert into plugin_runs (plugin_id) values ($1) returning id")
-            .bind(row.id)
-            .fetch_one(&state.pool)
-            .await
-        {
-            Ok(id) => id,
-            Err(e) => {
-                tracing::warn!(%e, plugin = %row.name, "không ghi được plugin_runs");
-                return;
-            }
-        };
     let started = Instant::now();
     let mut cmd = tokio::process::Command::new(&row.command);
     cmd.args(&args)

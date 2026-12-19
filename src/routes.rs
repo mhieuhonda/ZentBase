@@ -535,7 +535,13 @@ pub fn router(state: AppState) -> Router {
             get(web_apps::calendar_page).post(web_apps::event_create_submit),
         )
         .route("/app/calendar/export.ics", get(web_apps::calendar_export))
-        .route("/app/calendar/import", post(web_apps::calendar_import))
+        .route(
+            "/app/calendar/import",
+            // 3.5: route mặc định 2 MB khiến mốc 20 MB trong handler thành
+            // code chết — tệp 3 MB chết ở chunk lỗi 500 trước khi tới check.
+            post(web_apps::calendar_import)
+                .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
         .route(
             "/app/calendar/{id}/trash",
             post(web_apps::event_trash_submit),
@@ -561,6 +567,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/app/photos/albums/{id}/trash",
             post(web_apps::album_trash_submit),
+        )
+        .route(
+            "/app/photos/albums/{id}/restore",
+            post(web_apps::album_restore_submit),
         )
         .route(
             "/app/photos/albums/{id}/photo",
@@ -1011,7 +1021,29 @@ async fn security_headers_with_metrics(req: Request, next: Next) -> Response {
 
 /// Healthcheck sâu (G11): DB trả lời, migration mới nhất đã áp, storage đọc
 /// ghi được. Dùng cho liveness/readiness của orchestrator và sau nâng cấp.
-async fn health_ready(State(state): State<AppState>) -> impl IntoResponse {
+// 3.6: probe storage đắt (S3: PUT+GET tính tiền) và path công khai không
+// rate limit — cache kết quả 30 giây, kèm rate limit 12 req/phút cho chính
+// endpoint này trước khi chạm storage.
+static HEALTH_CACHE: std::sync::LazyLock<tokio::sync::Mutex<Option<(std::time::Instant, bool)>>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+async fn health_ready(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !state.rate_limiter.check(
+        &ratelimit::action_key(real_ip(&headers, &addr), "health_ready"),
+        12,
+        std::time::Duration::from_secs(60),
+    ) {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many health probes").into_response();
+    }
+    // 3.6: dùng cache trong 30 giây thay vì quét storage mỗi lần gọi.
+    if let Some((at, ready)) = *HEALTH_CACHE.lock().await {
+        if at.elapsed() < std::time::Duration::from_secs(30) {
+            return ready_status(ready);
+        }
+    }
     let db_ok = sqlx::query("select 1").execute(&state.pool).await.is_ok();
     let latest =
         sqlx::query_scalar::<_, i64>("select coalesce(max(version), -1) from _sqlx_migrations")
@@ -1036,6 +1068,12 @@ async fn health_ready(State(state): State<AppState>) -> impl IntoResponse {
     }
     .await;
     let ready = db_ok && migrations_ok && storage_ok;
+    *HEALTH_CACHE.lock().await = Some((std::time::Instant::now(), ready));
+    ready_status(ready)
+}
+
+/// Phản hồi chuẩn hoá cho health_ready (kể cả nhánh cache).
+fn ready_status(ready: bool) -> Response {
     let status = if ready {
         StatusCode::OK
     } else {
@@ -1047,13 +1085,9 @@ async fn health_ready(State(state): State<AppState>) -> impl IntoResponse {
             "status": if ready { "ready" } else { "not-ready" },
             "version": env!("CARGO_PKG_VERSION"),
             "uptime_secs": metrics::STARTED_AT.get().map(|t| t.elapsed().as_secs()).unwrap_or(0),
-            "checks": {
-                "database": db_ok,
-                "migrations": migrations_ok,
-                "storage": storage_ok,
-            },
         })),
     )
+        .into_response()
 }
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
@@ -2227,6 +2261,15 @@ async fn invite_register_submit(
             username,
         ));
     }
+    // 3.4: email của lời mời trùng tài khoản đã có → 422 thân thiện, không
+    // để unique index bắn 500 (register_submit đã check, đây là chỗ thiếu).
+    if email_taken(&state.pool, &row.email).await? {
+        return Ok(redisplay(
+            row,
+            i18n::tr("Email đã được sử dụng."),
+            username,
+        ));
+    }
 
     let hash = auth::hash_password(&form.password)?;
     // Một transaction: chốt lời mời TRƯỚC khi tạo tài khoản — hai request
@@ -2435,6 +2478,8 @@ const MEMBER_ONE_SQL: &str = "select u.id, u.username, u.email, u.display_name, 
         coalesce(r.key, 'member') as role_key, coalesce(r.name, 'Thành viên') as role_name,
         u.last_login_at
  from users u
+ -- 3.9: tài khoản service plugin-* không thuộc trang quản trị thành viên —
+ -- admin không thể đổi vai/vô hiệu hoá chúng từ UI, phá provisioning G19.
  left join lateral (
      select ro.key, ro.name
      from user_roles ur
@@ -2444,7 +2489,7 @@ const MEMBER_ONE_SQL: &str = "select u.id, u.username, u.email, u.display_name, 
          when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end
      limit 1
  ) r on true
- where u.id = $1";
+ where u.id = $1 and not u.is_service";
 
 async fn fetch_member(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<MemberRow>, AppError> {
     let row = sqlx::query_as::<_, MemberRow>(MEMBER_ONE_SQL)

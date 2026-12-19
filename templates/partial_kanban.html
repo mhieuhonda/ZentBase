@@ -29,5 +29,8 @@
         {% endfor %}
     </section>
     {% endfor %}
+    {% if v.kanban.truncated %}
+    <p class="muted">{{ "Đang hiển thị tối đa"|tr }} {{ v.kanban.shown }} / {{ v.kanban.total }} {{ "thẻ —"|tr }} <a href="?limit=2000">{{ "nạp thêm"|tr }}</a></p>
+    {% endif %}
 </div>
 {% endif %}

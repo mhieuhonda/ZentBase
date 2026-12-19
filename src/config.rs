@@ -30,6 +30,8 @@ pub struct Config {
     pub s3_secret_key: String,
     /// Quota mặc định mỗi người dùng (MB) khi users.quota_bytes null.
     pub file_quota_mb: i64,
+    /// Múi giờ hiển thị/nhập của lịch (V2-33/V2-60) — IANA, vd Asia/Ho_Chi_Minh.
+    pub timezone: String,
     /// Số phiên bản tệp giữ lại cho mỗi tệp.
     pub file_versions: i32,
     // ---- G11: bảo mật & vận hành ----
@@ -332,7 +334,21 @@ fn load_plugins(get: &impl Fn(&str) -> Option<String>) -> Result<Vec<PluginDecl>
 /// Các vai hợp lệ cho `ZB_DEFAULT_ROLE`; khớp với seed trong migration 0003.
 const VALID_DEFAULT_ROLES: &[&str] = &["owner", "admin", "member", "viewer"];
 
+/// Múi giờ fallback toàn cục (V2-59): dùng ở nơi không có AppState tay
+/// (parser iCal trong apps.rs). Mặc định giờ Việt Nam.
+pub static TZ_FALLBACK: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
+
 impl Config {
+    /// Múi giờ đã parse; cache vì parse IANA đắt và gọi mỗi dòng lịch.
+    pub fn tz(&self) -> chrono_tz::Tz {
+        static CACHE: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
+        *CACHE.get_or_init(|| {
+            let parsed = self.timezone.parse().unwrap_or(chrono_tz::Asia::Ho_Chi_Minh);
+            let _ = TZ_FALLBACK.set(parsed);
+            parsed
+        })
+    }
+
     pub fn from_env() -> Result<Self> {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
@@ -381,6 +397,9 @@ impl Config {
             file_quota_mb: get("ZB_FILE_QUOTA_MB")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(10_240),
+            // V2-33/V2-60: lịch hiển thị và nhập theo múi giờ này (IANA);
+            // mặc định giờ Việt Nam vì sản phẩm nền tiếng Việt.
+            timezone: get("ZB_TIMEZONE").unwrap_or_else(|| "Asia/Ho_Chi_Minh".into()),
             file_versions: get("ZB_FILE_VERSIONS")
                 .and_then(|v| v.parse().ok())
                 .filter(|v| (1..=100).contains(v))

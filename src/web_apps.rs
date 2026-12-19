@@ -160,9 +160,11 @@ pub fn render_markdown(src: &str) -> String {
                     let text = &after[..mid];
                     let url = &tail[..end];
                     out4.push_str(&rest[..pos]);
+                    // 3.16: '/' đơn = nội bộ, nhưng '//' = protocol-relative
+                    // sang host ngoài — chặn như markdown.rs và doc.js.
                     let safe = (url.starts_with("http://")
                         || url.starts_with("https://")
-                        || url.starts_with('/'))
+                        || (url.starts_with('/') && !url.starts_with("//")))
                         && !url.contains('"');
                     if safe {
                         out4.push_str(&format!("<a href=\"{url}\" rel=\"noopener\">{text}</a>"));
@@ -548,10 +550,26 @@ pub async fn calendar_page(
     let leading = first.weekday().num_days_from_monday() as i64;
     let grid_start = first - Duration::days(leading);
 
+    // V2-56: ô đầu tháng (tháng xám) cần sự kiện THÁNG TRƯỚC cuối tháng —
+    // list_events_in chỉ lấy từ ngày 1 nên các ô đó luôn trống. Kéo thêm
+    // khoảng `leading` ngày về trước.
+    let lead_events = if leading > 0 {
+        apps::list_events_in(
+            &state.pool,
+            current.user.id,
+            grid_start,
+            first - Duration::seconds(1),
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        vec![]
+    };
+
     // Sự kiện theo ngày (khóa là ngày tuyệt đối để không lẫn tháng xám).
     let mut day_events: HashMap<(i32, u32, u32), Vec<crate::templates::CalEventView>> =
         HashMap::new();
-    for (e, occ) in &events {
+    for (e, occ) in lead_events.iter().chain(&events) {
         for (s, t) in occ {
             day_events
                 .entry((s.year(), s.month(), s.day()))
@@ -561,7 +579,14 @@ pub async fn calendar_page(
                     time: if e.all_day {
                         "cả ngày".to_owned()
                     } else {
-                        format!("{}–{}", s.format("%H:%M"), t.format("%H:%M"))
+                        // V2-60: hiển thị giờ địa phương (múi giờ cấu hình),
+                        // không còn in giờ UTC thô không nhãn.
+                        let tz = state.config.tz();
+                        format!(
+                            "{}–{}",
+                            s.with_timezone(&tz).format("%H:%M"),
+                            t.with_timezone(&tz).format("%H:%M")
+                        )
                     },
                     location: e.location.clone(),
                 });
@@ -619,24 +644,49 @@ pub async fn event_create_submit(
     let all_day = form.all_day.as_deref() == Some("1");
     let date = chrono::NaiveDate::parse_from_str(&form.date, "%Y-%m-%d")
         .map_err(|_| AppError(anyhow::anyhow!("ngày không hợp lệ")))?;
+    // V2-60: giờ form là giờ ĐỊA PHƯƠNG của người dùng — chuyển sang UTC
+    // bằng múi giờ cấu hình (trước đây gán thẳng .and_utc() lệch +7 tiếng).
+    let tz = state.config.tz();
     let (starts, ends) = if all_day {
-        (
-            date.and_hms_opt(0, 0, 0).unwrap().and_utc(),
-            date.and_hms_opt(23, 59, 0).unwrap().and_utc(),
-        )
+        // Sự kiện cả ngày giữ mốc nửa đêm GIỜ ĐỊA PHƯƠNG, hiển thị lại đúng ngày.
+        let s = date
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_local_timezone(tz)
+            .earliest()
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .unwrap_or_else(|| date.and_hms_opt(0, 0, 0).unwrap().and_utc());
+        let e = date
+            .and_hms_opt(23, 59, 0)
+            .unwrap()
+            .and_local_timezone(tz)
+            .earliest()
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .unwrap_or_else(|| date.and_hms_opt(23, 59, 0).unwrap().and_utc());
+        (s, e)
     } else {
         let s = chrono::NaiveDateTime::parse_from_str(
             &format!("{} {}", form.date, form.start),
             "%Y-%m-%d %H:%M",
         )
         .map_err(|_| AppError(anyhow::anyhow!("thời gian bắt đầu không hợp lệ")))?;
+        let s_local = s
+            .and_local_timezone(tz)
+            .earliest()
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .unwrap_or_else(|| s.and_utc());
         let e = chrono::NaiveDateTime::parse_from_str(
             &format!("{} {}", form.date, form.end),
             "%Y-%m-%d %H:%M",
         )
-        .map(|t| t.and_utc())
-        .unwrap_or_else(|_| s.and_utc() + Duration::hours(1));
-        (s.and_utc(), e)
+        .map(|t| {
+            t.and_local_timezone(tz)
+                .earliest()
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|| t.and_utc())
+        })
+        .unwrap_or_else(|_| s_local + Duration::hours(1));
+        (s_local, e)
     };
     let back = format!("/app/calendar?m={}", &form.date[..7.min(form.date.len())]);
     match apps::create_event(
@@ -853,6 +903,8 @@ pub struct PhotosQuery {
     pub err: Option<String>,
     pub ok: Option<String>,
     pub shared: Option<String>,
+    /// V2-64: số ảnh mỗi trang (60 mặc định, trần 5000).
+    pub limit: Option<String>,
 }
 
 fn photo_item(f: &files::FileRow) -> PhotoItem {
@@ -871,8 +923,16 @@ pub async fn photos_page(
         return Ok(crate::authz::forbidden_page());
     }
     let owner = current.user.id;
-    let photos = apps::library_photos(&state.pool, owner).await?;
+    // V2-64: trang mặc định 60 ảnh, ?limit=tới 5000 — ảnh cũ vẫn xem và gom
+    // vào album được thay vì bị cắt cứng 500.
+    let limit = q
+        .limit
+        .and_then(|v| v.parse::<i64>().ok())
+        .map(|v| v.clamp(60, 5000))
+        .unwrap_or(60);
+    let photos = apps::library_photos_limited(&state.pool, owner, limit).await?;
     let albums = apps::list_albums(&state.pool, owner).await?;
+    let trashed_albums = apps::list_trashed_albums(&state.pool, owner).await?;
     let mut album_views: Vec<AlbumView> = vec![];
     for a in &albums {
         let count = sqlx::query_scalar::<_, i64>(
@@ -897,9 +957,23 @@ pub async fn photos_page(
         user: user_view(&current),
         photos: photos.iter().map(photo_item).collect(),
         albums: album_views,
+        trashed_albums: trashed_albums
+            .iter()
+            .map(|a| AlbumView {
+                id: a.id.to_string(),
+                name: a.name.clone(),
+                count: 0,
+                updated: a.updated_at.format("%d/%m/%Y").to_string(),
+            })
+            .collect(),
         error: q.err.clone().unwrap_or_default(),
         ok: q.ok.clone().unwrap_or_default(),
         share_link: q.shared.clone(),
+        more_url: if photos.len() as i64 >= limit && limit < 5000 {
+            format!("/app/photos?limit={}", (limit * 4).min(5000))
+        } else {
+            String::new()
+        },
     })
     .into_response())
 }
@@ -963,6 +1037,21 @@ pub async fn album_trash_submit(
     }
     match apps::trash_album(&state.pool, current.user.id, id, current.ip.as_deref()).await {
         Ok(_) => Ok(Redirect::to("/app/photos?ok=album-trashed").into_response()),
+        Err(e) => Ok(back_with("/app/photos?", "err", &e)),
+    }
+}
+
+/// V2-58: khôi phục album từ thùng rác — form xoá có cảnh báo riêng đã có.
+pub async fn album_restore_submit(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    if !current.can(authz::APP_USE) {
+        return Ok(crate::authz::forbidden_page());
+    }
+    match apps::restore_album(&state.pool, current.user.id, id, current.ip.as_deref()).await {
+        Ok(_) => Ok(Redirect::to("/app/photos?ok=album-restored").into_response()),
         Err(e) => Ok(back_with("/app/photos?", "err", &e)),
     }
 }

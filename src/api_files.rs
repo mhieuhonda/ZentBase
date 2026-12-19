@@ -407,6 +407,11 @@ pub async fn put_upload_chunk(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Response, AppError> {
+    // 3.1: body Bytes nằm trọn trong RAM — giới hạn tổng: tối đa 4 mảnh
+    // 64 MB đang xử lý đồng thời (axum đã nhận hết body trước handler, semaphore
+    // giữ hàng đợi fifo chứ không đòi thêm RAM ngoài body đã có).
+    static CHUNK_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _permit = CHUNK_PERMITS.acquire().await;
     // Mảnh client khai báo có thể sai — đối chiếu ngay khi có header.
     if let Some(declared) = headers.get("x-chunk-sha256").and_then(|v| v.to_str().ok()) {
         let computed = files::hex_digest(&sha2::Sha256::digest(&body));

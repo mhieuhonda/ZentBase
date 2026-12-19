@@ -368,11 +368,15 @@ pub async fn put_wrapped_dek(
     ciphertext: &str,
     generation: i32,
 ) -> Result<(), AppError> {
+    // V2-39: client chậm đẩy DEK thế hệ cũ sẽ ghi đè bản mới — chỉ nhận
+    // generation >= generation hiện tại của space (ghi ngang hoặc tiến lên).
     sqlx::query(
         "insert into e2ee_wrapped_deks (space_id, device_id, ciphertext, generation)
-         values ($1, $2, $3, $4)
+         select $1, $2, $3, greatest($4, s.generation)
+         from e2ee_spaces s where s.id = $1
          on conflict (space_id, device_id) do update
-         set ciphertext = excluded.ciphertext, generation = excluded.generation",
+         set ciphertext = excluded.ciphertext, generation = excluded.generation
+              where excluded.generation >= e2ee_wrapped_deks.generation",
     )
     .bind(space)
     .bind(device)

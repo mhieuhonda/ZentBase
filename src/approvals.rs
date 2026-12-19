@@ -417,6 +417,23 @@ pub async fn decide(
         return Ok(());
     }
 
+    // 3.14 + V2-49: chốt ATOMIC "approving" TRƯỚC khi chạy payload —
+    // hai decide đồng thời: bên thắng UPDATE, bên thua trả lỗi ngay, payload
+    // chạy đúng một lần; expiry_loop cũng cạnh tranh cùng cột này nên "expired
+    // sau khi đã thực thi" không còn xảy ra (audit phản ánh đúng sự thật).
+    let claimed = sqlx::query(
+        "update approval_requests
+         set status = 'approving', decided_by = $2, decided_at = now()
+         where id = $1 and status = 'pending'",
+    )
+    .bind(id)
+    .bind(user)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| format!("không ghi được quyết định: {e}"))?;
+    if claimed.rows_affected() == 0 {
+        return Err("yêu cầu vừa bị người khác xử lý".into());
+    }
     // Duyệt → thực thi payload; lỗi thực thi không hoàn nguyên quyết định.
     let requester: Uuid =
         sqlx::query_scalar("select requested_by from approval_requests where id = $1")
@@ -432,7 +449,7 @@ pub async fn decide(
     let rows = sqlx::query(
         "update approval_requests
          set status = $2, decision_note = $3, decided_by = $4, decided_at = now(), error = $5
-         where id = $1 and status = 'pending'",
+         where id = $1 and status = 'approving'",
     )
     .bind(id)
     .bind(new_status)
@@ -668,6 +685,18 @@ async fn expire_round(state: &AppState) -> Result<(), AppError> {
         .await?;
     }
 
+    // V2-49: hàng 'approving' kẹt (worker chết giữa khi payload chạy) quá
+    // 15 phút không kết thúc → về 'failed' kèm lỗi, không treo lơ lửng.
+    let stuck: Vec<Uuid> = sqlx::query_scalar(
+        "update approval_requests
+         set status = 'failed', error = 'approving kẹt — worker đứt giữa lúc thực thi',
+             decided_at = now()
+         where status = 'approving' and decided_at < now() - interval '15 minutes'
+         returning id",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let _ = stuck; // hàng kẹt hiếm; audit qua vòng expired bên dưới không áp dụng
     // Không còn ai để chuyển → hết hạn, báo người yêu cầu.
     let expired: Vec<Uuid> = sqlx::query_scalar(
         "update approval_requests

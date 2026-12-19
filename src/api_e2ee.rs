@@ -498,6 +498,21 @@ pub async fn backup_put(
     if body.blob.trim().is_empty() || body.blob.len() > 1_000_000 {
         return Ok(bad("bản sao lưu rỗng hoặc quá lớn"));
     }
+    // V2-43: blob rác dưới 1MB đè tự do backup thật là phá đường phục hồi
+    // duy nhất. Chỉ ghi đè khi bản mới cùng được xác nhận; đã có backup
+    // acknowledged thì yêu cầu ack mới ghi.
+    let (existing, acked): (Option<String>, bool) = sqlx::query_as(
+        "select backup_blob, backup_ack_at is not null from e2ee_user_state where user_id = $1",
+    )
+    .bind(current.user.id)
+    .fetch_optional(&state.pool)
+    .await?
+    .unwrap_or((None, false));
+    if existing.is_some() && acked && !body.acknowledge {
+        return Ok(bad(
+            "đã có bản sao lưu đã xác nhận — tải lại bản hiện tại hoặc xác nhận lại khi thay thế",
+        ));
+    }
     e2ee::put_backup(&state.pool, current.user.id, &body.blob, body.acknowledge).await?;
     audit(
         &state.pool,

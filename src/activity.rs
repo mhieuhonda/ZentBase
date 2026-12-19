@@ -105,6 +105,26 @@ async fn try_log_file(
 }
 
 /// Dọn dòng thời gian, bình luận và mốc đọc khi một bản ghi bị xoá vĩnh viễn.
+/// Bản transaction của cleanup_record (3.12) — chạy trong tx purge_record.
+pub async fn cleanup_record_tx(
+    tx: &mut sqlx::PgConnection,
+    table_id: Uuid,
+    record_id: Uuid,
+) -> Result<(), AppError> {
+    for sql in [
+        "delete from activities where table_id = $1 and record_id = $2",
+        "delete from comments where table_id = $1 and record_id = $2",
+        "delete from comment_reads where table_id = $1 and record_id = $2",
+    ] {
+        sqlx::query(sql)
+            .bind(table_id)
+            .bind(record_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn cleanup_record(
     pool: &PgPool,
     table_id: Uuid,

@@ -404,7 +404,20 @@ pub fn valid_key(key: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         && !key.chars().next().unwrap().is_ascii_digit()
+        // V2-35: key đụng cột hệ thống (id/seq/data/created_at/...) khiến sort
+        // trỏ nhầm cột thật, cursor phân trang sai; từ khoá SQL cũng chặn.
+        && !RESERVED_KEYS.contains(&key)
 }
+
+/// Tên cột hệ thống của bảng rec_* + từ khoá hay dùng — không dùng làm field
+/// key mới (V2-35).
+pub const RESERVED_KEYS: &[&str] = &[
+    "id", "seq", "data", "created_at", "modified_at", "created_by", "modified_by",
+    "deleted_at", "purged_at", "select", "from", "where", "group", "order", "limit",
+    "offset", "table", "check", "primary", "foreign", "unique", "default", "index",
+    // các key hệ thống logic mà pack_record ghi vào data
+    "created_time", "modified_time",
+];
 
 #[cfg(test)]
 mod tests {

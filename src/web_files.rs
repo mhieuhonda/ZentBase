@@ -236,6 +236,8 @@ pub async fn upload_submit(
         return Ok((StatusCode::FORBIDDEN, "Không có quyền tải tệp lên").into_response());
     }
     let mut folder_id = None;
+    // 3.8: cờ folder_id sai định dạng — trả 422 thay vì lọt kho gốc.
+    let mut folder_invalid = false;
     // Form cho chọn nhiều tệp: mỗi tệp xử lý độc lập, một tệp lỗi (quá hạn
     // mức, tên không hợp lệ…) không làm các tệp còn lại bị bỏ qua.
     let mut uploaded = 0usize;
@@ -252,7 +254,12 @@ pub async fn upload_submit(
                     .text()
                     .await
                     .map_err(|e| AppError(anyhow::anyhow!("{e}")))?;
-                folder_id = Uuid::parse_str(raw.trim()).ok();
+                // 3.8: UUID sai định dạng báo 422 — không nuốt `.ok()` để tệp
+                // rơi lặng lẽ vào kho gốc, "mất" khỏi thư mục đang đứng.
+                match Uuid::parse_str(raw.trim()) {
+                    Ok(v) => folder_id = Some(v),
+                    Err(_) => folder_invalid = true,
+                }
             }
             "file" => {
                 let name = field.file_name().unwrap_or("tai-len").to_owned();
@@ -307,6 +314,17 @@ pub async fn upload_submit(
             }
             _ => {}
         }
+    }
+    // 3.8: folder_id sai định dạng — không tải gì cả, báo lỗi rõ ràng.
+    if folder_invalid {
+        return Ok(files_error(
+            &state,
+            &current,
+            None,
+            false,
+            "thư mục không hợp lệ — tải lại trang và thử lại".to_owned(),
+        )
+        .await);
     }
     let Some((bad_name, bad_err)) = first_error else {
         if uploaded == 0 {

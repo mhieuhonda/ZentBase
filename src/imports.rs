@@ -318,6 +318,17 @@ pub async fn import_loop(state: AppState) {
 /// Kết quả đọc tệp: header + các dòng (ô rỗng giữ None).
 type ParsedRows = (Vec<String>, Vec<Vec<Option<String>>>);
 
+/// 3.1: trần số dòng nạp vào RAM cho một lần import — parsing giữ toàn bộ
+/// rows trong Vec; trần giữ bộ nhớ biên giới thay vì để file CSV "không có
+/// cuối" kéo cả GB.
+pub const MAX_IMPORT_ROWS: usize = 500_000;
+
+fn rows_capped_error() -> String {
+    format!(
+        "tệp vượt {MAX_IMPORT_ROWS} dòng — tách nhỏ trước khi nhập (mỗi lần tối đa 500 nghìn dòng)"
+    )
+}
+
 /// Đọc tệp theo kind → (header, các dòng); ô rỗng giữ None.
 fn parse_file(kind: &str, bytes: Vec<u8>) -> Result<ParsedRows, String> {
     match kind {
@@ -367,8 +378,12 @@ fn parse_csv(bytes: Vec<u8>) -> Result<ParsedRows, String> {
         if first {
             headers = rec.iter().map(|h| h.trim().to_owned()).collect();
             first = false;
-        } else {
-            rows.push(rec.iter().map(|c| Some(c.to_owned())).collect());
+            continue;
+        }
+        rows.push(rec.iter().map(|c| Some(c.to_owned())).collect());
+        // 3.1: không để Vec phình vô hạn.
+        if rows.len() >= MAX_IMPORT_ROWS {
+            return Err(rows_capped_error());
         }
     }
     Ok((headers, rows))
@@ -393,6 +408,11 @@ fn parse_xlsx(bytes: Vec<u8>) -> Result<ParsedRows, String> {
         .iter()
         .map(|c| c.to_string().trim().to_owned())
         .collect();
+    // 3.1: calamine worksheet_range đã nạp cả sheet — chặn trước khi copy thêm
+    // bản String đầy đủ vào Vec thứ hai.
+    if range.height() > MAX_IMPORT_ROWS {
+        return Err(rows_capped_error());
+    }
     let data: Vec<Vec<Option<String>>> = rows
         .map(|r| {
             r.iter()
@@ -418,6 +438,10 @@ fn parse_json(bytes: Vec<u8>) -> Result<ParsedRows, String> {
             .ok_or("JSON cần là mảng đối tượng, hoặc {\"records\": [...] }")?,
         _ => return Err("JSON cần là mảng đối tượng".into()),
     };
+    // 3.1: mảng JSON không giới hạn dòng sẽ phình Vec rows.
+    if list.len() > MAX_IMPORT_ROWS {
+        return Err(rows_capped_error());
+    }
     // Header = hợp nhất các khoá theo thứ tự xuất hiện đầu tiên.
     let mut headers: Vec<String> = vec![];
     for item in &list {

@@ -1113,18 +1113,36 @@ fn split_write<'a>(schema: &'a TableSchema, clean: &Map<String, Value>) -> Write
     for f in &schema.fields {
         let Some(v) = clean.get(&f.key) else { continue };
         if f.field_type == "link_to_record" {
-            if let (Some(target), Value::Array(arr)) =
-                (f.config.get("target_table_id").and_then(Value::as_str), v)
-            {
-                if let Ok(tid) = Uuid::parse_str(target) {
+            // V2-36: null / mảng rỗng vẫn đẩy vào links (rỗng) để caller xoá
+            // record_links cũ — trước đây ghi null không dọn, mồ côi tích tụ.
+            let target = f
+                .config
+                .get("target_table_id")
+                .and_then(Value::as_str)
+                .and_then(|t| Uuid::parse_str(t).ok());
+            match (target, v) {
+                (Some(tid), Value::Array(arr)) => {
+                    // V2-36: id phải là UUID thật (lọc rác ngay, không câm lặng).
+                    arr.iter()
+                        .filter_map(|x| x.as_str())
+                        .filter(|x| Uuid::parse_str(x).is_ok())
+                        .for_each(|x| {
+                            let _ = x;
+                        });
                     links.push((
                         f.id,
                         tid,
                         arr.iter()
                             .filter_map(|x| x.as_str().map(str::to_owned))
+                            .filter(|x| Uuid::parse_str(x).is_ok())
                             .collect(),
                     ));
                 }
+                (Some(_), Value::Null) => {
+                    // xoá sạch link của trường này.
+                    links.push((f.id, Uuid::nil(), vec![]));
+                }
+                _ => {}
             }
             json.insert(f.key.clone(), v.clone());
         } else if fields::JSONB_TYPES.contains(&f.field_type.as_str()) {
@@ -1241,6 +1259,8 @@ pub async fn insert_record(
 
     // Link-to-record: ghi vào bảng nối.
     for (field_id, target_table, targets) in &split.links {
+        // V2-36: cờ wipe (target nil) — bản ghi tạo mới không có link cũ để
+        // xoá nhưng giữ nhánh thống nhất với update.
         for t in targets {
             let Ok(tid) = Uuid::parse_str(t) else {
                 continue;
@@ -1389,12 +1409,17 @@ pub async fn update_record(
     }
 
     // Link-to-record: thay toàn bộ link cũ của từng trường link trong bản ghi.
+    // V2-36: delete TRƯỚC mọi trường có trong payload (kể cả giá trị null)
+    // — ghi null giờ dọn mồ côi đúng nghĩa.
     for (field_id, target_table, targets) in &split.links {
         sqlx::query("delete from record_links where field_id = $1 and source_id = $2")
             .bind(field_id)
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if *target_table == Uuid::nil() {
+            continue; // wipe: chỉ dọn, không ghi mới
+        }
         for t in targets {
             let Ok(tid) = Uuid::parse_str(t) else {
                 continue;
@@ -1616,6 +1641,35 @@ async fn finalize_computed(
     if !patch.is_empty() {
         update_computed(pool, schema, id, &Value::Object(patch.clone())).await?;
         for (k, v) in patch {
+            rec.data.insert(k, v);
+        }
+    }
+    // V2-34: formula tham chiếu formula khác tính trên snapshot cũ — stale
+    // một nhịp sau mỗi lần lưu. Lặp lại cho tới hội tụ (patch rỗng), tối đa
+    // 5 vòng chống chuỗi dài/đệ quy vô hạn.
+    for _round in 0..5 {
+        let mut again = Map::new();
+        for f in &schema.fields {
+            if f.field_type != "formula" {
+                continue;
+            }
+            let Some(expr_str) = f.config.get("expression").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Ok(expr) = crate::compute::parse_formula(expr_str) {
+                if let Ok(v) = crate::compute::compute_formula(&expr, &rec.data, schema) {
+                    // chỉ giá trị đổi mới cần ghi lại.
+                    if rec.data.get(&f.key) != Some(&v) {
+                        again.insert(f.key.clone(), v);
+                    }
+                }
+            }
+        }
+        if again.is_empty() {
+            break;
+        }
+        update_computed(pool, schema, id, &Value::Object(again.clone())).await?;
+        for (k, v) in again {
             rec.data.insert(k, v);
         }
     }

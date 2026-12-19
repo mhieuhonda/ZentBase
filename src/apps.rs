@@ -53,7 +53,7 @@ pub fn parse_tags(raw: &str) -> Vec<String> {
     out
 }
 
-async fn note_of(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<Option<NoteRow>, String> {
+pub async fn note_of(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<Option<NoteRow>, String> {
     sqlx::query_as::<_, NoteRow>(
         "select id, owner_id, title, body, tags, pinned, deleted_at, created_at, updated_at
          from notes where id = $1 and owner_id = $2 and deleted_at is null",
@@ -523,7 +523,7 @@ pub async fn create_event(
     Ok(row)
 }
 
-async fn event_of(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<Option<EventRow>, String> {
+pub async fn event_of(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<Option<EventRow>, String> {
     sqlx::query_as::<_, EventRow>(
         "select id, owner_id, title, body, location, starts_at, ends_at, all_day, rrule, ical_uid, deleted_at, created_at, updated_at
          from calendar_events where id = $1 and owner_id = $2 and deleted_at is null",
@@ -730,6 +730,17 @@ pub async fn library_photos(
     pool: &PgPool,
     owner: Uuid,
 ) -> Result<Vec<crate::files::FileRow>, AppError> {
+    library_photos_limited(pool, owner, 500).await
+}
+
+/// V2-64: ảnh thư viện có phân trang — trước đây cắt cứng 500 khiến ảnh cũ
+/// "biến mất" khỏi Tất cả ảnh và không thể gom vào album. limit nhỏ cho
+/// trang mặc định, trần lớn khi người dùng bấm "xem thêm".
+pub async fn library_photos_limited(
+    pool: &PgPool,
+    owner: Uuid,
+    limit: i64,
+) -> Result<Vec<crate::files::FileRow>, AppError> {
     let rows = sqlx::query_as::<_, crate::files::FileRow>(
         "select f.id, f.folder_id, f.name, f.owner_id, f.current_version, f.size, f.checksum,
                 f.content_type, f.deleted_at, f.deleted_by, f.created_at, f.updated_at,
@@ -738,9 +749,10 @@ pub async fn library_photos(
          join files f on f.id = p.file_id
          where p.owner_id = $1 and f.deleted_at is null
          order by p.indexed_at desc
-         limit 500",
+         limit $2",
     )
     .bind(owner)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows)
@@ -836,6 +848,36 @@ pub async fn rename_album(
 }
 
 /// Xoá album (thùng rác): ảnh vẫn nằm trong kho tệp và thư viện chung.
+/// V2-58: khôi phục album đang ở thùng rác — xoá mềm album trước đây là
+/// vĩnh viễn (không route restore) dù ảnh + liên kết còn sống.
+pub async fn restore_album(
+    pool: &PgPool,
+    owner: Uuid,
+    id: Uuid,
+    ip: Option<&str>,
+) -> Result<(), String> {
+    let n = sqlx::query("update photo_albums set deleted_at = null where id = $1 and owner_id = $2 and deleted_at is not null")
+        .bind(id)
+        .bind(owner)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("lỗi khôi phục album: {e}"))?
+        .rows_affected();
+    if n == 0 {
+        return Err("album không ở thùng rác (hoặc không tồn tại)".into());
+    }
+    let _ = audit(
+        pool,
+        Some(owner),
+        "album.restored",
+        "",
+        json!({ "album_id": id }),
+        ip,
+    )
+    .await;
+    Ok(())
+}
+
 pub async fn trash_album(
     pool: &PgPool,
     owner: Uuid,
@@ -936,6 +978,22 @@ pub async fn album_photos(
          order by af.added_at desc",
     )
     .bind(album_id)
+    .bind(owner)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Album đang ở thùng rác (V2-58) — hiển thị kèm nút khôi phục.
+pub async fn list_trashed_albums(
+    pool: &PgPool,
+    owner: Uuid,
+) -> Result<Vec<AlbumRow>, AppError> {
+    let rows = sqlx::query_as::<_, AlbumRow>(
+        "select id, owner_id, name, cover_file_id, deleted_at, created_at, updated_at
+         from photo_albums where owner_id = $1 and deleted_at is not null
+         order by deleted_at desc",
+    )
     .bind(owner)
     .fetch_all(pool)
     .await?;
@@ -1217,7 +1275,18 @@ pub fn parse_ical(content: &str) -> (Vec<PendingEvent>, Vec<String>) {
             in_event = false;
         } else if in_event {
             if let Some((name, value)) = line.split_once(':') {
-                cur.push((name.trim().to_ascii_uppercase(), value.to_owned()));
+                // V2-59: thuộc tính dạng "DTSTART;TZID=Asia/...:val" — tách
+                // tham số khỏi tên để get("DTSTART") còn khớp, và giữ TZID
+                // riêng để hiểu giờ là giờ địa phương (theo múi giờ cấu hình
+                // vì parser không có bảng Olson riêng).
+                let (base, params) = match name.split_once(';') {
+                    Some((b, rest)) => (b, rest.to_ascii_uppercase()),
+                    None => (name, String::new()),
+                };
+                cur.push((base.trim().to_ascii_uppercase(), value.to_owned()));
+                if !params.is_empty() {
+                    cur.push((format!("{}_PARAMS", base.trim().to_ascii_uppercase()), params));
+                }
             }
         }
     }
@@ -1240,7 +1309,16 @@ pub fn parse_ical(content: &str) -> (Vec<PendingEvent>, Vec<String>) {
         }
         let dtstart_raw = get("DTSTART");
         let dtend_raw = get("DTEND");
-        let starts = match parse_ical_dt(&dtstart_raw) {
+        // V2-59: tham số TZID có trong DTSTART → giờ là giờ địa phương của
+        // múi giờ đó (dùng tz cấu hình — parser không mang bảng Olson).
+        let dtstart_params = get("DTSTART_PARAMS");
+        let has_tzid = dtstart_params.contains("TZID=");
+        let tz_opt = if has_tzid {
+            Some(*crate::config::TZ_FALLBACK.get_or_init(|| chrono_tz::Asia::Ho_Chi_Minh))
+        } else {
+            None
+        };
+        let starts = match parse_ical_dt_tz(&dtstart_raw, tz_opt) {
             Some(t) => t,
             None => {
                 errors.push(format!(
@@ -1251,7 +1329,7 @@ pub fn parse_ical(content: &str) -> (Vec<PendingEvent>, Vec<String>) {
                 continue;
             }
         };
-        let ends = match parse_ical_dt(&dtend_raw) {
+        let ends = match parse_ical_dt_tz(&dtend_raw, tz_opt) {
             Some(t) if t >= starts => t,
             _ => {
                 if dtstart_raw.len() == 8 {
@@ -1318,6 +1396,8 @@ pub async fn import_ical_parsed(
             }
         }
         let title: String = ev.title.trim().chars().take(300).collect();
+        // (phần chèn bên dưới đã được index unique owner+ical_uid chặn
+        //  thêm ở tầng DB — xem 3.15 ở phần INSERT)
         if title.is_empty() {
             errors.push("sự kiện có SUMMARY chỉ toàn khoảng trắng, bỏ qua".into());
             continue;
@@ -1328,7 +1408,10 @@ pub async fn import_ical_parsed(
         }
         let n = sqlx::query(
             "insert into calendar_events (owner_id, title, body, location, starts_at, ends_at, all_day, rrule, ical_uid)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             -- 3.15: index unique (owner_id, ical_uid) là rào cuối cùng cho
+             -- hai request import đồng thời; thua cuộc coi như trùng (skip).
+             on conflict (owner_id, ical_uid) where ical_uid is not null do nothing",
         )
         .bind(owner)
         .bind(&title)
@@ -1368,6 +1451,13 @@ pub async fn import_ical_parsed(
 /// Đọc một giá trị ngày/giờ iCal: `YYYYMMDD`, `YYYYMMDDTHHMMSSZ`,
 /// hoặc có TZID (bỏ phần tham chiếu múi giờ, lấy giờ dạng nổi).
 fn parse_ical_dt(raw: &str) -> Option<DateTime<Utc>> {
+    parse_ical_dt_tz(raw, None)
+}
+
+/// Bản đầy đủ (V2-59): giá trị có TZIDPARAM → giờ địa phương theo `tz`
+/// (truyền từ config); không TZID thì hành vi cũ (UTC nếu có Z, giờ nổi
+/// vẫn hiểu là UTC như trước để không đổi semantics của import cũ).
+fn parse_ical_dt_tz(raw: &str, tz: Option<chrono_tz::Tz>) -> Option<DateTime<Utc>> {
     let s = raw.trim();
     if s.len() == 8 && s.chars().all(|c| c.is_ascii_digit()) {
         let y = s[0..4].parse::<i32>().ok()?;
@@ -1376,6 +1466,7 @@ fn parse_ical_dt(raw: &str) -> Option<DateTime<Utc>> {
         return Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).single();
     }
     let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    // Trả về của khối if là Option<DateTime> (v2-59: nhánh có TZID hoặc UTC).
     if digits.len() >= 14 {
         let y = digits[0..4].parse::<i32>().ok()?;
         let mo = digits[4..6].parse::<u32>().ok()?;
@@ -1383,7 +1474,20 @@ fn parse_ical_dt(raw: &str) -> Option<DateTime<Utc>> {
         let h = digits[8..10].parse::<u32>().ok()?;
         let mi = digits[10..12].parse::<u32>().ok()?;
         let se = digits[12..14].parse::<u32>().ok()?;
-        return Utc.with_ymd_and_hms(y, mo, d, h, mi, se).single();
+        let naive = chrono::NaiveDate::from_ymd_opt(y, mo, d)?
+            .and_hms_opt(h, mi, se)?;
+        if let Some(end_z) = s.strip_suffix('Z') {
+            let _ = end_z; // đã có Z: giờ UTC thật
+            return Some(naive.and_utc());
+        }
+        // V2-59: không Z + có TZID → giờ địa phương theo tz đưa vào.
+        return match tz {
+            Some(z) => naive
+                .and_local_timezone(z)
+                .single()
+                .map(|dt| dt.with_timezone(&Utc)),
+            None => Some(naive.and_utc()),
+        };
     }
     None
 }
