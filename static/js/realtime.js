@@ -47,7 +47,7 @@
                     var names = users.map(function (u) { return u.name; });
                     var label = names.slice(0, 3).join(", ");
                     if (names.length > 3) label += " + " + (names.length - 3);
-                    return "Đang xem: " + label;
+                    return (window.ZB_I18N && window.ZB_I18N.viewing) ? window.ZB_I18N.viewing + label : "Đang xem: " + label;
                 },
 
                 // Khóa mềm: gắn dấu ai khác đang sửa bản ghi nào. Thuộc tính

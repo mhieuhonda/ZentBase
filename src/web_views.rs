@@ -139,7 +139,7 @@ fn display_value(
             user_names
                 .get(id)
                 .cloned()
-                .or_else(|| Some(format!("{}…", &id[..8.min(id.len())])))
+                .or_else(|| Some(format!("{}…", id.chars().take(8).collect::<String>())))
         }),
         "attachment" => v.as_array().map(|arr| {
             let names: Vec<String> = arr
@@ -475,6 +475,41 @@ fn filter_value_json(field_type: &str, raw: &str) -> Result<Value, String> {
 }
 
 /// Mã hoá chuỗi cho tham số URL (dùng cho cursor JSON trong liên kết).
+/// V2-65: giải mã nhãn nhóm `gh` từ query string (đối xứng url_encode).
+fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() + 1 && i + 2 <= bytes.len() - 1
+                || (b'%' == bytes[i] && i + 2 < bytes.len()) =>
+            {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(b) => {
+                        out.push(b);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            _ => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -549,6 +584,9 @@ pub struct ViewPageQuery {
     pub ok: Option<String>,
     /// V2-31: số bản ghi tối đa cho board (kanban/gallery/calendar).
     pub limit: Option<String>,
+    /// V2-65: nhãn nhóm của dòng cuối trang trước — để "Tải thêm" không lặp
+    /// group header giữa chừng nhóm.
+    pub gh: Option<String>,
 }
 
 fn parse_cursor(q: &ViewPageQuery) -> Option<(Vec<Value>, Uuid)> {
@@ -607,7 +645,7 @@ fn group_label(
         Value::String(s) if field_type == "user" => user_names
             .get(s)
             .cloned()
-            .unwrap_or_else(|| format!("{}…", &s[..8.min(s.len())])),
+            .unwrap_or_else(|| format!("{}…", s.chars().take(8).collect::<String>())),
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
@@ -731,6 +769,27 @@ async fn build_grid(
     can_edit: bool,
     csrf: &str,
 ) -> Result<crate::templates::GridFrag, AppError> {
+    build_grid_seeded(
+        state, schema, view_id, cfg, prefs, trashed, cursor, can_edit, csrf, None,
+    )
+    .await
+}
+
+/// V2-65: giống build_grid nhưng nhận nhãn nhóm cuối của trang TRƯỚC —
+/// "Tải thêm" không còn lặp group header giữa chừng một nhóm.
+#[allow(clippy::too_many_arguments)]
+async fn build_grid_seeded(
+    state: &AppState,
+    schema: &TableSchema,
+    view_id: Uuid,
+    cfg: &ViewConfig,
+    prefs: &DisplayPrefs,
+    trashed: bool,
+    cursor: Option<(Vec<Value>, Uuid)>,
+    can_edit: bool,
+    csrf: &str,
+    last_group_seed: Option<String>,
+) -> Result<crate::templates::GridFrag, AppError> {
     let sorts = effective_sorts(cfg);
     let params = ListParams {
         sorts: sorts.clone(),
@@ -764,7 +823,8 @@ async fn build_grid(
     let fields = visible_fields(schema, prefs);
 
     let mut rows: Vec<GridRowCtx> = vec![];
-    let mut last_group: Option<String> = None;
+    // V2-65: khởi tạo từ nhãn nhóm của trang trước (qua query `gh`).
+    let mut last_group: Option<String> = last_group_seed;
     for r in &records {
         let header = cfg.group_field.as_ref().and_then(|g| {
             let f = schema.field(g)?;
@@ -802,6 +862,8 @@ async fn build_grid(
                 prefs.row_height.clone()
             },
             next_cursor,
+            // V2-65: encode sẵn cho query string (askama không có urlencode).
+            last_group: last_group.map(|g| url_encode(&g)),
         },
         view_id: view_id.to_string(),
         load_more: false,
@@ -855,16 +917,27 @@ async fn build_kanban(
             .iter()
             .find(|u| u.id == id)
             .map(|u| u.username.clone())
-            .unwrap_or_else(|| format!("{}…", &id[..8.min(id.len())]))
+            .unwrap_or_else(|| format!("{}…", id.chars().take(8).collect::<String>()))
     };
 
-    // Cột: theo lựa chọn của trường select, hoặc theo người dùng xuất hiện trong dữ liệu.
+    // Cột: theo lựa chọn của trường select; nhóm theo user thì V2-67 phải
+    // dựng cột cho MỌI người dùng active — bảng mới chưa ai được phân công
+    // vẫn đủ cột để kéo thẻ sang người chưa xuất hiện trong dữ liệu.
     let mut columns: Vec<KanbanColCtx> = match gf.field_type.as_str() {
         "single_select" => crate::fields::select_options(&gf.config)
             .into_iter()
             .map(|o| KanbanColCtx {
                 label: o.clone(),
                 value: Some(o),
+                count: 0,
+                cards: vec![],
+            })
+            .collect(),
+        "user" => users
+            .iter()
+            .map(|u| KanbanColCtx {
+                label: u.username.clone(),
+                value: Some(u.id.clone()),
                 count: 0,
                 cards: vec![],
             })
@@ -1385,6 +1458,7 @@ async fn build_view_ctx(
                 rows: vec![],
                 row_height: "normal".into(),
                 next_cursor: None,
+                last_group: None,
                 col_span: 2,
             },
             view_id: view.id.to_string(),
@@ -1473,15 +1547,19 @@ async fn build_view_ctx(
     }
 
     // Đếm bản ghi sống / thùng rác cho nhãn trang.
+    // V2-69: nhãn trước đây đếm tổng bảng bỏ qua filter của view — người
+    // dùng thấy "N bản ghi" vô nghĩa khi view lọc còn một phần. Đếm theo
+    // đúng filter; thùng rác giữ tổng (đúng ngữ nghĩa "còn N trong rác").
     let physical = &schema.table.physical_name;
+    let count_params = data::ListParams {
+        trashed: false,
+        filters: cfg.filters.clone(),
+        ..Default::default()
+    };
     let record_count: i64 = if read_only {
         0
     } else {
-        sqlx::query_scalar(AssertSqlSafe(format!(
-            "select count(*) from {physical} where deleted_at is null"
-        )))
-        .fetch_one(&state.pool)
-        .await?
+        data::count_records(&state.pool, &schema, &count_params).await?
     };
     let trashed_count: i64 = if read_only {
         0
@@ -1492,6 +1570,7 @@ async fn build_view_ctx(
         .fetch_one(&state.pool)
         .await?
     };
+    let _ = &physical;
 
     // Tabs: trang chia sẻ công khai chỉ thấy view hiện tại.
     let tabs: Vec<ViewTab> = if read_only {
@@ -1676,7 +1755,7 @@ pub async fn rows_fragment(
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
     let prefs = views::get_view_prefs(&state.pool, current.user.id, view.id).await?;
     let trashed = q.trash.as_deref() == Some("1");
-    let mut frag = build_grid(
+    let mut frag = build_grid_seeded(
         &state,
         &schema,
         view.id,
@@ -1686,6 +1765,8 @@ pub async fn rows_fragment(
         parse_cursor(&q),
         current.can(authz::RECORD_EDIT),
         &current.user.csrf_secret,
+        // `gh` đến từ URL (đã encode) — decode về nhãn thô để so khớp.
+        q.gh.as_deref().map(url_decode),
     )
     .await?;
     frag.load_more = true;
@@ -3804,9 +3885,14 @@ pub async fn export_csv(
             }
             lines.push(cells.join(","));
         }
+        // V2-66: kiểm trần TRƯỚC khi cộng — trước đây page 500 + total 9.99k
+        // vẫn cộng trọn page, vượt CSV_MAX tới 499 dòng.
+        if total + page_len > CSV_MAX {
+            break;
+        }
         total += page_len;
         cursor = next;
-        if cursor.is_none() || total >= CSV_MAX {
+        if cursor.is_none() {
             break;
         }
     }
@@ -3991,12 +4077,14 @@ pub async fn share_form_submit(
         .into_response());
     }
     // Bẫy thời gian: người thật cần vài giây để điền form.
+    // PH4-1: t0=0 khi bot bỏ trống → `t0 > 0` sai → bẫy tắt hẳn. Thiếu
+    // t0 / parse lỗi / mốc vô lý đều coi là bot, chặn như gửi quá nhanh.
     let t0 = form
         .get("t0")
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or_default();
+        .unwrap_or(0);
     let elapsed = chrono::Utc::now().timestamp() - t0;
-    if t0 > 0 && !(2..=86_400).contains(&elapsed) {
+    if t0 <= 0 || !(2..=86_400).contains(&elapsed) {
         let mut res = bad("Biểu mẫu gửi quá nhanh hoặc đã quá hạn. Hãy mở lại trang rồi điền lại.");
         *res.status_mut() = StatusCode::TOO_MANY_REQUESTS;
         return Ok(res);
@@ -4188,6 +4276,7 @@ pub async fn row_fragment(
                 prefs.row_height.clone()
             },
             next_cursor: None,
+            last_group: None,
         },
         view_id: view.id.to_string(),
         load_more: false,

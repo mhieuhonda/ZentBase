@@ -656,13 +656,15 @@ pub async fn event_create_submit(
             .earliest()
             .map(|dt| dt.with_timezone(&chrono::Utc))
             .unwrap_or_else(|| date.and_hms_opt(0, 0, 0).unwrap().and_utc());
+        // V2-82: chuẩn hoá hai đường về cùng ranh giới 23:59:59 địa phương
+        // (iCal trước đây +23h tính 23:00 lẻ).
         let e = date
-            .and_hms_opt(23, 59, 0)
+            .and_hms_opt(23, 59, 59)
             .unwrap()
             .and_local_timezone(tz)
             .earliest()
             .map(|dt| dt.with_timezone(&chrono::Utc))
-            .unwrap_or_else(|| date.and_hms_opt(23, 59, 0).unwrap().and_utc());
+            .unwrap_or_else(|| date.and_hms_opt(23, 59, 59).unwrap().and_utc());
         (s, e)
     } else {
         let s = chrono::NaiveDateTime::parse_from_str(

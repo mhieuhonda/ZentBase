@@ -356,15 +356,34 @@ impl Config {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
 
+    /// PH4-12/16: parse env số lỗi trước đây im lặng về default — operator
+    /// không bao giờ biết ZB_SESSION_TTL_HOURS=abc bị bỏ. Giờ warn rõ ràng.
+    fn warn_bad_env(key: &str, raw: &str) {
+        tracing::warn!(
+            key,
+            raw,
+            "biến môi trường số không đọc được — dùng mặc định"
+        );
+    }
+
+    fn num_env(get: &impl Fn(&str) -> Option<String>, key: &str, default: u64) -> u64 {
+        match get(key) {
+            Some(v) => match v.trim().parse::<u64>() {
+                Ok(n) => n,
+                Err(_) => {
+                    Self::warn_bad_env(key, &v);
+                    default
+                }
+            },
+            None => default,
+        }
+    }
+
     /// Tách hàm nạp cấu hình khỏi biến môi trường để dễ kiểm thử.
     fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let database_url = get("DATABASE_URL").context("thiếu biến môi trường DATABASE_URL")?;
-        let ttl_hours: u64 = get("ZB_SESSION_TTL_HOURS")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(336);
-        let invite_hours: u64 = get("ZB_INVITE_TTL_HOURS")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(72);
+        let ttl_hours: u64 = Self::num_env(&get, "ZB_SESSION_TTL_HOURS", 336);
+        let invite_hours: u64 = Self::num_env(&get, "ZB_INVITE_TTL_HOURS", 72);
         let default_role = get("ZB_DEFAULT_ROLE").unwrap_or_else(|| "member".into());
         if !VALID_DEFAULT_ROLES.contains(&default_role.as_str()) {
             anyhow::bail!(
@@ -376,15 +395,25 @@ impl Config {
         Ok(Self {
             listen_addr: get("ZB_LISTEN_ADDR").unwrap_or_else(|| "0.0.0.0:8080".into()),
             database_url,
-            db_max_connections: get("ZB_DB_MAX_CONNECTIONS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(10),
+            // V2-78: 20 run song song + SMTP 20s cần pool ≥ 20; 10 trước đây
+            // làm request người dùng xếp hàng mỗi automation burst.
+            db_max_connections: Self::num_env(&get, "ZB_DB_MAX_CONNECTIONS", 20).clamp(1, 1000)
+                as u32,
             session_ttl_secs: ttl_hours.max(1) * 3600,
-            session_idle_secs: get("ZB_SESSION_IDLE_MINUTES")
-                .and_then(|v| v.parse().ok())
-                .filter(|v| *v >= 1)
-                .unwrap_or(720)
-                * 60,
+            session_idle_secs: {
+                let raw = get("ZB_SESSION_IDLE_MINUTES");
+                let m: u64 = match raw {
+                    Some(v) => match v.trim().parse::<u64>() {
+                        Ok(n) => n,
+                        Err(_) => {
+                            Self::warn_bad_env("ZB_SESSION_IDLE_MINUTES", &v);
+                            720
+                        }
+                    },
+                    None => 720,
+                };
+                m.max(1) * 60
+            },
             secure_cookies: get("ZB_SECURE_COOKIES")
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
                 .unwrap_or(false),
@@ -459,7 +488,7 @@ mod tests {
         let cfg = Config::from_lookup(|k| (k == "DATABASE_URL").then(|| "postgres://t".into()))
             .expect("cấu hình phải hợp lệ khi có DATABASE_URL");
         assert_eq!(cfg.listen_addr, "0.0.0.0:8080");
-        assert_eq!(cfg.db_max_connections, 10);
+        assert_eq!(cfg.db_max_connections, 20);
         assert_eq!(cfg.session_ttl_secs, 336 * 3600);
         assert!(!cfg.secure_cookies);
     }

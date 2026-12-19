@@ -670,6 +670,9 @@ pub struct GridCtx {
     pub row_height: String,
     /// (cursor JSON đã mã hoá URL, id dòng cuối).
     pub next_cursor: Option<(String, String)>,
+    /// V2-65: nhãn nhóm của dòng cuối — nút "Tải thêm" nối &gh=… để trang
+    /// sau không lặp group header giữa chừng nhóm.
+    pub last_group: Option<String>,
     /// Số cột để colspan của header nhóm phủ kín bảng.
     pub col_span: usize,
 }

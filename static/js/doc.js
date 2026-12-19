@@ -562,7 +562,21 @@
                 var oldPosToId = posToId;
                 var jobs = rows.map(function (row) {
                     return decodePayload(row.p).then(function (obj) {
-                        if (!obj) { return; }
+                        // V2-71: trước đây decode lỗi → bỏ op im lặng → client
+                        // diverge, chữ người khác "biến mất" ở một client. Báo
+                        // rõ để người dùng tải lại thay vì nhìn bản sao hỏng.
+                        if (!obj) {
+                            console.warn("ZentBase: op không giải mã được, bỏ qua và cần tải lại — dòng", row.id);
+                            if (!document.getElementById("zb-decode-warn")) {
+                                var warn = document.createElement("div");
+                                warn.id = "zb-decode-warn";
+                                warn.className = "muted";
+                                warn.textContent = "Một số thao tác chưa giải mã được — hãy tải lại trang để đồng bộ lại tài liệu.";
+                                var host = document.querySelector(".doc-toolbar") || document.body;
+                                host.insertBefore(warn, host.firstChild);
+                            }
+                            return;
+                        }
                         if (obj.t === "snap") {
                             try {
                                 rga = rga.loadSnapshot(obj.els);

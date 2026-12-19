@@ -42,6 +42,9 @@ use crate::templates::{EditDocTemplate, HtmlTemplate, NotFoundTemplate};
 const DOC_MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
 const MAX_BATCH: usize = 100;
+/// V2-70: trần riêng cho `enc` của op E2EE — đủ lớn cho khối văn bản CRDT
+/// (một vài KB plaintext sau khi mã hoá) nhưng chặn lấp nhật ký 2 MB/op.
+const E2EE_ENC_MAX: usize = 256 * 1024;
 const COMPACT_AFTER: i64 = 500;
 
 /// Site của server khi gieo hạt tệp thường: 1 (client sinh site 48-bit
@@ -634,7 +637,10 @@ fn is_ciphertext_shape(payload: &str) -> bool {
     };
     let enc = v.get("enc").and_then(|x| x.as_str()).unwrap_or("");
     let iv = v.get("iv").and_then(|x| x.as_str()).unwrap_or("");
-    !enc.is_empty() && enc.len() < MAX_PAYLOAD && !iv.is_empty() && iv.len() <= 64
+    // V2-70: iv AES-GCM chuẩn 12-16 ký tự base64 (~96-128 bit) — trước đây
+    // chấp nhận tới 64 ký tự, mẻ 100 op × 2 MB lấp doc_ops + SSE broadcast
+    // làm client khác decode fail. enc cũng hạ trần riêng 256 KB.
+    !enc.is_empty() && enc.len() <= E2EE_ENC_MAX && !iv.is_empty() && (12..=16).contains(&iv.len())
 }
 
 async fn insert_rows(
@@ -869,8 +875,13 @@ pub async fn save_submit(
             // Blob tệp = IV(12 byte) + AES-GCM ciphertext — tự chứa để tải
             // về mở lại được mà không cần cột phụ.
             let iv = body.iv.clone().unwrap_or_default();
-            if iv.is_empty() || iv.len() > 64 {
-                return Ok(err_json(StatusCode::UNPROCESSABLE_ENTITY, "thiếu iv"));
+            // V2-70: iv base64 của 12 byte = 16 ký tự; chấp nhận 12-16 cho
+            // chắc (client có thể đệm =). Trước đây tới 64 ký tự.
+            if !(12..=16).contains(&iv.len()) {
+                return Ok(err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "iv không hợp lệ",
+                ));
             }
             let mut blob =
                 decode_b64(&iv).ok_or_else(|| AppError(anyhow::anyhow!("iv không phải base64")))?;

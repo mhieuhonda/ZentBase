@@ -39,8 +39,8 @@
 {% match v.grid_frag.g.next_cursor %}
 {% when Some with (c) %}
 <div id="load-more">
-    <a class="btn-ghost" href="/app/views/{{ v.grid_frag.view_id }}{% if v.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}"
-       hx-get="/app/views/{{ v.grid_frag.view_id }}/rows{% if v.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}"
+    <a class="btn-ghost" href="/app/views/{{ v.grid_frag.view_id }}{% if v.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}{% match v.grid_frag.g.last_group %}{% when Some with (g) %}&amp;gh={{ g }}{% when None %}{% endmatch %}"
+       hx-get="/app/views/{{ v.grid_frag.view_id }}/rows{% if v.trashed %}?trash=1&amp;{% else %}?{% endif %}cursor={{ c.0 }}&amp;cursor_id={{ c.1 }}{% match v.grid_frag.g.last_group %}{% when Some with (g) %}&amp;gh={{ g }}{% when None %}{% endmatch %}"
        hx-target="#grid-body" hx-swap="beforeend">{{ "Tải thêm bản ghi"|tr }}</a>
 </div>
 {% when None %}

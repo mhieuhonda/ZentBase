@@ -1748,6 +1748,45 @@ pub async fn get_record(
 }
 
 /// Đọc danh sách bản ghi: lọc chồng + sắp xếp chồng + phân trang cursor ổn định.
+/// Đếm số dòng sống (hoặc thùng rác) khớp đúng bộ lọc/sort của view — dùng
+/// cho nhãn trang (V2-69: nhãn trước đây là tổng bảng, bỏ qua filter).
+pub async fn count_records(
+    pool: &PgPool,
+    schema: &TableSchema,
+    params: &ListParams,
+) -> Result<i64, AppError> {
+    let physical = &schema.table.physical_name;
+    let mut where_parts: Vec<String> = vec![if params.trashed {
+        "deleted_at is not null".into()
+    } else {
+        "deleted_at is null".into()
+    }];
+    // Ghép điều kiện filter bằng filter_where chuẩn (bind theo thứ tự).
+    if !params.filters.is_empty() {
+        if let Ok((cond, binds)) = filter_where(schema, &params.filters) {
+            if !cond.is_empty() {
+                where_parts.push(cond);
+                let sql = AssertSqlSafe(format!(
+                    "select count(*) from {physical} where {}",
+                    where_parts.join(" and ")
+                ));
+                let mut q = sqlx::query_scalar::<_, i64>(sql);
+                for b in binds {
+                    q = q.bind(b);
+                }
+                let n = q.fetch_one(pool).await?;
+                return Ok(n);
+            }
+        }
+    }
+    let sql = AssertSqlSafe(format!(
+        "select count(*) from {physical} where {}",
+        where_parts.join(" and ")
+    ));
+    let n: i64 = sqlx::query_scalar(sql).fetch_one(pool).await?;
+    Ok(n)
+}
+
 pub async fn list_records(
     pool: &PgPool,
     schema: &TableSchema,
@@ -1771,7 +1810,9 @@ pub async fn list_records(
             .replace('_', "\\_");
         binds.push(Value::String(format!("%{escaped}%")));
         where_parts.push(format!(
-            "coalesce({}::text, '') like $1",
+            // V2-68: ilike cho nhất quán với filter views (like phân biệt
+            // hoa thường → kết quả thiếu không nhất quán giữa hai đường).
+            "coalesce({}::text, '') ilike $1",
             primary_expr(schema)
         ));
     }

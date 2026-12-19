@@ -1333,7 +1333,9 @@ pub fn parse_ical(content: &str) -> (Vec<PendingEvent>, Vec<String>) {
             Some(t) if t >= starts => t,
             _ => {
                 if dtstart_raw.len() == 8 {
-                    starts + Duration::hours(23)
+                    // V2-82: sự kiện cả ngày kết thúc 23:59:59 cùng ngày
+                    // (trước đây +23h = 23:00 rơi lệch ranh giới nửa đêm).
+                    starts + Duration::hours(24) - Duration::seconds(1)
                 } else {
                     starts + Duration::hours(1)
                 }

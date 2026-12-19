@@ -260,7 +260,21 @@ async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Resu
             .await;
             continue;
         }
-        let signature = sign_payload(&secret_of(state, d.webhook_id).await, &body);
+        // V2-74: không có secret (webhook bị xoá / DB lỗi) → đánh lỗi để
+        // vòng sau retry, không ký HMAC bằng khoá rỗng.
+        let Some(secret) = secret_of(state, d.webhook_id).await else {
+            let _ = sqlx::query(
+                "update webhook_deliveries
+                 set status = 'pending', last_error = 'chưa đọc được secret, sẽ thử lại',
+                     attempts = attempts + 1
+                 where id = $1 and status = 'claimed'",
+            )
+            .bind(d.id)
+            .execute(&state.pool)
+            .await;
+            continue;
+        };
+        let signature = sign_payload(&secret, &body);
         let result = client
             .post(&hook.url)
             .header("Content-Type", "application/json")
@@ -363,12 +377,21 @@ async fn run_one_round(state: &AppState, client: &reqwest::Client) -> sqlx::Resu
 }
 
 /// Secret của một webhook (bảng riêng để không trả về trong API list).
-async fn secret_of(state: &AppState, id: Uuid) -> String {
-    sqlx::query_scalar::<_, String>("select secret from webhooks where id = $1")
+/// V2-74: lỗi DB trả None — bên gọi SKIP + đánh dấu retry thay vì ký HMAC
+/// bằng khoá rỗng rồi coi giao hàng "done" không log không retry.
+async fn secret_of(state: &AppState, id: Uuid) -> Option<String> {
+    let r = sqlx::query_scalar::<_, String>("select secret from webhooks where id = $1")
         .bind(id)
-        .fetch_one(&state.pool)
-        .await
-        .unwrap_or_default()
+        .fetch_optional(&state.pool)
+        .await;
+    match r {
+        Ok(Some(s)) => Some(s),
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!(%e, webhook = %id, "đọc secret webhook lỗi");
+            None
+        }
+    }
 }
 
 // ---------- REST ----------
@@ -632,7 +655,14 @@ async fn test_api(
         "message": "Sự kiện thử của ZentBase",
         "at": chrono::Utc::now().to_rfc3339(),
     });
-    let secret = secret_of(&state, hook.id).await;
+    // V2-74: secret đọc không được → báo lỗi người dùng, không ký rỗng.
+    let Some(secret) = secret_of(&state, hook.id).await else {
+        return Ok((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": "không đọc được secret webhook, thử lại" })),
+        )
+            .into_response());
+    };
     let body = payload.to_string();
     let signature = sign_payload(&secret, &body);
     let client = reqwest::Client::builder()

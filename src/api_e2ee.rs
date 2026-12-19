@@ -593,11 +593,40 @@ pub async fn upload_e2ee_file(
                 .bind(current.user.id)
                 .fetch_optional(&state.pool)
                 .await?;
-                let Some((kind, _target)) = space else {
+                let Some((kind, target)) = space else {
                     return Ok(bad("không gian E2EE không tồn tại"));
                 };
                 if kind != "folder" {
                     return Ok(bad("upload tệp E2EE chỉ dùng cho không gian thư mục"));
+                }
+                // V2-72: folder_id phải nằm trong cây con của folder gốc
+                // (space_id của space) — trước đây folder ngoài space được
+                // chấp nhận thẳng, tệp riêng tư rơi vào cây thư mục thường.
+                if let Some(fid) = folder_id {
+                    let mut cur = Some(fid);
+                    let mut hops = 0;
+                    let mut in_space = cur == Some(target);
+                    while let Some(c) = cur.filter(|_| !in_space) {
+                        hops += 1;
+                        if hops > 64 {
+                            break;
+                        }
+                        let parent: Option<Uuid> =
+                            sqlx::query_scalar("select parent_id from folders where id = $1")
+                                .bind(c)
+                                .fetch_optional(&state.pool)
+                                .await
+                                .map_err(|e| AppError(anyhow::anyhow!("{e}")))?
+                                .flatten();
+                        if parent == Some(target) {
+                            in_space = true;
+                            break;
+                        }
+                        cur = parent;
+                    }
+                    if !in_space {
+                        return Ok(bad("thư mục không thuộc không gian E2EE này"));
+                    }
                 }
                 if name_enc.trim().is_empty() || name_enc.len() > 4096 {
                     return Ok(bad("thiếu tên đã mã hoá"));

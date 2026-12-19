@@ -18,3 +18,30 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked -- -D warnings
       - run: cargo test --locked
+
+  # V2-86: trước đây 23 script smoke chỉ chạy local — bug sống qua mọi vòng
+  # CI. Smoke 2.0 giờ chạy trên PR/merge với Postgres service (G13-G19 + bài
+  # nâng cấp 1.x → 2.0 không mất dữ liệu).
+  smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: zentbase
+          POSTGRES_PASSWORD: zentbase
+          POSTGRES_DB: zentbase
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y python3-cryptography
+      - name: Smoke 2.0 (G13-G19 + nâng cấp 1.x→2.0)
+        env:
+          ZB_DB_URL: postgres://zentbase:zentbase@127.0.0.1:5432
+        run: ./scripts/smoke_2_0.sh

@@ -2082,7 +2082,10 @@ pub async fn complete_upload(
     }
     let blob = blob_key(&u.checksum);
     let (computed, size_written) = if store.exists(&blob).await {
-        // Nội dung này đã có sẵn (dedup): kiểm tra kích thước rồi dùng lại blob cũ.
+        // Nội dung này đã có sẵn (dedup) — PH4-6: trước đây chỉ so kích thước
+        // rồi tin checksum khai báo của client; giờ tính lại SHA-256 từ
+        // chính các mảnh nhận được trước khi dùng lại blob cũ (lỗi tính toàn
+        // vẹn phải bị phát hiện, không được "xong" lặng lẽ).
         let known: i64 = sqlx::query_scalar("select size from file_blobs where checksum = $1")
             .bind(&u.checksum)
             .fetch_optional(pool)
@@ -2091,6 +2094,21 @@ pub async fn complete_upload(
             .unwrap_or(-1);
         if known != u.size {
             return Err("checksum trùng nhưng kích thước khác — khai báo không nhất quán".into());
+        }
+        let mut hasher = Sha256::new();
+        for idx in 0..n_chunks {
+            let bytes = store
+                .get(&staging_key(upload_id, idx))
+                .await
+                .map_err(|e| format!("mảnh {idx} bị thiếu khi xác nhận dedup: {e}"))?;
+            hasher.update(&bytes);
+        }
+        let computed_checksum = hex_digest(&hasher.finalize());
+        if computed_checksum != u.checksum {
+            return Err(
+                "checksum không khớp khi xác nhận dedup — tệp có thể hỏng khi truyền, hãy thử lại"
+                    .into(),
+            );
         }
         (u.checksum.clone(), u.size as u64)
     } else {
@@ -2464,6 +2482,12 @@ pub async fn process_new_file(pool: sqlx::PgPool, store: std::sync::Arc<FileStor
         Ok(Some(f)) if f.deleted_at.is_none() => f,
         _ => return,
     };
+    // PH4-8: tệp E2EE là ciphertext — không trích FTS, không thumbnail:
+    // cả hai vi phạm cam kết "server không trích được gì" và thumbnail
+    // ciphertext là oracle phân loại vô dụng.
+    if f.e2ee_space.is_some() {
+        return;
+    }
     // 1. Thumbnail cho ảnh — làm trước vì nhẹ và hay được xem nhất.
     if f.content_type.starts_with("image/") && !store.exists(&thumb_key(&f.checksum)).await {
         {

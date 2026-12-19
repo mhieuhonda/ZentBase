@@ -119,15 +119,19 @@ pub fn clear_session_cookie(config: &Config) -> String {
 /// Lấy giá trị một cookie từ header; parser tối giản, đủ dùng cho cookie hệ thống.
 pub fn cookie_token(headers: &HeaderMap, name: &str) -> Option<String> {
     let raw = headers.get(COOKIE)?.to_str().ok()?;
-    raw.split(';').find_map(|pair| {
-        let mut parts = pair.trim().splitn(2, '=');
-        let key = parts.next()?;
-        if key == name {
-            parts.next().map(str::to_owned)
-        } else {
-            None
-        }
-    })
+    // PH4-3: giữ cookie theo tên CUỐI (cookie jar chuẩn: tên trùng thì
+    // bản mới ghi đè) — trước đây find_map lấy bản đầu theo thứ tự header.
+    raw.split(';')
+        .filter_map(|pair| {
+            let mut parts = pair.trim().splitn(2, '=');
+            let key = parts.next()?;
+            if key == name {
+                parts.next().map(str::to_owned)
+            } else {
+                None
+            }
+        })
+        .last()
 }
 
 // ---------- hàng đợi DB ----------

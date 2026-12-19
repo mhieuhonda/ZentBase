@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# PH4-14: fail một bước thì dừng cả script (trước đây bước sau vẫn chạy trên
+# trạng thái nửa vời).
+set -euo pipefail
 # E2E cho các fix đợt 3 của audit (không nằm trong smoke 2.0 gốc):
 #   A. ZB_FED_SEED_KEY bọc seed Ed25519 — DB chỉ thấy "wrapped:…", server vẫn
 #      ký federation đúng; mất biến → từ chối đọc.

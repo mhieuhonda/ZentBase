@@ -23,7 +23,9 @@
 {% if ok == "report_added" %}<p class="note">{{ "Đã thêm báo cáo định kỳ."|tr }}</p>{% endif %}
 
 <div class="zb-dash" data-dashboard="{{ dashboard_id }}" data-tables="{{ tables_json }}" x-data="zbDashboard('{{ dashboard_id }}')">
-    <div class="zb-grid" id="zb-grid" x-dropzone>
+    {# PH4-11: x-dropzone không phải directive Alpine (attribute chết sinh warning
+   drag-drop vẫn qua trình lắng nghe trong dashboard.js. #}
+<div class="zb-grid" id="zb-grid">
         {% for w in widgets %}{% include "widget_frag.html" %}{% endfor %}
     </div>
     <p class="muted zb-dash-hint">{{ "Kéo widget để sắp xếp — bố cục lưu riêng cho bạn. Số liệu làm mới theo thời gian thực khi bản ghi đổi."|tr }}</p>

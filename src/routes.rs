@@ -993,7 +993,20 @@ async fn set_language(
     current: CurrentUser,
     Form(form): Form<LanguageForm>,
 ) -> Result<Response, AppError> {
-    let lang = i18n::Lang::parse(&form.lang).unwrap_or_default();
+    // V2-81: giá trị lạ trước đây nuốt về "vi" im lặng + không audit —
+    // bất đối xứng với mọi thay đổi user khác. Báo 400 và luôn ghi audit.
+    let Some(lang) = i18n::Lang::parse(&form.lang) else {
+        return Ok((StatusCode::BAD_REQUEST, "mã ngôn ngữ không hợp lệ").into_response());
+    };
+    auth::audit(
+        &state.pool,
+        Some(current.user.id),
+        "auth.language_set",
+        &current.user.username,
+        json!({ "lang": lang.code() }),
+        None,
+    )
+    .await?;
     sqlx::query("update users set locale = $1, updated_at = now() where id = $2")
         .bind(lang.code())
         .bind(current.user.id)
@@ -1436,6 +1449,8 @@ async fn session_revoke_submit(
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let revoked = auth::revoke_session_of(&state.pool, id, current.user.id).await?;
+    // V2-80: trước đây báo thành công cả khi không thuộc mình / không tồn
+    // tại (revoked=false) — người dùng tưởng phiên lạ đã bị thu hồi.
     if revoked {
         auth::audit(
             &state.pool,
@@ -1446,8 +1461,10 @@ async fn session_revoke_submit(
             None,
         )
         .await?;
+        Ok(Redirect::to("/app/account?ok=session_revoked").into_response())
+    } else {
+        Ok(Redirect::to("/app/account?err=session_not_found").into_response())
     }
-    Ok(Redirect::to("/app/account?ok=session_revoked").into_response())
 }
 
 async fn dashboard(current: CurrentUser) -> Result<impl IntoResponse, AppError> {

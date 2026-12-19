@@ -17,6 +17,8 @@
 <p class="error">{{ "Mật khẩu hiện tại không đúng."|tr }}</p>
 {% else if err == "weak" %}
 <p class="error">{{ "Mật khẩu mới chưa đạt chính sách: ít nhất 10 ký tự và tránh mật khẩu phổ biến."|tr }}</p>
+{% else if err == "session_not_found" %}
+<p class="error">{{ "Phiên không tồn tại hoặc không thuộc về bạn."|tr }}</p>
 {% else if err == "mismatch" %}
 <p class="error">{{ "Mật khẩu mới và ô xác nhận không khớp."|tr }}</p>
 {% else if err == "limited" %}
@@ -85,7 +87,7 @@
                     <td>{{ t.scope_label|tr }}</td>
                     <td>{{ t.created }}</td>
                     <td>{{ t.last_used }}</td>
-                    <td>{% if t.expiring %}<span class="badge">{% if t.expiring %}<span class="badge">{{ t.expires|tr }}</span>{% else %}{{ t.expires|tr }}{% endif %}</span>{% else %}{% if t.expiring %}<span class="badge">{{ t.expires|tr }}</span>{% else %}{{ t.expires|tr }}{% endif %}{% endif %}</td>
+                    <td>{% if t.expiring %}<span class="badge">{{ t.expires|tr }}</span>{% else %}{{ t.expires|tr }}{% endif %}</td>
                     <td>
                         <form method="post" action="/app/account/tokens/{{ t.id }}/revoke" class="inline-form">
                             <button type="submit" class="linklike danger">{{ "Thu hồi"|tr }}</button>

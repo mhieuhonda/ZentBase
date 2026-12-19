@@ -190,6 +190,18 @@ pub async fn request(
 }
 
 async fn notify_user(pool: &sqlx::PgPool, user: Uuid, kind: &str, body: &str, link: &str) {
+    // V2-77: bỏ notification cho tài khoản đã vô hiệu — người đó không bao
+    // giờ đọc (read_at NULL), ngoài vòng dọn 30 ngày, cộng dồn vô hạn.
+    let active: bool = sqlx::query_scalar("select is_active from users where id = $1")
+        .bind(user)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    if !active {
+        return;
+    }
     let _ = sqlx::query(
         "insert into notifications (user_id, kind, body, link) values ($1, $2, $3, $4)",
     )

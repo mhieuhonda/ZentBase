@@ -894,12 +894,18 @@ async fn e2ee_file_guard(
 pub async fn thumbnail(
     State(state): State<AppState>,
     current: CurrentUser,
+    resolved: Option<axum::extract::Extension<crate::auth::ResolvedAuth>>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let Some(f) = files::file_of(&state.pool, id).await? else {
         return Ok(not_found());
     };
+    // PH4-8: E2EE guard giống download/raw — API token không lấy được
+    // thumbnail (trước đây thiếu guard này ở endpoint thumbnail).
+    if let Some(err) = e2ee_file_guard(&state, &current, &resolved, &f).await {
+        return Ok(err);
+    }
     if f.owner_id != current.user.id && !current.can(authz::FILE_MANAGE) {
         return Ok(forbidden("tệp không thuộc về bạn"));
     }

@@ -13,7 +13,8 @@ RUN mkdir src \
 COPY . .
 RUN touch src/main.rs && cargo build --release
 
-# Giai đoạn chạy: Alpine 3.17.4, user không phải root.
+# Giai đoạn chạy: Alpine 3.22 (PH4-9: comment cũ ghi nhầm 3.17.4), user
+# không phải root.
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates && adduser -D -H zentbase
 WORKDIR /app

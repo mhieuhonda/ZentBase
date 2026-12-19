@@ -144,11 +144,21 @@ async fn create_job(
 
     let id = Uuid::new_v4();
     let dir = import_dir(state);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError(anyhow::anyhow!("không tạo được thư mục import: {e}")))?;
-    let path = dir.join(format!("{id}.{kind}"));
-    std::fs::write(&path, &data)
-        .map_err(|e| AppError(anyhow::anyhow!("không ghi được tệp import: {e}")))?;
+    // PH4-7: ghi 64 MB bằng std::fs trực tiếp trong async treo worker-thread
+    // của request khác trên đĩa chậm — chuyển sang spawn_blocking.
+    let data_clone = data.clone();
+    let kind_clone = kind.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| anyhow::anyhow!("không tạo được thư mục import: {e}"))?;
+        let path = dir.join(format!("{id}.{kind_clone}"));
+        std::fs::write(&path, &data_clone)
+            .map_err(|e| anyhow::anyhow!("không ghi được tệp import: {e}"))?;
+        Ok::<_, anyhow::Error>(path)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("task ghi import lỗi: {e}"))?
+    .map_err(|e| AppError(e))?;
 
     sqlx::query(
         "insert into import_jobs (id, user_id, table_id, kind, file_path, auto_fields)
@@ -161,7 +171,14 @@ async fn create_job(
     .bind(path.to_string_lossy().to_string())
     .bind(auto_fields)
     .execute(&state.pool)
-    .await?;
+    .await
+    .map_err(|e| {
+        // V2-79: INSERT fail trước đây để tệp mồ côi trong imports/ đầy đĩa
+        // chậm — dọn ngay tệp vừa ghi.
+        let p = path.clone();
+        let _ = std::fs::remove_file(&p);
+        AppError(anyhow::anyhow!("không tạo được job import: {e}"))
+    })?;
     audit(
         &state.pool,
         Some(current.user.id),
@@ -258,6 +275,34 @@ pub fn router() -> Router<AppState> {
 // ---------- worker ----------
 
 /// Vòng quét worker: nhận job đang chờ, xử lý tới hết rồi quét tiếp.
+/// V2-79: dọn tệp import mồ côi — tệp trên đĩa không còn job pending/running
+/// nào tham chiếu (job hỏng/hoàn tất đã bị dọn đường chính, hoặc crash giữa
+/// ghi tệp và INSERT job). Chạy trong import_loop mỗi 10 phút.
+async fn cleanup_orphan_import_files(state: &AppState) -> anyhow::Result<()> {
+    let dir = import_dir(state);
+    let live: Vec<String> = sqlx::query_scalar(
+        "select file_path from import_jobs
+         where file_path is not null and status in ('pending', 'running')",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let live: std::collections::HashSet<String> = live.into_iter().collect();
+    let entries = tokio::task::spawn_blocking(move || std::fs::read_dir(&dir))
+        .await?
+        .map_err(|e| anyhow::anyhow!("đọc thư mục import lỗi: {e}"))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("part") {
+            continue;
+        }
+        let ps = p.to_string_lossy().to_string();
+        if !live.contains(&ps) {
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&p)).await;
+        }
+    }
+    Ok(())
+}
+
 pub async fn import_loop(state: AppState) {
     // Tiến trình khởi động lại: job còn 'running' là của lần chạy cũ bỏ dở,
     // không ai xử lý nữa — đánh dấu hỏng thay vì để kẹt mãi.
@@ -283,6 +328,9 @@ pub async fn import_loop(state: AppState) {
             )
             .execute(&state.pool)
             .await;
+            // V2-79: tệp mồ côi (job fail/crash trước khi dọn) trong imports/
+            // xoá định kỳ — không để đầy đĩa.
+            let _ = cleanup_orphan_import_files(&state).await;
         }
         let claimed: Option<Uuid> = sqlx::query_scalar(
             "update import_jobs set status = 'running', started_at = now()
@@ -650,10 +698,18 @@ async fn run_job(state: &AppState, id: Uuid) -> anyhow::Result<()> {
     .fetch_one(&state.pool)
     .await?;
 
-    let bytes = std::fs::read(&job.file_path)
-        .map_err(|e| anyhow::anyhow!("không đọc được tệp import: {e}"))?;
-    // Đọc xong là xoá tệp chờ: dữ liệu nằm trong bộ nhớ của job này.
-    let _ = std::fs::remove_file(&job.file_path);
+    // PH4-7: đọc/xoá tệp import qua spawn_blocking (đĩa chậm không treo
+    // worker-thread của request khác).
+    let fp = job.file_path.clone();
+    let bytes = tokio::task::spawn_blocking(move || {
+        let bytes =
+            std::fs::read(&fp).map_err(|e| anyhow::anyhow!("không đọc được tệp import: {e}"))?;
+        // Đọc xong là xoá tệp chờ: dữ liệu nằm trong bộ nhớ của job này.
+        let _ = std::fs::remove_file(&fp);
+        Ok::<_, anyhow::Error>(bytes)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("task đọc import lỗi: {e}"))??;
 
     let (headers, rows) = match parse_file(&job.kind, bytes) {
         Ok(v) => v,

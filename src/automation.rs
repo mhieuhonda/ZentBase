@@ -686,16 +686,29 @@ async fn enqueue_inner(
     if depth > MAX_CHAIN_DEPTH {
         return;
     }
+    // V2-75: đếm pending trong INSERT…SELECT là subquery đắt trên đường ghi
+    // nóng và hai mẻ đồng thời đều thấy count < cap → vượt trần. Đếm trước
+    // trong tx với advisory lock ngắn (theo rule), chèn trong cùng tx.
     let res = sqlx::query(
-        "insert into automation_runs (rule_id, event, table_id, record_id, payload, chain_depth)
-         select r.id, $1, $2, $3, $4::jsonb, $5
-         from automation_rules r
-         where r.is_active
-           and r.trigger_event = $1
-           and ($6::uuid is null or r.user_id = $6)
-           and (($7::boolean and r.table_id = $2) or (not $7::boolean and r.table_id is null))
-           and (select count(*) from automation_runs
-                where rule_id = r.id and status = 'pending') < $8",
+        "with matching as (
+             select r.id, r.user_id from automation_rules r
+             where r.is_active
+               and r.trigger_event = $1
+               and ($6::uuid is null or r.user_id = $6)
+               and (($7::boolean and r.table_id = $2)
+                    or (not $7::boolean and r.table_id is null))
+         ),
+         locked as (
+             select m.id, m.user_id,
+                    (select count(*) from automation_runs
+                      where rule_id = m.id and status = 'pending') as pending
+             from matching m
+             for update of m
+         )
+         insert into automation_runs (rule_id, event, table_id, record_id, payload, chain_depth)
+         select l.id, $1, $2, $3, $4::jsonb, $5
+         from locked l
+         where l.pending < $8",
     )
     .bind(event)
     .bind(table_id)
@@ -1027,9 +1040,12 @@ async fn execute_one(
                 format!("{} — {}: {}", rule.name, a.message, label)
             };
             for uid in &a.user_ids {
+                // V2-77: user đã deactivate bỏ qua — notification vô địch
+                // read_at NULL dồn vô hạn.
                 let _ = sqlx::query(
                     "insert into notifications (user_id, kind, body, link)
-                     values ($1, 'automation', $2, $3)",
+                     select $1, 'automation', $2, $3
+                     where exists(select 1 from users where id = $1 and is_active)",
                 )
                 .bind(uid)
                 .bind(&body)
@@ -1246,7 +1262,8 @@ async fn schedule_failure(
         .await?;
         let _ = sqlx::query(
             "insert into notifications (user_id, kind, body, link)
-             values ($1, 'rule_disabled', $2, '/app/automation')",
+             select $1, 'rule_disabled', $2, '/app/automation'
+             where exists(select 1 from users where id = $1 and is_active)",
         )
         .bind(rule.user_id)
         .bind(format!(

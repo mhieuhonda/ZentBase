@@ -18,8 +18,13 @@ STORAGE="${ZB_STORAGE_DIR:-data/storage}"
 [ -f "$TARBALL" ] || { echo "Lỗi: không có tệp $TARBALL" >&2; exit 1; }
 
 # Tách db name + server quản trị (postgres) từ URL để drop / create.
-DB_NAME=$(basename "${DB_URL%%\?*}")
-DB_ADMIN_URL="$(dirname "$DB_URL")/postgres"
+# V2-85: strip hẳn query string (trước đây %%\?* chỉ cắt nếu có ?; URL có
+# query vẫn rò vào dirname) và owner lấy từ URL thay vì hardcode zentbase.
+DB_URL_CLEAN="${DB_URL%%\?*}"
+DB_NAME=$(basename "$DB_URL_CLEAN")
+DB_ADMIN_URL="$(dirname "$DB_URL_CLEAN")/postgres"
+DB_OWNER=$(basename "$(dirname "$DB_URL_CLEAN")" | sed 's/:%.*//')
+DB_USER=$(echo "$DB_URL_CLEAN" | sed -E 's#^postgres(ql)?://([^:/@]+)(:[^@/]+)?@.*#\2#')
 
 if [ "${1:-}" != "--yes" ] && [ "${3:-}" != "--yes" ]; then
     echo "CẢNH BÁO: mọi dữ liệu hiện tại của '$DB_NAME' và '$STORAGE' sẽ bị XOÁ."
@@ -36,7 +41,7 @@ tar -tzf "$TARBALL" > /dev/null || { echo "Lỗi: kho tệp $TARBALL hỏng — 
 T0=$(date +%s.%N)
 # 1) Xoá sạch DB và dựng lại rỗng.
 psql "$DB_ADMIN_URL" -c "drop database if exists $DB_NAME with (force)"
-psql "$DB_ADMIN_URL" -c "create database $DB_NAME owner zentbase"
+psql "$DB_ADMIN_URL" -c "create database $DB_NAME owner ${DB_USER:-zentbase}"
 # 2) Trả metadata — song song, không owner (đích có thể khác user nguồn).
 pg_restore --dbname "$DB_URL" --no-owner -j 4 "$DUMP"
 T1=$(date +%s.%N)

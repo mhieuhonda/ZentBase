@@ -982,7 +982,25 @@ pub async fn share_file_submit(
     if !current.can(authz::SHARE_CREATE) {
         return Ok((StatusCode::FORBIDDEN, "Không có quyền chia sẻ").into_response());
     }
-    let expires = files::share_expiry(form.days.as_deref().and_then(|d| d.parse::<i64>().ok()));
+    // V2-84: "7ngày" parse lỗi → None → share vĩnh viễn không báo gì.
+    // Giá trị rác bây giờ bị từ chối rõ ràng (chỉ chấp nhận số nguyên).
+    let days = form
+        .days
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    let days: Option<i64> = match days {
+        None => None,
+        Some(d) => match d.parse::<i64>() {
+            Ok(v) if (1..=3650).contains(&v) => Some(v),
+            _ => {
+                return Ok(
+                    (StatusCode::UNPROCESSABLE_ENTITY, "số ngày không hợp lệ").into_response()
+                );
+            }
+        },
+    };
+    let expires = files::share_expiry(days);
     let password = form.password.as_deref().filter(|p| !p.is_empty());
     let download_only = form.download_only.as_deref() == Some("1");
     match files::create_share(
