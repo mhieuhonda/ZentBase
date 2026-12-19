@@ -4,7 +4,7 @@
     <div class="zb-widget-head">
         <h3>{{ w.title }}</h3>
         {% if can_edit %}
-        <form method="post" action="/app/dashboards/{{ w.dashboard_id }}/widgets/{{ w.id }}/delete" class="inline-form" x-data="zbConfirm" data-confirm="{{ "Xoá widget này?"|tr }}">
+        <form method="post" action="/app/dashboards/{{ w.dashboard_id }}/widgets/{{ w.id }}/delete" class="inline-form" x-data="zbConfirm" @submit="guard" data-confirm="{{ "Xoá widget này?"|tr }}">
             <button type="submit" class="linklike" aria-label="{{ "Xoá"|tr }}">×</button>
         {% include "csrf_field.html" %}</form>
         {% endif %}
@@ -17,7 +17,7 @@
         {% if w.kind == "stat" %}
         <p class="zb-stat-num">{{ w.stat_display }}</p>
         {% else if w.is_table %}
-        <div class="table-wrap"><table class="zb-topn">
+        <div class="table-wrap"><table class="zb-topn table">
             <thead><tr><th>#</th><th>{{ "Nhóm"|tr }}</th><th>{{ "Giá trị"|tr }}</th></tr></thead>
             <tbody>{% for r in w.rows %}<tr><td>{{ loop.index }}</td><td>{{ r.0 }}</td><td class="zb-num">{{ r.1 }}</td></tr>{% endfor %}</tbody>
         </table></div>

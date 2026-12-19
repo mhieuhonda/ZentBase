@@ -16,7 +16,7 @@
 </div>
 
 {% if !query.is_empty() %}
-<p class="muted">{% if total > 0 %}Tìm thấy {{ total }} kết quả cho “{{ query }}”.{% else %}Không tìm thấy gì cho “{{ query }}”. Thử từ khoá dài hơn hoặc khác đi.{% endif %}</p>
+<p class="muted">{% if total > 0 %}{{ "Tìm thấy"|tr }} {{ total }} {{ "kết quả cho"|tr }} “{{ query }}”.{% else %}{{ "Không tìm thấy gì cho"|tr }} “{{ query }}”. {{ "Thử từ khoá dài hơn hoặc khác đi."|tr }}{% endif %}</p>
 {% endif %}
 
 {% if total > 0 %}

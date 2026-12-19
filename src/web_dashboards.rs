@@ -430,7 +430,7 @@ async fn render_widget_view(
         e2ee,
         space_attr,
         table_id: wc.table_id,
-        span: w.span.clamp(1, 4),
+        span: w.span.clamp(1, 2),
         points: if w.kind == "table" {
             vec![]
         } else {

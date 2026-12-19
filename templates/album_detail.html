@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ name }}</h1>
-    <p class="muted"><a href="/app/photos">{{ "← Ảnh"|tr }}</a> · {{ photos.len() }} ảnh trong album</p>
+    <p class="muted"><a href="/app/photos">{{ "← Ảnh"|tr }}</a> · {{ photos.len() }} {{ "ảnh trong album"|tr }}</p>
 </div>
 
 <section class="card pad">
@@ -38,7 +38,7 @@
         {% for p in candidates %}
         <form method="post" action="/app/photos/albums/{{ id }}/photo" class="photo-add">
             <input type="hidden" name="file_id" value="{{ p.id }}">
-            <button type="submit" class="photo-tile" title="Thêm {{ p.name }} vào album">
+            <button type="submit" class="photo-tile" title="{{ "Thêm"|tr }} {{ p.name }} {{ "vào album"|tr }}">
                 <img src="/app/files/{{ p.id }}/thumbnail" alt="{{ p.name }}" loading="lazy">
             </button>
         {% include "csrf_field.html" %}</form>

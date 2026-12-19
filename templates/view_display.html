@@ -1,10 +1,10 @@
 {% extends "shell.html" %}
 
-{% block title %}Hiển thị {{ view_name }} · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Hiển thị"|tr }} {{ view_name }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <div class="page-head">
-    <h1>Hiển thị: {{ view_name }}</h1>
+    <h1>{{ "Hiển thị:"|tr }} {{ view_name }}</h1>
     <p class="muted">{{ "Cấu hình này chỉ áp cho riêng bạn — không ảnh hưởng người khác."|tr }}</p>
     <p><a class="btn-ghost" href="/app/views/{{ view_id }}">{{ "← Về dạng xem"|tr }}</a></p>
 </div>

@@ -8,7 +8,7 @@
         <p class="muted">{{ "Ghi chú được chia sẻ qua ZentBase"|tr }}{% if !tags.is_empty() %} · {% for t in tags %}#{{ t }} {% endfor %}{% endif %}</p>
         <h1>{{ title }}</h1>
         <div class="note-body-rendered">{{ rendered|safe }}</div>
-        <p class="muted">Cập nhật lần cuối {{ updated }}.</p>
+        <p class="muted">{{ "Cập nhật lần cuối"|tr }} {{ updated }}.</p>
     </article>
 </main>
 {% endblock %}

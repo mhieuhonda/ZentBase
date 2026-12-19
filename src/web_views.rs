@@ -852,8 +852,9 @@ async fn build_grid_seeded(
     Ok(crate::templates::GridFrag {
         csrf: csrf.to_owned(),
         g: GridCtx {
-            // +1 cột hành động, +1 cột chọn hàng loạt (G17) khi chỉnh sửa được.
-            col_span: fields.len() + 1 + usize::from(can_edit && !trashed),
+            // +1 cột hành động, +1 cột chọn hàng loạt (G17) — chỉ cộng khi
+            // quyền cho phép; viewer/chia sẻ công khai không có hai cột này.
+            col_span: fields.len() + usize::from(can_edit) + usize::from(can_edit && !trashed),
             fields,
             rows,
             row_height: if prefs.row_height.is_empty() {
@@ -2762,15 +2763,19 @@ pub async fn bulk_trash_submit(
         return Ok(not_found_page());
     }
     let form = parse_multi_form(&raw);
-    let ids: Vec<Uuid> = form
+    let mut ids: Vec<Uuid> = form
         .get("ids")
-        .and_then(|v| v.first())
+        // Không có JS: checkbox tự mang name="ids", mỗi ô một giá trị; có JS:
+        // một input ẩn gộp "id1,id2". Gộp cả hai đường rồi khử trùng lặp.
+        .map(|v| v.join(","))
         .map(|s| {
             s.split(',')
                 .filter_map(|p| Uuid::parse_str(p.trim()).ok())
                 .collect()
         })
         .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
     if ids.is_empty() {
         return Ok(Redirect::to(&format!("/app/views/{view_id}")).into_response());
     }
@@ -4003,6 +4008,7 @@ pub async fn share_form_submit(
     let bad = |msg: &str| -> Response {
         HtmlTemplate(crate::templates::PublicFormErrorTemplate {
             message: msg.to_owned(),
+            token: token.clone(),
         })
         .into_response()
     };
@@ -4267,7 +4273,7 @@ pub async fn row_fragment(
     let frag = crate::templates::GridFrag {
         csrf: current.user.csrf_secret.clone(),
         g: GridCtx {
-            col_span: fields.len() + 1,
+            col_span: fields.len() + usize::from(can_edit) + usize::from(can_edit && !trashed),
             fields,
             rows: vec![row],
             row_height: if prefs.row_height.is_empty() {
@@ -4282,7 +4288,7 @@ pub async fn row_fragment(
         load_more: false,
         can_edit,
         trashed,
-        read_only: false,
+        read_only: !can_edit,
     };
     let html = GridRowsTemplate {
         v: crate::templates::GridRowsView { grid_frag: frag },

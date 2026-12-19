@@ -38,7 +38,7 @@
     {% if photos.is_empty() %}
     <p class="muted">{{ "Thư viện trống — upload ảnh ở kho tệp, worker sẽ quét trong vòng một phút."|tr }}</p>
     {% else %}
-    <p class="muted">{{ photos.len() }} ảnh gần nhất trong thư viện.</p>
+    <p class="muted">{{ photos.len() }} {{ "ảnh gần nhất trong thư viện."|tr }}</p>
     <div class="photo-grid">
         {% for p in photos %}
         <a class="photo-tile" href="/app/files/{{ p.id }}" title="{{ p.name }}">

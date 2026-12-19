@@ -27,7 +27,7 @@
                 <img src="/app/files/{{ file.id }}/thumbnail" alt="{{ file.name }}" loading="lazy">
             </a>
             {% else %}
-            <span class="badge">📦 {{ file.name }}{% if file.is_trashed %} (đã bị xoá){% endif %}</span>
+            <span class="badge">📦 {{ file.name }}{% if file.is_trashed %} ({{ "đã bị xoá"|tr }}){% endif %}</span>
             {% endif %}
             {% endfor %}
         </div>

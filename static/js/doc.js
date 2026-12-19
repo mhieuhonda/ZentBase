@@ -572,7 +572,7 @@
                                 warn.id = "zb-decode-warn";
                                 warn.className = "muted";
                                 warn.textContent = "Một số thao tác chưa giải mã được — hãy tải lại trang để đồng bộ lại tài liệu.";
-                                var host = document.querySelector(".doc-toolbar") || document.body;
+                                var host = document.querySelector(".doc-bar") || document.body;
                                 host.insertBefore(warn, host.firstChild);
                             }
                             return;

@@ -4,13 +4,14 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Nhập dữ liệu — {{ table_name }}</h1>
+    <h1>{{ "Nhập dữ liệu"|tr }} — {{ table_name }}</h1>
     <p class="muted"><a class="btn-ghost" href="/app/bases/{{ base_id }}">{{ "← Base"|tr }}</a></p>
 </div>
 
 <section class="card pad">
     <h2>{{ "Tải tệp lên"|tr }}</h2>
     <form method="post" action="/app/tables/{{ table_id }}/import" class="form" enctype="multipart/form-data">
+        {% include "csrf_field.html" %}
         <label>{{ "Tệp CSV / XLSX / JSON (tối đa 64 MB)"|tr }}
             <input type="file" name="file" accept=".csv,.xlsx,.json" required>
         </label>

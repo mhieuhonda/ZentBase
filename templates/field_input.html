@@ -32,7 +32,7 @@
     <div class="file-chips">
         {% for a in f.attachments %}
         <a class="badge attach-chip" href="/app/files/{{ a.id }}"
-           title="{{ a.name }} · {{ a.size }}">{% if a.kind == "image" %}🖼{% else if a.kind == "pdf" %}📕{% else if a.kind == "text" %}📄{% else %}📦{% endif %} {{ a.name }}{% if a.is_trashed %} (đã bị xoá){% endif %}</a>
+           title="{{ a.name }} · {{ a.size }}">{% if a.kind == "image" %}🖼{% else if a.kind == "pdf" %}📕{% else if a.kind == "text" %}📄{% else %}📦{% endif %} {{ a.name }}{% if a.is_trashed %} ({{ "đã bị xoá"|tr }}){% endif %}</a>
         {% endfor %}
     </div>
     {% endif %}

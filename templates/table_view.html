@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ table_name }}</h1>
-    <p class="muted">{{ field_count }} trường · {% if trashed %}thùng rác{% else %}{{ record_count }} bản ghi{% endif %}</p>
+    <p class="muted">{{ field_count }} {{ "trường"|tr }} · {% if trashed %}{{ "thùng rác"|tr }}{% else %}{{ record_count }} {{ "bản ghi"|tr }}{% endif %}</p>
     <p>
         <a class="btn-ghost" href="/app/bases/{{ base_id }}">← {{ base_name }}</a>
         {% if trashed %}

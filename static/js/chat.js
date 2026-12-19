@@ -119,7 +119,13 @@
                     // HTMX nối dòng mới (phòng thường) → dọn ô soạn + cuộn.
                     var msgs = document.getElementById("chat-msgs");
                     if (msgs) {
-                        msgs.addEventListener("htmx:afterSwap", function () { self.afterAppend(true); });
+                        msgs.addEventListener("htmx:afterSwap", function (ev) {
+                            var src = ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.elt;
+                            var fromCompose = !!(src && (src.id === "chat-compose" ||
+                                (src.closest && src.closest("#chat-compose"))));
+                            self.loadOlderSwap = !fromCompose;
+                            self.afterAppend(fromCompose);
+                        });
                     }
                     if (this.isPrivate) { this.initCrypto(); }
                     var history = document.getElementById("chat-history");
@@ -197,8 +203,12 @@
                         var input = document.getElementById("chat-input");
                         if (input) { input.value = ""; }
                     }
+                    // "Tải tin nhắn cũ hơn" nối vào đầu danh sách: không cuộn
+                    // đáy, giữ nguyên vị trí đọc của người dùng.
+                    var loadOlder = this.loadOlderSwap === true;
+                    this.loadOlderSwap = false;
                     var history = document.getElementById("chat-history");
-                    if (history) { history.scrollTop = history.scrollHeight; }
+                    if (history && !loadOlder) { history.scrollTop = history.scrollHeight; }
                 },
 
                 // ---------- đã xem / đang gõ ----------

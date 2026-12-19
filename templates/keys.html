@@ -41,7 +41,7 @@
     {% endif %}
     {% else %}
     <p class="muted">{{ "E2EE chưa bật. Bật tại trình duyệt này — cặp khoá sinh và giữ trong trình duyệt, không bao giờ gửi lên máy chủ."|tr }}</p>
-    <button type="button" class="btn-primary" @click="bootstrap" x-show="!busy" x-text="label">{{ "Bật E2EE trên thiết bị này"|tr }}</button>
+    <button type="button" class="btn-primary" @click="bootstrap" x-show="!busy">{{ "Bật E2EE trên thiết bị này"|tr }}</button>
     <p class="muted" x-show="busy">{{ "Đang tạo khoá…"|tr }}</p>
     <div x-show="backupReady" x-cloak>
         <p class="note">{{ "Bản sao lưu khoá đã sẵn sàng — tải về và lưu ở nơi an toàn, sau đó xác nhận."|tr }}</p>

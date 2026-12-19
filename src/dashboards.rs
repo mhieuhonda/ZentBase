@@ -786,7 +786,7 @@ pub fn render_pie(w: &WidgetData, title: &str) -> String {
             frac * 100.0
         ));
     }
-    s.push_str("<circle cx=\"130\" cy=\"160\" r=\"52\" fill=\"#fff\"/>");
+    s.push_str("<circle cx=\"130\" cy=\"160\" r=\"52\" fill=\"var(--surface)\"/>");
     s.push_str(&legend);
     s.push_str(&format!(
         "<text x=\"130\" y=\"160\" text-anchor=\"middle\" dominant-baseline=\"middle\" class=\"zb-stat\">{}</text>",

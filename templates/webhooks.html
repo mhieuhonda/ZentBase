@@ -53,7 +53,7 @@
             <tbody>
                 {% for h in hooks %}
                 <tr>
-                    <td>{{ h.name }}{% if !h.table_id.is_empty() %} <span class="badge" title="Chỉ bảng {{ h.table_id }}">{{ "1 bảng"|tr }}</span>{% endif %}</td>
+                    <td>{{ h.name }}{% if !h.table_id.is_empty() %} <span class="badge" title="{{ "Chỉ bảng"|tr }} {{ h.table_id }}">{{ "1 bảng"|tr }}</span>{% endif %}</td>
                     <td><code>{{ h.url }}</code></td>
                     <td>
                         {% for e in h.events %}<span class="chip">{{ e }}</span>{% endfor %}
@@ -67,7 +67,7 @@
                     </td>
                     <td class="row-actions">
                         <form method="post" action="/app/webhooks/{{ h.id }}/toggle" class="inline-form">
-                            <button type="submit" class="linklike">{% if h.is_active %}Tắt{% else %}Bật{% endif %}</button>
+                            <button type="submit" class="linklike">{% if h.is_active %}{{ "Tắt"|tr }}{% else %}{{ "Bật"|tr }}{% endif %}</button>
                         {% include "csrf_field.html" %}</form>
                         <form method="post" action="/app/webhooks/{{ h.id }}/test" class="inline-form">
                             <button type="submit" class="linklike">{{ "Thử"|tr }}</button>

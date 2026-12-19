@@ -1032,7 +1032,7 @@ fn render_status_html(j: &ImportJob) -> String {
         String::new()
     } else {
         format!(
-            "<span hx-get=\"/app/imports/{id}/status\" hx-trigger=\"every 2s\" hx-swap=\"outerHTML\"></span>",
+            "<span hx-get=\"/app/imports/{id}/status\" hx-trigger=\"every 2s\" hx-target=\"closest div\" hx-swap=\"outerHTML\"></span>",
             id = j.id
         )
     };

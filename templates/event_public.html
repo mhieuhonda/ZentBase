@@ -10,7 +10,7 @@
         <p><strong>{{ when }}</strong></p>
         <p>{{ rrule_label }}</p>
         {% if !location.is_empty() %}
-        <p>Địa điểm: {{ location }}</p>
+        <p>{{ "Địa điểm:"|tr }} {{ location }}</p>
         {% endif %}
         {% if !body.is_empty() %}
         <p>{{ body }}</p>

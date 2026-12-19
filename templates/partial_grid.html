@@ -28,7 +28,7 @@
             <tr>
                 {% if v.grid_frag.can_edit && !v.grid_frag.trashed && !v.grid_frag.read_only %}<th class="cell-bulk"></th>{% endif %}
                 {% for f in v.grid_frag.g.fields %}<th {% if f.width > 0 %}style="width:{{ f.width }}px"{% endif %}>{{ f.name }}</th>{% endfor %}
-                {% if !v.read_only %}<th></th>{% endif %}
+                {% if !v.grid_frag.read_only %}<th></th>{% endif %}
             </tr>
         </thead>
         <tbody id="grid-body">
@@ -36,6 +36,7 @@
         </tbody>
     </table>
 </div>
+{% if !v.grid_frag.read_only %}
 {% match v.grid_frag.g.next_cursor %}
 {% when Some with (c) %}
 <div id="load-more">
@@ -45,4 +46,5 @@
 </div>
 {% when None %}
 {% endmatch %}
+{% endif %}
 {% endif %}

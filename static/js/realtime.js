@@ -24,6 +24,7 @@
                 wasConnected: false,
                 es: null,
                 reloadTimer: null,
+                stableTimer: null,
 
                 // ---------- presence ----------
                 uniqUsers: function (list) {
@@ -42,12 +43,25 @@
                 },
 
                 presenceLabel: function () {
-                    var users = this.uniqUsers(this.peers);
-                    if (users.length < 2) return "";
+                    // Chỉ đếm người KHÁC đang xem — trước đây tính cả chính mình
+                    // nên nhãn luôn hiện dù chỉ một mình mở view.
+                    var others = [];
+                    for (var i = 0; i < this.peers.length; i++) {
+                        if (!this.me || this.peers[i].user_id !== this.me.user_id) {
+                            others.push(this.peers[i]);
+                        }
+                    }
+                    var users = this.uniqUsers(others);
+                    if (users.length < 1) return "";
                     var names = users.map(function (u) { return u.name; });
                     var label = names.slice(0, 3).join(", ");
                     if (names.length > 3) label += " + " + (names.length - 3);
-                    return (window.ZB_I18N && window.ZB_I18N.viewing) ? window.ZB_I18N.viewing + label : "Đang xem: " + label;
+                    return (document.documentElement.getAttribute("data-i18n-viewing") || "Đang xem: ") + label;
+                },
+
+                editingTitle: function (id) {
+                    var who = this.editingMap[id];
+                    return who ? who : "";
                 },
 
                 // Khóa mềm: gắn dấu ai khác đang sửa bản ghi nào. Thuộc tính
@@ -69,9 +83,9 @@
                     var panel = document.querySelector("#panel-host [data-panel-record]");
                     if (!panel) { this.panelWarn = ""; return; }
                     var who = this.editingMap[panel.getAttribute("data-panel-record")];
-                    this.panelWarn = who
-                        ? "⚠ " + who + " đang sửa bản ghi này — lưu lại có thể ghi đè lên thay đổi của họ."
-                        : "";
+                    var tpl = document.documentElement.getAttribute("data-i18n-editing")
+                        || "đang sửa bản ghi này — lưu lại có thể ghi đè lên thay đổi của họ.";
+                    this.panelWarn = who ? "⚠ " + who + " " + tpl : "";
                 },
 
                 renderPresence: function (list) {

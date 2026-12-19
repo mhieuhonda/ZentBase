@@ -415,7 +415,7 @@ pub async fn room_page(
             can_manage: manager,
             members,
             msgs: views,
-            next: next.map(|(t, id)| (t.to_rfc3339(), id.to_string())),
+            next: next.map(|(t, id)| (t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true), id.to_string())),
             file_options,
             can_send: true,
         },
@@ -511,7 +511,7 @@ pub async fn messages_fragment(
     let body = ChatMessagesTemplate {
         room_id: room_id.to_string(),
         msgs: views,
-        next: next.map(|(t, id)| (t.to_rfc3339(), id.to_string())),
+        next: next.map(|(t, id)| (t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true), id.to_string())),
     }
     .render()
     .map_err(|e| AppError(anyhow::anyhow!("lỗi render khối tin nhắn: {e}")))?;

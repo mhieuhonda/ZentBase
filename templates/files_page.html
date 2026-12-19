@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ "Tệp"|tr }}</h1>
-    <p class="muted">Đã dùng {{ usage }} / {{ quota }}
+    <p class="muted">{{ "Đã dùng"|tr }} {{ usage }} / {{ quota }}
         {% if mode == "browse" %}· <a class="btn-ghost" href="/app/files?trash=1">{{ "Thùng rác"|tr }}</a>
         {% else %}· <a class="btn-ghost" href="/app/files">{{ "← Về kho tệp"|tr }}</a>{% endif %}
     </p>
@@ -35,8 +35,9 @@
 
 {% if can_upload && mode == "browse" %}
 <div class="view-toolbar">
-    <form method="post" action="/app/files/upload" enctype="multipart/form-data""multipart/form-data" class="upload-form">
+    <form method="post" action="/app/files/upload" enctype="multipart/form-data" class="upload-form">
         <input type="hidden" name="folder_id" value="{{ folder }}">
+        {% include "csrf_field.html" %}
         <input type="file" name="file" multiple required>
         <button type="submit" class="btn-ghost">{{ "Tải lên"|tr }}</button>
     </form>
@@ -62,7 +63,7 @@
 {% endif %}
 
 {% if !query.is_empty() %}
-<h2>Kết quả cho “{{ query }}”</h2>
+<h2>{{ "Kết quả cho"|tr }} “{{ query }}”</h2>
 {% endif %}
 
 {% if !folders.is_empty() %}
@@ -133,12 +134,12 @@
 {% endif %}
 
 <section class="card pad">
-    <h2>{% if mode == "trash" %}Tệp trong thùng rác{% elif mode == "search" %}Tệp{% else %}Tệp{% endif %}</h2>
+    <h2>{% if mode == "trash" %}{{ "Tệp trong thùng rác"|tr }}{% else %}{{ "Tệp"|tr }}{% endif %}</h2>
     {% if files.is_empty() %}
     <p class="muted">
         {% if mode == "trash" %}{{ "Thùng rác trống."|tr }}
-        {% elif mode == "search" %}Không tìm thấy tệp nào.
-        {% else %}Chưa có tệp nào trong đây — tải lên tệp đầu tiên.{% endif %}
+        {% elif mode == "search" %}{{ "Không tìm thấy tệp nào."|tr }}
+        {% else %}{{ "Chưa có tệp nào trong đây — tải lên tệp đầu tiên."|tr }}{% endif %}
     </p>
     {% else %}
     <div class="table-wrap">

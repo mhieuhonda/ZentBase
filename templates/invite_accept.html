@@ -34,7 +34,7 @@
             <label>{{ "Mật khẩu"|tr }}
                 <input type="password" name="password" required minlength="10" autocomplete="new-password">
             </label>
-            <p class="hint muted">Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Email dùng để đăng nhập là {{ invite_email }}.</p>
+            <p class="hint muted">{{ "Ít nhất 10 ký tự, tránh những mật khẩu phổ biến. Email dùng để đăng nhập là"|tr }} {{ invite_email }}.</p>
             <button type="submit" class="btn-primary">{{ "Tạo tài khoản và tham gia"|tr }}</button>
         </form>
         <p class="alt">{{ "Đã có tài khoản với email này?"|tr }} <a href="/login">{{ "Đăng nhập"|tr }}</a> {{ "rồi mở lại đường link."|tr }}</p>

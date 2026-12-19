@@ -9,8 +9,8 @@
         <a class="btn-ghost" href="/app/dashboards/{{ dashboard_id }}/export/png">{{ "Xuất PNG"|tr }}</a>
         <a class="btn-ghost" href="/app/dashboards/{{ dashboard_id }}/export/pdf">{{ "Xuất PDF"|tr }}</a>
         {% if can_delete %}
-        <form method="post" action="/app/dashboards/{{ dashboard_id }}/delete" class="inline-form" x-data="zbConfirm" data-confirm="{{ "Xoá dashboard này?"|tr }}">
-            <button type="submit" class="danger">{{ "Xoá"|tr }}</button>
+        <form method="post" action="/app/dashboards/{{ dashboard_id }}/delete" class="inline-form" x-data="zbConfirm" @submit="guard" data-confirm="{{ "Xoá dashboard này?"|tr }}">
+            <button type="submit" class="btn-danger">{{ "Xoá"|tr }}</button>
         {% include "csrf_field.html" %}</form>
         {% endif %}
     </div>
@@ -25,7 +25,8 @@
 <div class="zb-dash" data-dashboard="{{ dashboard_id }}" data-tables="{{ tables_json }}" x-data="zbDashboard('{{ dashboard_id }}')">
     {# PH4-11: x-dropzone không phải directive Alpine (attribute chết sinh warning
    drag-drop vẫn qua trình lắng nghe trong dashboard.js. #}
-<div class="zb-grid" id="zb-grid">
+<div class="zb-grid" id="zb-grid"
+         @dragstart="onDragStart" @dragover.prevent="onDragOver" @drop.prevent="onDrop">
         {% for w in widgets %}{% include "widget_frag.html" %}{% endfor %}
     </div>
     <p class="muted zb-dash-hint">{{ "Kéo widget để sắp xếp — bố cục lưu riêng cho bạn. Số liệu làm mới theo thời gian thực khi bản ghi đổi."|tr }}</p>
@@ -58,7 +59,7 @@
                 </select>
             </label>
             <label>{{ "Độ rộng (cột)"|tr }}
-                <select name="span"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select>
+                <select name="span"><option value="1">1</option><option value="2" selected>2</option></select>
             </label>
         </div>
         <div class="zb-form-row">
@@ -98,7 +99,7 @@
     {% if reports.is_empty() %}
     <p class="muted">{{ "Chưa có báo cáo nào. Báo cáo gửi kèm ảnh dashboard với số liệu tại thời điểm gửi."|tr }}</p>
     {% else %}
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><table class="table">
         <thead><tr><th>{{ "Người nhận"|tr }}</th><th>{{ "Chu kỳ"|tr }}</th><th>{{ "Giờ UTC"|tr }}</th><th>{{ "Lần gửi cuối"|tr }}</th><th>{{ "Trạng thái"|tr }}</th><th></th></tr></thead>
         <tbody>
             {% for r in reports %}
@@ -113,8 +114,8 @@
                     <form method="post" action="/app/dashboards/{{ dashboard_id }}/reports/{{ r.id }}/toggle" class="inline-form">
                         <button type="submit" class="btn-ghost">{% if r.is_active %}{{ "Tắt"|tr }}{% else %}{{ "Bật"|tr }}{% endif %}</button>
                     {% include "csrf_field.html" %}</form>
-                    <form method="post" action="/app/dashboards/{{ dashboard_id }}/reports/{{ r.id }}/delete" class="inline-form" x-data="zbConfirm" data-confirm="{{ "Xoá báo cáo này?"|tr }}">
-                        <button type="submit" class="danger">{{ "Xoá"|tr }}</button>
+                    <form method="post" action="/app/dashboards/{{ dashboard_id }}/reports/{{ r.id }}/delete" class="inline-form" x-data="zbConfirm" @submit="guard" data-confirm="{{ "Xoá báo cáo này?"|tr }}">
+                        <button type="submit" class="linklike danger">{{ "Xoá"|tr }}</button>
                     {% include "csrf_field.html" %}</form>
                     {% else %}—{% endif %}
                 </td>

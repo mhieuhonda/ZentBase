@@ -11,7 +11,7 @@
         </label>
         {% endfor %}
         <button type="submit" class="btn-primary">{{ "Ghi lại"|tr }}</button>
-    </form>
+    {% include "csrf_field.html" %}</form>
     {% else %}
     <p class="muted">{{ "Chưa chọn trường nhập — cấu hình trong phần cấu hình của dạng xem."|tr }}</p>
     {% endif %}

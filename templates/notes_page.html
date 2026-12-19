@@ -35,7 +35,7 @@
         <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
     </form>
     {% if !tag.is_empty() %}
-    <span class="badge">Lọc theo tag: #{{ tag }} · <a href="/app/notes?{% if !query.is_empty() %}q={{ query|urlencode }}{% endif %}">{{ "bỏ lọc"|tr }}</a></span>
+    <span class="badge">{{ "Lọc theo tag:"|tr }} #{{ tag }} · <a href="/app/notes?{% if !query.is_empty() %}q={{ query|urlencode }}{% endif %}">{{ "bỏ lọc"|tr }}</a></span>
     {% endif %}
 </div>
 
@@ -61,7 +61,7 @@
 <section class="card pad">
     <h2>{{ "Ghi chú của bạn"|tr }}</h2>
     {% if notes.is_empty() %}
-    <p class="muted">{% if !query.is_empty() || !tag.is_empty() %}Không có ghi chú khớp bộ lọc.{% else %}Chưa có ghi chú nào — tạo ở trên.{% endif %}</p>
+    <p class="muted">{% if !query.is_empty() || !tag.is_empty() %}{{ "Không có ghi chú khớp bộ lọc."|tr }}{% else %}{{ "Chưa có ghi chú nào — tạo ở trên."|tr }}{% endif %}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">

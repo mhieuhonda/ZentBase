@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ "Lịch"|tr }}</h1>
-    <p class="muted">{{ month_name }} {{ year }} · sự kiện, lặp lại, khách mời, iCal.</p>
+    <p class="muted">{{ month_name }} {{ year }} · {{ "sự kiện, lặp lại, khách mời, iCal."|tr }}</p>
     <nav class="cal-nav" aria-label="{{ "Điều hướng tháng"|tr }}">
         <a class="btn-ghost" href="{{ prev }}">{{ "← Tháng trước"|tr }}</a>
         <a class="btn-ghost" href="?m={{ this_month }}">{{ "Tháng này"|tr }}</a>
@@ -25,7 +25,7 @@
 {% endif %}
 
 <section class="card pad">
-    <h2>Lịch {{ month_name }} {{ year }}</h2>
+    <h2>{{ "Lịch"|tr }} {{ month_name }} {{ year }}</h2>
     <div class="cal-grid-wrap">
         <div class="cal-head">
             <span>{{ "Hai"|tr }}</span><span>{{ "Ba"|tr }}</span><span>{{ "Tư"|tr }}</span><span>{{ "Năm"|tr }}</span><span>{{ "Sáu"|tr }}</span><span class="cal-weekend">{{ "Bảy"|tr }}</span><span class="cal-weekend">{{ "CN"|tr }}</span>
@@ -92,7 +92,8 @@
     <p class="muted">{{ "Xuất toàn bộ sự kiện ra"|tr }} <code>{{ ".ics"|tr }}</code> {{ "để dùng với Google Calendar, Apple Calendar; nhập lại từ file iCal bất kỳ."|tr }}</p>
     <div class="view-toolbar">
         <a class="btn-ghost" href="/app/calendar/export.ics">{{ "⬇ Xuất .ics"|tr }}</a>
-        <form method="post" action="/app/calendar/import" enctype="multipart/form-data""multipart/form-data" class="upload-form">
+        <form method="post" action="/app/calendar/import" enctype="multipart/form-data" class="upload-form">
+            {% include "csrf_field.html" %}
             <input type="file" name="file" accept=".ics,text/calendar" required>
             <button type="submit" class="btn-ghost">{{ "Nhập iCal"|tr }}</button>
         </form>

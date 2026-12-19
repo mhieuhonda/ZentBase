@@ -1001,6 +1001,8 @@ pub struct PublicFormDoneTemplate {
 #[template(path = "form_public_error.html")]
 pub struct PublicFormErrorTemplate {
     pub message: String,
+    /// Token chia sẻ của biểu mẫu gây lỗi — link quay lại thay javascript:.
+    pub token: String,
 }
 
 // ---------- G5: kho tệp ----------

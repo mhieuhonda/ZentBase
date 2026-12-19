@@ -19,7 +19,7 @@
     {% endif %}
     {% endfor %}
     {% if p.can_edit %}
-    <button type="submit" class="btn-primary">{% if p.is_new %}Tạo bản ghi{% else %}Lưu thay đổi{% endif %}</button>
+    <button type="submit" class="btn-primary">{% if p.is_new %}{{ "Tạo bản ghi"|tr }}{% else %}{{ "Lưu thay đổi"|tr }}{% endif %}</button>
     {% if p.can_force %}
     {# Xung đột G7: bản ghi đã đổi từ lúc mở panel — ghi đè (last-write-wins). #}
     <button type="submit" name="force" value="1" class="btn-danger">{{ "Ghi đè thay đổi"|tr }}</button>
@@ -29,7 +29,7 @@
 
 {% if !p.record_id.is_empty() %}
 <section class="panel-comments" aria-label="{{ "Bình luận"|tr }}">
-    <h3>Bình luận{% if p.comment_unread > 0 %} <span class="badge">{{ p.comment_unread }} mới</span>{% endif %}</h3>
+    <h3>{{ "Bình luận"|tr }}{% if p.comment_unread > 0 %} <span class="badge">{{ p.comment_unread }} {{ "mới"|tr }}</span>{% endif %}</h3>
     {% if p.comments.is_empty() %}
     <p class="muted">{{ "Chưa có bình luận nào."|tr }}</p>
     {% else %}

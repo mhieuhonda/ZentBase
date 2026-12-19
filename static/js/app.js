@@ -157,4 +157,85 @@
             el.select();
         }
     });
+
+    // Menu thả xuống (details.menu) đặt trong khối cuộn ngang (.table-wrap,
+    // .grid-wrap, .zb-chart-box…): .menu-body position:absolute bị container
+    // cắt mất — form sửa ghi chú trong bảng gần như không dùng được. Khi mở
+    // menu, chuyển .menu-body sang position:fixed theo toạ độ nút; đóng khi
+    // bấm ra ngoài, cuộn, đổi cỡ cửa sổ hoặc nhấn Escape.
+    var openMenu = null;
+    function menuClipper(el) {
+        var node = el.parentNode;
+        while (node && node !== document.body) {
+            if (node.classList && (node.classList.contains("table-wrap") ||
+                node.classList.contains("grid-wrap") ||
+                node.classList.contains("zb-chart-box"))) {
+                return node;
+            }
+            node = node.parentNode;
+        }
+        return null;
+    }
+    function placeMenu(menu) {
+        var body = menu.querySelector(".menu-body");
+        var summary = menu.querySelector("summary");
+        if (!body || !summary) return;
+        var r = summary.getBoundingClientRect();
+        var vw = document.documentElement.clientWidth;
+        var vh = document.documentElement.clientHeight;
+        body.classList.add("menu-fixed");
+        body.style.right = "";
+        body.style.left = "0px";
+        var mw = body.offsetWidth;
+        var bh = body.offsetHeight;
+        var left = Math.max(8, Math.min(r.left, vw - mw - 8));
+        var top = r.bottom + 6;
+        if (top + bh > vh - 8 && r.top - bh - 6 > 8) {
+            top = r.top - bh - 6;
+        }
+        body.style.left = left + "px";
+        body.style.top = top + "px";
+    }
+    function closeMenu() {
+        if (!openMenu) return;
+        openMenu.open = false;
+        var body = openMenu.querySelector(".menu-body");
+        if (body) {
+            body.classList.remove("menu-fixed");
+            body.style.left = "";
+            body.style.top = "";
+        }
+        openMenu = null;
+    }
+    document.addEventListener("toggle", function (ev) {
+        var menu = ev.target;
+        if (!menu.matches || !menu.matches("details.menu")) return;
+        if (menu.open) {
+            if (openMenu && openMenu !== menu) closeMenu();
+            if (menuClipper(menu)) {
+                openMenu = menu;
+                placeMenu(menu);
+            } else {
+                openMenu = menu;
+            }
+        } else if (openMenu === menu) {
+            openMenu = null;
+        }
+    }, true);
+    document.addEventListener("scroll", function () {
+        if (openMenu && openMenu.querySelector(".menu-body.menu-fixed")) {
+            placeMenu(openMenu);
+        }
+    }, true);
+    window.addEventListener("resize", function () {
+        if (openMenu && openMenu.querySelector(".menu-body.menu-fixed")) {
+            placeMenu(openMenu);
+        }
+    });
+    document.addEventListener("click", function (ev) {
+        if (openMenu && !openMenu.contains(ev.target)) closeMenu();
+    });
+    document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && openMenu) closeMenu();
+    });
 })();

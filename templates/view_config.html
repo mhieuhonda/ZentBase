@@ -1,11 +1,11 @@
 {% extends "shell.html" %}
 
-{% block title %}Cấu hình {{ view_name }} · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Cấu hình"|tr }} {{ view_name }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <div class="page-head">
-    <h1>Cấu hình: {{ view_name }} <span class="badge">{{ view_type_label }}</span></h1>
-    <p class="muted">Bảng {{ table_name }}{% if is_locked %} · đã khóa — chỉ quản trị viên được sửa cấu hình{% endif %}</p>
+    <h1>{{ "Cấu hình:"|tr }} {{ view_name }} <span class="badge">{{ view_type_label }}</span></h1>
+    <p class="muted">{{ "Bảng"|tr }} {{ table_name }}{% if is_locked %} · {{ "đã khóa — chỉ quản trị viên được sửa cấu hình"|tr }}{% endif %}</p>
     <p><a class="btn-ghost" href="/app/views/{{ view_id }}">{{ "← Về dạng xem"|tr }}</a></p>
 </div>
 

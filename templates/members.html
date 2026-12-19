@@ -22,7 +22,7 @@
 
 <section class="card pad">
     <h2>{{ "Mời thành viên mới"|tr }}</h2>
-    <p class="hint muted">Tạo đường link mời an toàn — dùng được một lần, hết hạn sau {{ invite_ttl_hours }} giờ. Gửi link cho người được mời qua kênh riêng.</p>
+    <p class="hint muted">{{ "Tạo đường link mời an toàn — dùng được một lần, hết hạn sau"|tr }} {{ invite_ttl_hours }} {{ "giờ. Gửi link cho người được mời qua kênh riêng."|tr }}</p>
     <form method="post" action="/app/admin/members" class="form">
         <label>{{ "Email người được mời"|tr }}
             <input type="email" name="email" required autocomplete="email" placeholder="{{ "nguoi-moi@congty.vn"|tr }}">

@@ -250,6 +250,23 @@ img.brand-mini {
     outline-offset: 1px;
 }
 
+.form textarea {
+    font: inherit;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    width: 100%;
+    resize: vertical;
+}
+
+.form textarea:focus {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
 .error {
     margin: 0 0 1.1rem;
     padding: 0.65rem 0.85rem;
@@ -496,9 +513,14 @@ img.brand-mini {
 
 /* ---- Tinh chỉnh dark mode và màn hình nhỏ ---- */
 
-:root[data-theme="dark"] .btn-primary,
-:root:not([data-theme="light"]) .btn-primary {
+:root[data-theme="dark"] .btn-primary {
     color: #10201a;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .btn-primary {
+        color: #10201a;
+    }
 }
 
 /* G12: form control và thanh cuộn theo chủ đề. */
@@ -755,6 +777,10 @@ img.brand-mini {
     outline-offset: -2px;
 }
 
+.cell.editing {
+    background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
+}
+
 .group-row td {
     background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
     font-weight: 650;
@@ -769,6 +795,22 @@ img.brand-mini {
 .cell-actions .linklike {
     padding: 0.15rem 0.4rem;
     font-size: 0.82rem;
+}
+
+.row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+}
+
+.page-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.5rem 0 0;
 }
 
 .cell-form {
@@ -800,7 +842,8 @@ img.brand-mini {
     flex-basis: 100%;
 }
 
-.load-more {
+.load-more,
+#load-more {
     margin: 0.4rem 0 1rem;
 }
 
@@ -910,7 +953,8 @@ img.brand-mini {
     align-items: center;
     justify-content: space-between;
     gap: 0.6rem;
-    margin-bottom: 0.8rem;
+    flex-wrap: wrap;
+    margin: 0.8rem 0 0.4rem;
 }
 
 .cal-wrap {
@@ -938,7 +982,7 @@ img.brand-mini {
     padding: 0.35rem 0;
 }
 
-.cal-cell {
+.cal-grid .cal-cell {
     background: var(--surface);
     min-height: 5.2rem;
     padding: 0.35rem 0.45rem;
@@ -947,25 +991,25 @@ img.brand-mini {
     gap: 0.25rem;
 }
 
-.cal-cell.out {
+.cal-grid .cal-cell.out {
     background: color-mix(in srgb, var(--bg) 60%, var(--surface));
 }
 
-.cal-cell.out .cal-daynum {
+.cal-grid .cal-cell.out .cal-daynum {
     opacity: 0.45;
 }
 
-.cal-cell.today {
+.cal-grid .cal-cell.today {
     box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-.cal-daynum {
+.cal-grid .cal-daynum {
     font-size: 0.75rem;
     font-weight: 650;
     color: var(--muted);
 }
 
-.cal-event {
+.cal-grid .cal-event {
     font-size: 0.75rem;
     background: var(--accent-soft);
     color: var(--accent-strong);
@@ -977,7 +1021,7 @@ img.brand-mini {
     white-space: nowrap;
 }
 
-a.cal-event:hover {
+.cal-grid a.cal-event:hover {
     text-decoration: underline;
 }
 
@@ -997,6 +1041,24 @@ a.cal-event:hover {
     align-items: center;
     gap: 0.45rem;
     font-weight: 500;
+}
+
+/* .form label ép flex-direction: column — đè lên .check-row khiến checkbox
+   rơi xuống dòng riêng. Khôi phục hàng ngang cho checkbox trong form. */
+.form label.check-row,
+.filter-bar label.check-row,
+.zb-form-row label.check-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.check-inline {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 500;
+    margin: 0;
 }
 
 .form-picks {
@@ -1177,6 +1239,12 @@ a.cal-event:hover {
     min-width: 17rem;
     display: grid;
     gap: 0.6rem;
+}
+
+.menu-body.menu-fixed {
+    position: fixed;
+    right: auto;
+    top: auto;
 }
 
 .menu-body form {
@@ -1450,7 +1518,7 @@ tr.being-edited > td.cell {
 
 .note-body-rendered h1,
 .note-body-rendered h2,
-.note-body-body h3 {
+.note-body-rendered h3 {
     margin: 1em 0 .4em;
 }
 
@@ -1495,7 +1563,7 @@ tr.being-edited > td.cell {
     color: var(--muted);
 }
 
-.cal-cell {
+.cal-row .cal-cell {
     min-height: 5.2rem;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -1531,13 +1599,6 @@ tr.being-edited > td.cell {
     max-width: 100%;
 }
 
-.cal-nav {
-    display: flex;
-    gap: .5rem;
-    flex-wrap: wrap;
-    margin-top: .4rem;
-}
-
 .cal-form-row {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
@@ -1550,7 +1611,7 @@ tr.being-edited > td.cell {
         grid-template-columns: repeat(7, minmax(6.2rem, 1fr));
     }
 
-    .cal-cell {
+    .cal-row .cal-cell {
         min-height: 4rem;
     }
 }
@@ -2205,7 +2266,7 @@ tr.being-edited > td.cell {
 
 .doc-caret-label {
     position: absolute;
-    top: -1.05rem;
+    top: 0;
     left: -1px;
     font-size: 0.66rem;
     line-height: 1.15;

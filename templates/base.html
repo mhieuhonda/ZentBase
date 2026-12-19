@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ ""|langcode }}">
+<html lang="{{ ""|langcode }}" data-i18n-viewing="{{ "Đang xem: "|tr }}" data-i18n-editing="{{ "đang sửa bản ghi này — lưu lại có thể ghi đè lên thay đổi của họ."|tr }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,7 +8,6 @@
     <link rel="stylesheet" href="/static/css/app.css">
     <link rel="stylesheet" href="/brand/theme.css">
     <script src="/static/js/theme.js"></script>
-    <script>window.ZB_I18N = { viewing: "{{ "Đang xem: "|tr }}" };</script>
     {% block scripts %}{% endblock %}
     <script src="/static/js/app.js"></script>
     <script src="/static/vendor/alpine.min.js" defer></script>
