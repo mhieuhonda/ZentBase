@@ -153,7 +153,7 @@
                         <strong>{{ f.name }}</strong>
                         {% else %}
                         <a class="file-link" href="/app/files/{{ f.id }}">
-                            {% if f.kind == "image" %}🖼{% else if f.kind == "pdf" %}📕{% else if f.kind == "text" %}📄{% else %}📦{% endif %}
+                            {% if f.kind == "image" %}<span class="ficon">ẢNH</span>{% else if f.kind == "pdf" %}<span class="ficon">PDF</span>{% else if f.kind == "text" %}<span class="ficon">TXT</span>{% else %}<span class="ficon">TẬP</span>{% endif %}
                             {{ f.name }}
                         </a>
                         {% endif %}

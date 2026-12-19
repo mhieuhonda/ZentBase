@@ -2592,3 +2592,43 @@ td code, p code, .muted code {
 .cond-title {
     font-size: 0.85rem;
 }
+
+/* Icon loại tệp dạng badge chữ — không phụ thuộc font emoji của hệ điều hành. */
+.ficon {
+    display: inline-block;
+    min-width: 2.6em;
+    text-align: center;
+    font-size: 0.66rem;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    padding: 0.1em 0.32em;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    vertical-align: -0.08em;
+}
+
+/* Mobile: toàn bộ thanh ứng dụng thành MỘT hàng cuộn ngang — các nav con
+   trước đây wrap thành 3-4 dòng vì .topbar-actions flex-wrap: wrap. */
+@media (max-width: 640px) {
+    .topbar-actions {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        align-items: center;
+    }
+
+    .topbar-actions::-webkit-scrollbar {
+        display: none;
+    }
+
+    .topbar-actions > * {
+        flex: 0 0 auto;
+    }
+
+    .topbar-nav {
+        flex-wrap: nowrap;
+    }
+}
