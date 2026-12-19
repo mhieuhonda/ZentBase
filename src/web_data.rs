@@ -65,7 +65,25 @@ async fn render_bases(
     ok: String,
     created_name: Option<String>,
 ) -> Result<Response, AppError> {
-    let bases = data::list_bases(&state.pool).await?;
+    // Danh sách base scope theo người dùng: trước đây liệt kê mọi base của
+    // toàn instance (tên + mô tả) cho bất kỳ ai đăng nhập (audit 1.1a).
+    // admin (base.admin) vẫn thấy hết; người thường chỉ thấy base mình là
+    // chủ hoặc được gắn vai.
+    let bases: Vec<data::BaseRow> = if current.can(crate::authz::BASE_ADMIN) {
+        data::list_bases(&state.pool).await?
+    } else {
+        sqlx::query_as(
+            "select b.id, b.name, b.description from bases b
+             where b.owner_id = $1 or exists (
+                 select 1 from user_roles ur
+                 where ur.user_id = $1 and ur.base_id = b.id
+             )
+             order by b.created_at desc",
+        )
+        .bind(current.user.id)
+        .fetch_all(&state.pool)
+        .await?
+    };
     let mut views = vec![];
     for b in bases {
         let n: i64 = sqlx::query_scalar("select count(*) from db_tables where base_id = $1")
@@ -138,6 +156,9 @@ pub async fn base_detail_page(
     current: CurrentUser,
     Path(base_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
+    if !crate::authz::can_access_base(&state.pool, &current, base_id).await? {
+        return Ok(not_found_page());
+    }
     let Some(base) = data::list_bases(&state.pool)
         .await?
         .into_iter()
@@ -187,6 +208,10 @@ pub async fn create_table_submit(
 ) -> Result<Response, AppError> {
     if !current.can(crate::authz::RECORD_EDIT) {
         return Ok(crate::authz::forbidden_page());
+    }
+    // Tạo bảng trong base của người khác = ghi cấu trúc vào base private.
+    if !crate::authz::can_access_base(&state.pool, &current, base_id).await? {
+        return Ok(not_found_page());
     }
     let name = form.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 80 {
@@ -298,6 +323,10 @@ async fn table_page_inner(
     let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
         return Ok(not_found_page());
     };
+    // Trang bảng cũ (grid G3) cũng phải qua cánh cửa base như trang view G4.
+    if !crate::authz::can_access_table(&state.pool, current, table_id).await? {
+        return Ok(not_found_page());
+    }
     let trashed = q.trashed.as_deref() == Some("1");
     let params = data::ListParams {
         trashed,
@@ -386,6 +415,9 @@ pub async fn create_record_submit(
     let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
         return Ok(not_found_page());
     };
+    if !crate::authz::can_access_table(&state.pool, &current, table_id).await? {
+        return Ok(not_found_page());
+    }
     // Chuyển giá trị form (chuỗi) sang JSON theo đúng kiểu trường.
     // Chuỗi có nội dung mà parse sai kiểu là lỗi — không lặng lẽ bỏ trường.
     let mut obj = serde_json::Map::new();
@@ -480,6 +512,9 @@ pub async fn trash_record_submit(
     if !current.can(crate::authz::RECORD_EDIT) {
         return Ok(forbidden_page());
     }
+    if !crate::authz::can_access_table(&state.pool, &current, table_id).await? {
+        return Ok(not_found_page());
+    }
     // Chỉ ghi audit / phát realtime khi bản ghi thật sự vào thùng rác;
     // bản ghi không còn hoặc đã bị xoá thì trả 404 thay vì giả vờ thành công.
     match records_extra::trash_record_by_id(&state.pool, Some(current.user.id), table_id, record_id)
@@ -516,6 +551,9 @@ pub async fn restore_record_submit(
 ) -> Result<Response, AppError> {
     if !current.can(crate::authz::RECORD_EDIT) {
         return Ok(forbidden_page());
+    }
+    if !crate::authz::can_access_table(&state.pool, &current, table_id).await? {
+        return Ok(not_found_page());
     }
     match records_extra::restore_record_by_id(
         &state.pool,

@@ -265,7 +265,15 @@
                             var entry = (wd.wrapped_deks || []).filter(function (w) {
                                 return w.device_id === mine[0].id;
                             })[0];
-                            if (!entry) { return self.wrapForEveryone(mine[0], rec); }
+                            if (!entry) {
+                                // Space đã có DEK cho thiết bị khác: thiết bị này
+                                // phải chờ manager bọc thêm — gieo DEK mới tại
+                                // đây sẽ đè khoá cũ và lịch sử tin cũ mất hết.
+                                if ((wd.wrapped_deks || []).length > 0) {
+                                    return self.wrapFallback();
+                                }
+                                return self.wrapForEveryone(mine[0], rec);
+                            }
                             return crypto.subtle.decrypt(
                                 { name: "RSA-OAEP" },
                                 rec.private,

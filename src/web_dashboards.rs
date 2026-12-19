@@ -55,6 +55,16 @@ fn can_edit(current: &CurrentUser) -> bool {
     current.can(authz::RECORD_EDIT)
 }
 
+/// Cánh cửa base cho mọi handler dashboard (audit 1.1a): dashboard gắn base
+/// riêng tư — người ngoài base 404 như không tồn tại, kể cả khi giữ id.
+async fn dash_base_gate(
+    state: &AppState,
+    current: &CurrentUser,
+    base_id: Uuid,
+) -> Result<bool, AppError> {
+    Ok(authz::can_access_base(&state.pool, current, base_id).await?)
+}
+
 /// Được xoá / đổi một thứ do `created_by` dựng: chính người tạo hoặc `base.admin`
 /// (`created_by` rỗng — người tạo đã bị xoá — thì chỉ base.admin).
 fn owns_dash(current: &CurrentUser, created_by: Option<Uuid>) -> bool {
@@ -102,6 +112,7 @@ async fn deny_dash(
 pub struct WidgetView {
     pub id: Uuid,
     pub dashboard_id: Uuid,
+    #[allow(dead_code)] // giữ nguồn dữ liệu widget; data-space dùng space_attr
     pub base_id: Uuid,
     pub kind: String,
     pub title: String,
@@ -116,6 +127,10 @@ pub struct WidgetView {
     pub precomputed: bool,
     pub rows_scanned: i64,
     pub e2ee: bool,
+    /// Thuộc tính data-space cho client E2EE: id không gian e2ee_spaces của
+    /// base nếu có, không thì base_id — client loadDek cần đúng id không gian
+    /// (audit V2-2), template đọc trường tính sẵn này thay vì unwrap_or.
+    pub space_attr: Uuid,
     #[allow(dead_code)] // hiển thị qua rows/svg; giữ để đối chiếu nguồn widget
     pub table_id: Option<Uuid>,
     pub span: i32,
@@ -238,6 +253,9 @@ pub async fn dashboard_page(
     Path(base_id): Path<Uuid>,
     Query(q): Query<DashQuery>,
 ) -> Result<Response, AppError> {
+    if !dash_base_gate(&state, &current, base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let dashes = dashboards::list_dashboards(&state.pool, base_id).await?;
     let base_name: String = sqlx::query_scalar("select name from bases where id = $1")
         .bind(base_id)
@@ -264,6 +282,9 @@ pub async fn dashboard_detail(
     let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    if !dash_base_gate(&state, &current, dash.base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let widgets = dashboards::list_widgets(&state.pool, dashboard_id).await?;
     let mut views = Vec::new();
     for w in &widgets {
@@ -342,9 +363,9 @@ async fn render_widget_view(
     w: &dashboards::WidgetRow,
 ) -> Result<WidgetView, AppError> {
     let wc = dashboards::WidgetConfig::parse(&w.config);
-    let is_e2ee = crate::e2ee::space_of(&state.pool, "base", base_id)
-        .await?
-        .is_some();
+    let e2ee_space = crate::e2ee::space_of(&state.pool, "base", base_id).await?;
+    let is_e2ee = e2ee_space.is_some();
+    let space_attr = e2ee_space.map(|sp| sp.id).unwrap_or(base_id);
 
     let mut wd = WidgetData::default();
     let mut e2ee = false;
@@ -405,6 +426,7 @@ async fn render_widget_view(
         precomputed: wd.precomputed,
         rows_scanned: wd.rows_scanned,
         e2ee,
+        space_attr,
         table_id: wc.table_id,
         span: w.span.clamp(1, 4),
         points: if w.kind == "table" {
@@ -457,9 +479,13 @@ pub async fn dashboard_events(
     current: CurrentUser,
     Path((dashboard_id, table_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
-    let Some(_dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
+    let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    // Dashboard của base private: người ngoài base không nhận realtime.
+    if !dash_base_gate(&state, &current, dash.base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     // Chỉ nhận sự kiện của bảng mà một widget của chính dashboard này dùng.
     let used: bool = sqlx::query_scalar(
         "select exists (select 1 from dash_widgets w
@@ -472,29 +498,41 @@ pub async fn dashboard_events(
     if !used {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
-    let (_conn, rx) = state
-        .hub
-        .join(
-            table_id,
-            table_id,
-            current.user.id,
-            &current.user.username,
-            &current.user.display_name,
+    let Some((_conn, rx)) = state.hub.join(
+        table_id,
+        table_id,
+        current.user.id,
+        &current.user.username,
+        &current.user.display_name,
+    ) else {
+        // Phòng đạt trần 64 peer: trả 429 như ba handler SSE khác thay vì
+        // expect panic giết connection (audit 2.1).
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            "phòng đang quá đông, thử lại sau",
         )
-        .expect("phòng chưa chật");
+            .into_response());
+    };
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|ev| {
             let sse = Event::default().event(ev.name).data(ev.data);
             (Ok::<_, std::convert::Infallible>(sse), rx)
         })
     });
-    Ok(Sse::new(stream)
+    let mut res = Sse::new(stream)
         .keep_alive(
             KeepAlive::new()
                 .interval(std::time::Duration::from_secs(5))
                 .text("ping"),
         )
-        .into_response())
+        .into_response();
+    // SSE mang presence theo phiên — không cho middleware/proxy cache,
+    // giống mọi handler SSE khác của hệ thống.
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
 }
 
 pub async fn widget_fragment(
@@ -506,6 +544,13 @@ pub async fn widget_fragment(
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
     if w.dashboard_id != dashboard_id {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
+    if let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        if !dash_base_gate(&state, &current, dash.base_id).await? {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
+    } else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
     let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
@@ -536,6 +581,10 @@ pub async fn create_dashboard_submit(
             authz::RECORD_EDIT,
         )
         .await);
+    }
+    // Tạo dashboard trong base của người khác = mạo danh dữ liệu base đó.
+    if !dash_base_gate(&state, &current, base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
     let form = parse_multi_form(&raw);
     let name = form
@@ -570,6 +619,9 @@ pub async fn delete_dashboard_submit(
     let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    if !dash_base_gate(&state, &current, dash.base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     // Xoá dashboard là việc của người tạo nó hoặc quản trị (base.admin).
     if !can_edit(&current) || !owns_dash(&current, dash.created_by) {
         return Ok(deny_dash(
@@ -607,6 +659,13 @@ pub async fn widget_save_submit(
             authz::RECORD_EDIT,
         )
         .await);
+    }
+    if let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        if !dash_base_gate(&state, &current, dash.base_id).await? {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
+    } else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     }
     if !["stat", "bar", "hbar", "time", "pie", "table"].contains(&form.kind.as_str()) {
         return Ok(
@@ -705,6 +764,13 @@ pub async fn widget_delete_submit(
         )
         .await);
     }
+    if let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        if !dash_base_gate(&state, &current, dash.base_id).await? {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
+    } else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     dashboards::delete_widget(&state.pool, widget_id, dashboard_id).await?;
     audit(
         &state.pool,
@@ -729,11 +795,15 @@ pub async fn layout_save_submit(
         serde_json::from_str(&form.layout).unwrap_or_default();
     let mut layout = layout;
     layout.truncate(200);
-    if dashboards::load_dashboard(&state.pool, dashboard_id)
-        .await?
-        .is_none()
-    {
-        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    match dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        Some(dash) => {
+            if !dash_base_gate(&state, &current, dash.base_id).await? {
+                return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+            }
+        }
+        None => {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
     }
     dashboards::set_dash_prefs(
         &state.pool,
@@ -758,6 +828,10 @@ pub async fn export_dashboard(
     let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    // Xuất PNG/PDF là đọc dữ liệu widget của dashboard: cùng cánh cửa base.
+    if !dash_base_gate(&state, &current, dash.base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let widgets = dashboards::list_widgets(&state.pool, dashboard_id).await?;
     let mut charts = Vec::new();
     for w in &widgets {
@@ -826,6 +900,13 @@ pub async fn report_create_submit(
         )
         .await);
     }
+    if let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        if !dash_base_gate(&state, &current, dash.base_id).await? {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
+    } else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let recipients: Vec<String> = form
         .recipients
         .split(',')
@@ -880,6 +961,13 @@ pub async fn report_delete_submit(
         )
         .await);
     }
+    if let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        if !dash_base_gate(&state, &current, dash.base_id).await? {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
+    } else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let Some(report) = dashboards::report_of(&state.pool, dashboard_id, report_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
@@ -919,6 +1007,13 @@ pub async fn report_toggle_submit(
         )
         .await);
     }
+    if let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? {
+        if !dash_base_gate(&state, &current, dash.base_id).await? {
+            return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+        }
+    } else {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
     let Some(report) = dashboards::report_of(&state.pool, dashboard_id, report_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
@@ -942,7 +1037,7 @@ pub async fn report_toggle_submit(
 /// cần thiết để client tự tính — server không tổng hợp gì trên base riêng tư.
 pub async fn widget_data_json(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path((dashboard_id, widget_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
     let Some(w) = dashboards::load_widget(&state.pool, widget_id).await? else {
@@ -954,9 +1049,13 @@ pub async fn widget_data_json(
     let Some(dash) = dashboards::load_dashboard(&state.pool, dashboard_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
-    let is_e2ee = crate::e2ee::space_of(&state.pool, "base", dash.base_id)
-        .await?
-        .is_some();
+    // Trả giá trị bản ghi của base private (kể cả ciphertext E2EE) cho người
+    // ngoài base = rò dữ liệu; widget JSON cũng phải qua cánh cửa base.
+    if !dash_base_gate(&state, &current, dash.base_id).await? {
+        return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
+    }
+    let e2ee_space = crate::e2ee::space_of(&state.pool, "base", dash.base_id).await?;
+    let is_e2ee = e2ee_space.is_some();
     if !is_e2ee {
         let wd = dashboards::compute_widget(&state.pool, &w).await?;
         return Ok(axum::Json(serde_json::json!({
@@ -1040,6 +1139,8 @@ pub async fn widget_data_json(
         .collect();
     Ok(axum::Json(serde_json::json!({
         "e2ee": true,
+        // Client loadDek cần đúng e2ee_spaces.id — không phải base_id (V2-2).
+        "space_id": e2ee_space.map(|sp| sp.id),
         "kind": w.kind,
         "func": wc.func,
         "records": rows,

@@ -971,8 +971,10 @@
             }
 
             function bootstrap() {
-                site = newSite(); // mọi đường đều cần site riêng để gõ
                 return fetchOps(-1).then(function (j) {
+                    // Tệp thường: site do server gán theo (người dùng, tệp) —
+                    // không tự sinh (server chặn op mang site sai).
+                    if (!isE2ee && j.site) { site = String(j.site); }
                     var rows = j.rows || [];
                     if (rows.length === 0) {
                         if (isE2ee) {

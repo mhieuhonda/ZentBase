@@ -467,6 +467,42 @@ pub async fn create_rule(
     // Schema bảng nguồn: điều kiện + update_field gắn với nó (Arc từ cache G10).
     let schema = match table_id {
         Some(t) => {
+            // Người tạo rule phải thuộc base của bảng nguồn — không thì rule
+            // đọc payload mọi bản ghi của bảng private mỗi khi nó thay đổi
+            // (audit 1.1c).
+            let base: Option<Uuid> =
+                sqlx::query_scalar("select base_id from db_tables where id = $1")
+                    .bind(t)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .map_err(|e| format!("không tra được bảng: {e:#}"))?
+                    .flatten();
+            let Some(base_id) = base else {
+                return Err("bảng không tồn tại".into());
+            };
+            let allowed: bool = sqlx::query_scalar(
+                "select exists (
+                    select 1 from bases b
+                    where b.id = $2 and (
+                        b.owner_id = $1
+                        or exists (select 1 from user_roles ur
+                                   where ur.user_id = $1 and ur.base_id = b.id)
+                        or exists (select 1 from role_permissions rp
+                                   join user_roles ur2 on ur2.role_id = rp.role_id
+                                   join permissions p on p.id = rp.permission_id
+                                   where ur2.user_id = $1 and ur2.base_id is null
+                                     and p.key = 'base.admin')
+                    )
+                )",
+            )
+            .bind(actor)
+            .bind(base_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|e| format!("không kiểm tra được quyền base: {e:#}"))?;
+            if !allowed {
+                return Err("bảng không thuộc base bạn có quyền".into());
+            }
             let s = state
                 .meta
                 .schema(&state.pool, t)
@@ -518,6 +554,30 @@ pub async fn create_rule(
                     .await
                     .map_err(|e| format!("không đọc được bảng đích: {e:#}"))?
                     .ok_or("bảng đích của hành động tạo bản ghi không tồn tại")?;
+                // Bảng đích cũng phải là bảng người tạo có quyền ghi (1.1c).
+                let dst_ok: bool = sqlx::query_scalar(
+                    "select exists (
+                        select 1 from bases b
+                        where b.id = ts_base.base_id and (
+                            b.owner_id = $1
+                            or exists (select 1 from user_roles ur
+                                       where ur.user_id = $1 and ur.base_id = b.id)
+                            or exists (select 1 from role_permissions rp
+                                       join user_roles ur2 on ur2.role_id = rp.role_id
+                                       join permissions p on p.id = rp.permission_id
+                                       where ur2.user_id = $1 and ur2.base_id is null
+                                         and p.key = 'base.admin')
+                        )
+                    ) from (select base_id from db_tables where id = $2) ts_base",
+                )
+                .bind(actor)
+                .bind(tid)
+                .fetch_one(&state.pool)
+                .await
+                .map_err(|e| format!("không kiểm tra được bảng đích: {e:#}"))?;
+                if !dst_ok {
+                    return Err("bảng đích không thuộc base bạn có quyền".into());
+                }
                 if crate::e2ee::space_of(&state.pool, "base", ts.table.base_id)
                     .await
                     .map_err(|e| format!("không kiểm tra được E2EE: {e:#}"))?
@@ -657,8 +717,11 @@ async fn enqueue_inner(
 /// Vòng quét worker: thực thi các lần chạy đến hạn, hẹn retry hoặc chết,
 /// và tự tắt rule lỗi kéo dài.
 pub async fn automation_loop(state: AppState) {
+    // Không theo redirect: URL rule chỉ được guard lúc tạo, một redirect
+    // (domain hết hạn bị mua lại) có thể kéo payload bản ghi đi chỗ khác.
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("không dựng được HTTP client cho rule");
     let mut since_sweep = chrono::Utc::now();
@@ -998,6 +1061,9 @@ async fn execute_one(
             .map_err(|e| e.to_string())?
         }
         "webhook" => {
+            // Soát lại URL ngay trước khi gửi: domain hết hạn / đổi DNS sau
+            // lúc tạo rule không được đưa payload đi vào mạng nội bộ.
+            crate::api::guard_outbound_url(&a.url)?;
             let resp = client
                 .post(&a.url)
                 .header("Content-Type", "application/json")

@@ -98,6 +98,22 @@ fn ok_json(v: serde_json::Value) -> Response {
     Json(v).into_response()
 }
 
+/// 404 JSON "không tìm thấy" — thống nhất cho các endpoint bị chặn ở
+/// cánh cửa base (không tiết lộ tài nguyên riêng tư tồn tại).
+fn base_denied() -> Response {
+    not_found()
+}
+
+/// Cánh cửa base cho API theo table_id: chỉ chủ base / admin / người được
+/// gắn vai ở base mới đọc ghi được dữ liệu bảng (audit 1.1b).
+async fn table_denied(
+    state: &AppState,
+    current: &CurrentUser,
+    table_id: Uuid,
+) -> Result<bool, AppError> {
+    Ok(!crate::authz::can_access_table(&state.pool, current, table_id).await?)
+}
+
 /// Ghi audit kèm url bảng cho các thao tác dữ liệu.
 async fn audit_data(
     state: &AppState,
@@ -148,10 +164,14 @@ fn allowed_webhook_host(host: &str) -> bool {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
     });
-    allowed.is_empty()
-        || allowed
+    // Allowlist rỗng = KHÔNG có ngoại lệ nào được khai báo — guard áp đầy
+    // đủ. (Cách cũ trả true khi rỗng: mọi URL, kể cả 127.0.0.1, lọt qua
+    // nhánh này trước khi các kiểm tra nội bộ kịp chạy — SSRF bypass thật,
+    // audit 1.2.)
+    !allowed.is_empty()
+        && (allowed
             .iter()
-            .any(|a| a == host || a.split(':').next() == Some(host))
+            .any(|a| a == host || a.split(':').next() == Some(host)))
 }
 
 /// Chặn URL đi ra trỏ vào mạng nội bộ của chính máy chủ (SSRF): IP riêng /
@@ -188,6 +208,23 @@ pub fn guard_outbound_url(url: &str) -> Result<(), String> {
     {
         return Err(bad("tên máy nội bộ"));
     }
+    if let Some(normalized) = normalize_ipv4(&host) {
+        // Dạng đầy đủ đã chuẩn hoá: xét dải nội bộ như cũ.
+        let v4_bad = |v: &std::net::Ipv4Addr| {
+            v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_multicast()
+                || v.is_broadcast()
+                || v.is_unspecified()
+                || v.is_documentation()
+                || v.octets()[0] == 0
+        };
+        if v4_bad(&normalized) {
+            return Err(bad("dải địa chỉ nội bộ"));
+        }
+        return Ok(());
+    }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         let v4_bad = |v: &std::net::Ipv4Addr| {
             v.is_private()
@@ -218,6 +255,83 @@ pub fn guard_outbound_url(url: &str) -> Result<(), String> {
         return Err(bad("tên máy không có đuôi tên miền"));
     }
     Ok(())
+}
+
+/// Chuẩn hoá IPv4 viết tắt theo WHATWG URL (đây là cách `url` crate — dùng
+/// bởi reqwest — diễn dịch host): `127.1` → `127.0.0.1`, `0x7f.1` →
+/// `127.0.0.1`, `10` → `0.0.0.10`, `10.1` → `10.0.0.1`. Trả None khi host
+/// không phải IPv4 viết tắt. Không chuẩn hoá thì `127.1` lọt qua guard và
+/// client vẫn đi vào loopback (bug SSRF audit 1.2).
+fn normalize_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    // Chỉ xét chuỗi toàn số / hex và dấu chấm — không dính tên miền thường.
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_hexdigit() || c == '.' || c == 'x' || c == 'X')
+    {
+        return None;
+    }
+    if !host.contains('.') && !host.contains("0x") && !host.contains("0X") {
+        // Một số thập phân thuần (`3232235777`) cũng là IPv4 theo WHATWG.
+        return match host.parse::<u32>() {
+            Ok(n) => Some(std::net::Ipv4Addr::from(n)),
+            Err(_) => None,
+        };
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    // Phần cuối có thể mang nhiều thành phần (dạng 127.1 → [127, 1] nghĩa là
+    // 127.0.0.1; 192.168.1 → 192.168.0.1).
+    let parse_part = |p: &str| -> Option<u64> {
+        if p.is_empty() {
+            return None;
+        }
+        if let Some(hex) = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+            u64::from_str_radix(hex, 16).ok()
+        } else {
+            p.parse::<u64>().ok()
+        }
+    };
+    let last = parse_part(parts[parts.len() - 1])?;
+    // Giá trị phần cuối phải vặn vừa phần còn lại của dải 32 bit.
+    let (tail_parts, last_val) = match parts.len() {
+        1 => (0, last),
+        2 => (1, last),
+        3 => (1, last),
+        4 => (0, last),
+        _ => return None,
+    };
+    let _ = tail_parts;
+    let mut octets = [0u8; 4];
+    for (i, p) in parts[..parts.len() - 1].iter().enumerate() {
+        let v = parse_part(p)?;
+        if v > 255 {
+            return None;
+        }
+        octets[i] = v as u8;
+    }
+    // Nén giá trị cuối thành các octet còn thiếu (WHATWG: phần cuối được
+    // chia theo số vị trí còn trống).
+    let missing = 4 - (parts.len() - 1);
+    if missing == 0 {
+        if last_val > 255 {
+            return None;
+        }
+        octets[3] = last_val as u8;
+    } else {
+        let limit = 1u64 << (8 * missing);
+        if last_val >= limit {
+            return None;
+        }
+        for i in 0..missing {
+            let shift = 8 * (missing - 1 - i);
+            octets[3 - missing + 1 + i] = ((last_val >> shift) & 0xff) as u8;
+        }
+    }
+    Some(std::net::Ipv4Addr::new(
+        octets[0], octets[1], octets[2], octets[3],
+    ))
 }
 
 pub async fn create_base(
@@ -255,8 +369,23 @@ pub async fn list_bases(
     State(state): State<AppState>,
     current: CurrentUser,
 ) -> Result<Response, AppError> {
-    let _ = &current;
-    let bases = data::list_bases(&state.pool).await?;
+    // Chỉ liệt kê base người gọi có quyền (chủ / admin / được gắn vai) —
+    // trước đây trả tên + mô tả mọi base của instance cho ai đăng nhập.
+    let bases: Vec<data::BaseRow> = if current.can(crate::authz::BASE_ADMIN) {
+        data::list_bases(&state.pool).await?
+    } else {
+        sqlx::query_as(
+            "select b.id, b.name, b.description from bases b
+             where b.owner_id = $1 or exists (
+                 select 1 from user_roles ur
+                 where ur.user_id = $1 and ur.base_id = b.id
+             )
+             order by b.created_at desc",
+        )
+        .bind(current.user.id)
+        .fetch_all(&state.pool)
+        .await?
+    };
     let out: Vec<_> = bases
         .into_iter()
         .map(|b| json!({ "id": b.id, "name": b.name, "description": b.description }))
@@ -267,9 +396,12 @@ pub async fn list_bases(
 /// Base có ít nhất một bảng: trả kèm danh sách bảng để UI dùng chung.
 pub async fn get_base(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(base_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
+    if !crate::authz::can_access_base(&state.pool, &current, base_id).await? {
+        return Ok(base_denied());
+    }
     let Some(base) = data::list_bases(&state.pool)
         .await?
         .into_iter()
@@ -310,6 +442,11 @@ pub async fn create_table(
         )
             .into_response());
     }
+    // ... và phải thuộc base đó: tạo bảng vào base của người khác là ghi
+    // cấu trúc vào tài nguyên private.
+    if !crate::authz::can_access_base(&state.pool, &current, base_id).await? {
+        return Ok(base_denied());
+    }
     let id = match data::create_table(&state.pool, base_id, name, &body.fields).await {
         Ok(id) => id,
         Err(e) => return Ok(bad_request(user_msg(&e))),
@@ -331,9 +468,12 @@ pub async fn create_table(
 
 pub async fn list_tables(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(base_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
+    if !crate::authz::can_access_base(&state.pool, &current, base_id).await? {
+        return Ok(base_denied());
+    }
     let tables = data::list_tables(&state.pool, base_id).await?;
     let out: Vec<_> = tables
         .into_iter()
@@ -358,6 +498,9 @@ pub async fn rename_table(
             Json(json!({ "error": "không có quyền sửa bảng" })),
         )
             .into_response());
+    }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
     }
     // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
     if let Some(resp) = crate::approvals::guard_structure(
@@ -407,6 +550,9 @@ pub async fn drop_table(
         )
             .into_response());
     }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
     if let Some(resp) =
         crate::approvals::guard_structure(&state, &current, "table.drop", table_id, json!({}))
@@ -444,12 +590,15 @@ pub async fn drop_table(
 
 pub async fn list_fields(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(table_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, schema.table.id).await? {
+        return Ok(base_denied());
+    }
     let out: Vec<_> = schema
         .fields
         .iter()
@@ -481,6 +630,9 @@ pub async fn add_field(
             Json(json!({ "error": "không có quyền thêm trường" })),
         )
             .into_response());
+    }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
     }
     // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
     if let Some(resp) = crate::approvals::guard_structure(
@@ -535,6 +687,9 @@ pub async fn remove_field(
             Json(json!({ "error": "không có quyền xoá trường" })),
         )
             .into_response());
+    }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
     }
     // G17 — cấu trúc bảng có thể phải chờ phê duyệt theo chính sách.
     if let Some(resp) = crate::approvals::guard_structure(
@@ -623,13 +778,17 @@ fn parse_list_query(schema: &data::TableSchema, q: &RecordQuery) -> Result<ListP
 
 pub async fn list_records_api(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(table_id): Path<Uuid>,
     Query(q): Query<RecordQuery>,
 ) -> Result<Response, AppError> {
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    // Đọc bản ghi theo id bảng bất kỳ: phải thuộc base của bảng (audit 1.1b).
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     let params = match parse_list_query(&schema, &q) {
         Ok(p) => p,
         Err(e) => return Ok(bad_request(e)),
@@ -719,12 +878,15 @@ async fn enrich_attachments(
 
 pub async fn get_record_api(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     match data::get_record(&state.pool, &schema, record_id).await? {
         Some(mut r) => {
             enrich_attachments(&state, &schema, std::slice::from_mut(&mut r)).await?;
@@ -753,6 +915,9 @@ pub async fn create_record(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     match data::insert_record(&state.pool, &schema, current.user.id, &body.data).await {
         Ok(r) => {
             audit_data(
@@ -798,6 +963,9 @@ pub async fn create_records_batch(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     if body.records.is_empty() || body.records.len() > 1000 {
         return Ok(bad_request("batch cần 1–1000 bản ghi"));
     }
@@ -868,6 +1036,9 @@ pub async fn update_record(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     match data::update_record(&state.pool, &schema, current.user.id, record_id, &body.data).await {
         Ok(r) => {
             audit_data(
@@ -918,6 +1089,9 @@ pub async fn bulk_trash_records(
         )
             .into_response());
     }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     if body.ids.is_empty() {
         return Ok(bad_request("danh sách id bản ghi rỗng"));
     }
@@ -956,6 +1130,9 @@ pub async fn trash_record(
             Json(json!({ "error": "không có quyền xoá bản ghi" })),
         )
             .into_response());
+    }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
     }
     match records_extra::trash_record_by_id(&state.pool, Some(current.user.id), table_id, record_id)
         .await
@@ -997,6 +1174,9 @@ pub async fn restore_record(
             Json(json!({ "error": "không có quyền khôi phục bản ghi" })),
         )
             .into_response());
+    }
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
     }
     match records_extra::restore_record_by_id(
         &state.pool,
@@ -1047,6 +1227,9 @@ pub async fn purge_record(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     match records_extra::purge_record(&state.pool, &schema, record_id).await {
         Ok(true) => {
             audit_data(
@@ -1111,6 +1294,9 @@ pub async fn recompute_table(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     // G18: bảng mirror federation chỉ đọc — không tính lại trường.
     crate::federation::ensure_table_writable(&state.pool, table_id).await?;
     // (key, expression) của từng trường formula — đủ dữ liệu để tính lại.
@@ -1215,6 +1401,9 @@ pub async fn list_record_comments(
     current: CurrentUser,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     let target = comments::Target::Record {
         table_id,
         record_id,
@@ -1233,6 +1422,9 @@ pub async fn create_record_comment(
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<CommentBody>,
 ) -> Result<Response, AppError> {
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     let target = comments::Target::Record {
         table_id,
         record_id,
@@ -1260,9 +1452,12 @@ pub async fn create_record_comment(
 
 pub async fn list_record_activity(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path((table_id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     let rows = crate::activity::record_timeline(&state.pool, table_id, record_id, 100).await?;
     let out: Vec<_> = rows.iter().map(activity_json).collect();
     Ok(ok_json(json!({ "activities": out })))
@@ -1443,9 +1638,12 @@ fn view_json(v: &crate::views::ViewRow) -> serde_json::Value {
 
 pub async fn list_views_api(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(table_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
+    if table_denied(&state, &current, table_id).await? {
+        return Ok(base_denied());
+    }
     let views = crate::views::list_views(&state.pool, table_id).await?;
     let out: Vec<_> = views.iter().map(view_json).collect();
     Ok(ok_json(json!({ "views": out })))
@@ -1457,6 +1655,9 @@ pub async fn create_view_api(
     Path(table_id): Path<Uuid>,
     Json(body): Json<CreateViewBody>,
 ) -> Result<Response, AppError> {
+    if table_denied(&state, &current.current, table_id).await? {
+        return Ok(base_denied());
+    }
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found());
     };
@@ -1490,11 +1691,16 @@ pub async fn create_view_api(
 
 pub async fn get_view_api(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(view_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     match crate::views::load_view(&state.pool, view_id).await? {
-        Some(v) => Ok(ok_json(view_json(&v))),
+        Some(v) => {
+            if table_denied(&state, &current, v.table_id).await? {
+                return Ok(base_denied());
+            }
+            Ok(ok_json(view_json(&v)))
+        }
         None => Ok(not_found()),
     }
 }
@@ -1516,6 +1722,9 @@ pub async fn patch_view_api(
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, view.table_id).await? {
+        return Ok(base_denied());
+    }
     let is_admin = current.can(crate::authz::BASE_ADMIN);
     if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
         audit_data(
@@ -1580,6 +1789,9 @@ pub async fn delete_view_api(
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, view.table_id).await? {
+        return Ok(base_denied());
+    }
     let is_admin = current.can(crate::authz::BASE_ADMIN);
     if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
         audit_data(
@@ -1615,6 +1827,11 @@ pub async fn share_view_api(
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
+    // Bật share công khai view của người khác: phải thuộc base của view
+    // trước khi đụng vào token chia sẻ (audit 1.1b — biến thể nguy hiểm nhất).
+    if table_denied(&state, &current.current, view.table_id).await? {
+        return Ok(base_denied());
+    }
     let is_admin = current.current.can(crate::authz::BASE_ADMIN);
     if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
         audit_data(
@@ -1650,6 +1867,9 @@ pub async fn unshare_view_api(
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current.current, view.table_id).await? {
+        return Ok(base_denied());
+    }
     let is_admin = current.current.can(crate::authz::BASE_ADMIN);
     if let Err(msg) = crate::views::check_modifiable(&view, is_admin) {
         audit_data(
@@ -1687,6 +1907,9 @@ pub async fn lock_view_api(
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current.current, view.table_id).await? {
+        return Ok(base_denied());
+    }
     crate::views::set_locked(&state.pool, &view, body.locked).await?;
     audit_data(
         &state,
@@ -1706,13 +1929,16 @@ pub async fn lock_view_api(
 /// Danh sách bản ghi theo đúng bộ lọc – sắp xếp của view.
 pub async fn view_records_api(
     State(state): State<AppState>,
-    _current: CurrentUser,
+    current: CurrentUser,
     Path(view_id): Path<Uuid>,
     Query(q): Query<ViewRecordsQuery>,
 ) -> Result<Response, AppError> {
     let Some(view) = crate::views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found());
     };
+    if table_denied(&state, &current, view.table_id).await? {
+        return Ok(base_denied());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found());
     };
@@ -1750,4 +1976,61 @@ pub async fn view_records_api(
         .collect();
     let next_json = next.map(|(values, id)| json!({ "cursor": values, "cursor_id": id }));
     Ok(ok_json(json!({ "records": items, "next": next_json })))
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::{guard_outbound_url, normalize_ipv4};
+
+    #[test]
+    fn ipv4_shorthand_normalizes_like_whatwg() {
+        // Bốn dạng viết tắt WHATWG đều phải quy về IP đầy đủ.
+        assert_eq!(
+            normalize_ipv4("127.1").map(|v| v.to_string()),
+            Some("127.0.0.1".into())
+        );
+        assert_eq!(
+            normalize_ipv4("10.1").map(|v| v.to_string()),
+            Some("10.0.0.1".into())
+        );
+        assert_eq!(
+            normalize_ipv4("192.168.1").map(|v| v.to_string()),
+            Some("192.168.0.1".into())
+        );
+        assert_eq!(
+            normalize_ipv4("0x7f.1").map(|v| v.to_string()),
+            Some("127.0.0.1".into())
+        );
+        assert_eq!(
+            normalize_ipv4("3232235777").map(|v| v.to_string()),
+            Some("192.168.1.1".into())
+        );
+        // Tên miền thường không bị nhầm là IPv4 viết tắt.
+        assert_eq!(normalize_ipv4("hook.example.com"), None);
+        assert_eq!(normalize_ipv4("localhost"), None);
+    }
+
+    #[test]
+    fn guard_blocks_ipv4_shorthands() {
+        // `127.1` từng lọt guard vì std::net::IpAddr không parse được —
+        // client (reqwest/WHATWG) vẫn diễn dịch thành 127.0.0.1.
+        for url in [
+            "http://127.1:6379/",
+            "http://0x7f.1/",
+            "http://10.1/",
+            "http://192.168.1/",
+            "http://3232235777/",
+        ] {
+            assert!(guard_outbound_url(url).is_err(), "phải chặn {url}");
+        }
+    }
+
+    #[test]
+    fn guard_still_allows_public_hosts() {
+        assert!(guard_outbound_url("https://hook.example.com/path").is_ok());
+        assert!(guard_outbound_url("http://8.8.8.8/").is_ok());
+        // Tên nội bộ ngắn vẫn chặn như cũ.
+        assert!(guard_outbound_url("http://db:5432/").is_err());
+        assert!(guard_outbound_url("http://localhost/").is_err());
+    }
 }

@@ -90,6 +90,14 @@ async fn create_job(
             "bảng không tồn tại".into(),
         ));
     };
+    // Import là đường ghi hàng loạt: người ngoài base không được xếp job
+    // vào bảng private (audit 1.1a).
+    if !authz::can_access_table(&state.pool, &current, table_id).await? {
+        return Ok(CreateOutcome::Error(
+            StatusCode::NOT_FOUND,
+            "bảng không tồn tại".into(),
+        ));
+    };
 
     let mut kind = String::new();
     let mut bytes: Option<(Vec<u8>, String)> = None;
@@ -829,12 +837,20 @@ pub async fn import_page(
     let Some(schema) = data::load_schema(&state.pool, table_id).await? else {
         return Ok((StatusCode::NOT_FOUND, "không có bảng").into_response());
     };
+    // Trang import của bảng private chỉ dành cho người thuộc base; danh sách
+    // job cũ cũng lọc theo người gửi — job của người khác (kèm số dòng, lỗi)
+    // không phải dữ liệu của người xem (audit V2-37).
+    if !authz::can_access_table(&state.pool, &current, table_id).await? {
+        return Ok((StatusCode::NOT_FOUND, "không có bảng").into_response());
+    }
     let jobs: Vec<ImportJob> = sqlx::query_as::<_, ImportJob>(
         "select id, user_id, table_id, kind, status, total_rows, ok_rows, error_rows,
                 auto_fields, columns_matched, columns_skipped, errors, error, created_at, finished_at
-         from import_jobs where table_id = $1 order by created_at desc limit 10",
+         from import_jobs where table_id = $1 and user_id = $2
+         order by created_at desc limit 10",
     )
     .bind(table_id)
+    .bind(current.user.id)
     .fetch_all(&state.pool)
     .await?;
     let views = jobs

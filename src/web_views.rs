@@ -611,6 +611,19 @@ fn row_cells(
     file_names: &HashMap<String, String>,
     can_edit: bool,
 ) -> Vec<CellCtx> {
+    // Bảng E2EE (V2-1): data chỉ chứa {enc, iv} — mọi ô hiển thị nhãn cố định,
+    // không nhả ciphertext thô ra grid; ô không gắn đường sửa plaintext vì
+    // server chỉ nhận ciphertext từ client đã mã hoá.
+    if schema.table.e2ee_base {
+        return fields
+            .iter()
+            .map(|c| CellCtx {
+                key: c.key.clone(),
+                text: Some("••••••".into()),
+                editable: false,
+            })
+            .collect();
+    }
     fields
         .iter()
         .map(|c| {
@@ -1448,8 +1461,12 @@ async fn build_view_ctx(
 /// Điều hướng từ bảng sang view đầu tiên (bảng mới luôn có sẵn view lưới).
 pub async fn table_redirect(
     State(state): State<AppState>,
+    current: CurrentUser,
     Path(table_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
+    if !table_base_gate(&state, &current, table_id).await? {
+        return Ok(not_found_page());
+    }
     let mut all = views::list_views(&state.pool, table_id).await?;
     if all.is_empty() {
         views::create_default_grid_view(&state.pool, table_id).await?;
@@ -1469,15 +1486,19 @@ async fn view_base_gate(
     current: &CurrentUser,
     view: &views::ViewRow,
 ) -> Result<bool, AppError> {
-    let base_id: Option<uuid::Uuid> =
-        sqlx::query_scalar("select t.base_id from db_tables t where t.id = $1")
-            .bind(view.table_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some(base_id) = base_id else {
-        return Ok(false);
-    };
-    Ok(authz::can_access_base(&state.pool, current, base_id).await?)
+    table_base_gate(state, current, view.table_id).await
+}
+
+/// Chặn người không thuộc base của bảng (404 như không tồn tại). Dùng chung
+/// cho mọi handler nhận table_id / record_id trực tiếp từ URL — trước đây
+/// chỉ 3 handler đi qua view_base_gate, phần còn lại chỉ check permission
+/// toàn cục (IDOR xuyên base, audit 1.1a).
+async fn table_base_gate(
+    state: &AppState,
+    current: &CurrentUser,
+    table_id: Uuid,
+) -> Result<bool, AppError> {
+    Ok(authz::can_access_table(&state.pool, current, table_id).await?)
 }
 
 pub async fn view_page(
@@ -1566,6 +1587,9 @@ pub async fn cell_edit_get(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -1629,6 +1653,9 @@ pub async fn cell_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -1994,6 +2021,9 @@ pub async fn record_panel_get(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -2051,6 +2081,9 @@ pub async fn record_panel_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -2243,6 +2276,9 @@ pub async fn record_new_get(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -2280,6 +2316,9 @@ pub async fn record_new_save(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -2383,6 +2422,9 @@ pub async fn move_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let cfg = ViewConfig::parse(&view.config).unwrap_or_default();
     let Some(group_key) = cfg.group_field else {
         return Ok(not_found_page());
@@ -2449,6 +2491,9 @@ pub async fn trash_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     // Thất bại (bản ghi không còn, bảng không tồn tại) thì không audit, không phát realtime.
     match records_extra::trash_record_by_id(
         &state.pool,
@@ -2496,6 +2541,9 @@ pub async fn bulk_trash_submit(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let form = parse_multi_form(&raw);
     let ids: Vec<Uuid> = form
         .get("ids")
@@ -2539,6 +2587,9 @@ pub async fn restore_record(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     match records_extra::restore_record_by_id(
         &state.pool,
         Some(current.user.id),
@@ -2583,6 +2634,11 @@ pub async fn record_comment_submit(
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found_page());
     };
+    // Bình luận của bản ghi cũng là dữ liệu base: người ngoài base không
+    // được đọc / viết bình luận về bản ghi private (audit 1.1a).
+    if !table_base_gate(&state, &current, table_id).await? {
+        return Ok(not_found_page());
+    }
     match data::get_record(&state.pool, &schema, record_id).await? {
         Some(_) => {}
         None => return Ok(not_found_page()),
@@ -2657,6 +2713,9 @@ pub async fn form_submit(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };
@@ -2736,6 +2795,9 @@ pub async fn create_view_submit(
     Path(table_id): Path<Uuid>,
     axum::Form(form): axum::Form<CreateViewForm>,
 ) -> Result<Response, AppError> {
+    if !table_base_gate(&state, &current.current, table_id).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, table_id).await? else {
         return Ok(not_found_page());
     };
@@ -2804,6 +2866,9 @@ pub async fn rename_view_submit(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let is_admin = current.can(authz::BASE_ADMIN);
     if let Err(reason) = views::check_modifiable(&view, is_admin) {
         return deny_view_locked(&state, &current, &view, &reason).await;
@@ -2842,6 +2907,9 @@ pub async fn delete_view_submit(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let is_admin = current.can(authz::BASE_ADMIN);
     if let Err(reason) = views::check_modifiable(&view, is_admin) {
         return deny_view_locked(&state, &current, &view, &reason).await;
@@ -2909,6 +2977,9 @@ pub async fn share_view_submit(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current.current, &view).await? {
+        return Ok(not_found_page());
+    }
     let is_admin = current.current.can(authz::BASE_ADMIN);
     if let Err(reason) = views::check_modifiable(&view, is_admin) {
         return deny_view_locked(&state, &current.current, &view, &reason).await;
@@ -3901,19 +3972,32 @@ pub async fn presence_edit(
     Path(view_id): Path<Uuid>,
     axum::Form(form): axum::Form<PresenceForm>,
 ) -> Response {
-    let record = form.record.as_deref().and_then(|s| {
+    // Presence chỉ là tín hiệu hiển thị nhưng vẫn gắn view private — người
+    // ngoài base không được đánh dấu mình đang sửa bản ghi của base đó.
+    let Ok(Some(view)) = views::load_view(&state.pool, view_id).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if view_base_gate(&state, &current, &view)
+        .await
+        .unwrap_or(false)
+    {
+        if let Some(conn) = form.conn {
+            state
+                .hub
+                .set_editing(view_id, conn, current.user.id, record_of(&form));
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+fn record_of(form: &PresenceForm) -> Option<Uuid> {
+    form.record.as_deref().and_then(|s| {
         if s.is_empty() {
             None
         } else {
             Uuid::parse_str(s).ok()
         }
-    });
-    if let Some(conn) = form.conn {
-        state
-            .hub
-            .set_editing(view_id, conn, current.user.id, record);
-    }
-    StatusCode::NO_CONTENT.into_response()
+    })
 }
 
 #[derive(Deserialize)]
@@ -3934,6 +4018,9 @@ pub async fn row_fragment(
     let Some(view) = views::load_view(&state.pool, view_id).await? else {
         return Ok(not_found_page());
     };
+    if !view_base_gate(&state, &current, &view).await? {
+        return Ok(not_found_page());
+    }
     let Some(schema) = state.meta.schema(&state.pool, view.table_id).await? else {
         return Ok(not_found_page());
     };

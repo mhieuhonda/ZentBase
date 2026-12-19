@@ -27,6 +27,7 @@ pub async fn search_page(
         &state.meta,
         current.user.id,
         current.can(authz::FILE_MANAGE),
+        current.can(authz::BASE_ADMIN),
         &query,
     )
     .await?;

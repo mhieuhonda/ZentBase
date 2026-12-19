@@ -26,16 +26,15 @@
         });
     }
     function idbDel(key) {
-        return new Promise(function (res) {
-            var rq = indexedDB.open(IDB_NAME, 1);
-            rq.onsuccess = function () {
-                var tx = rq.result.transaction(IDB_STORE, "readwrite");
-                var rq2 = tx.objectStore(IDB_STORE).delete(key);
+        return idb().then(function (db) {
+            return new Promise(function (res) {
+                var tx = db.transaction(STORE, "readwrite");
+                var rq2 = tx.objectStore(STORE).delete(key);
                 rq2.onsuccess = function () { res(); };
                 rq2.onerror = function () { res(); };
-            };
-            rq.onerror = function () { res(); };
-        });
+                tx.onabort = function () { res(); };
+            });
+        }).catch(function () {});
     }
     function idbSet(key, val) {
         return idb().then(function (db) {

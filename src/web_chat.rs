@@ -175,9 +175,16 @@ async fn room_access(
     };
     let mut member = chat::is_member(&state.pool, room_id, current.user.id).await?;
     if room.kind == "channel" && !member {
-        // Kênh base nhìn thấy như chính base nó gắn vào: người dùng phải có
-        // quyền dùng ứng dụng (app.use) — không mở với mọi tài khoản bất kỳ.
-        if !current.can(crate::authz::APP_USE) {
+        // Kênh base nhìn thấy như chính base nó gắn vào: người dùng phải thuộc
+        // base đó (chủ / admin / được gắn vai) — app.use là quyền tối thiểu
+        // mọi role đều có nên không đủ (audit 1.1e).
+        let base_ok = match room.base_id {
+            Some(base) => crate::authz::can_access_base(&state.pool, current, base)
+                .await
+                .unwrap_or(false),
+            None => true,
+        };
+        if !base_ok {
             return Ok(None);
         }
         chat::ensure_channel_member(&state.pool, &room, current.user.id).await?;
@@ -923,6 +930,18 @@ pub async fn create_room_submit(
                 ))
                 .into_response());
             };
+            // Ai cũng gắn được kênh vào base người khác rồi thành manager
+            // (audit 1.1e): chỉ người thuộc base mới tạo kênh cho base đó.
+            match crate::authz::can_access_base(&state.pool, &current, base_id).await {
+                Ok(true) => {}
+                _ => {
+                    return Ok(Redirect::to(&format!(
+                        "{back}?err={}",
+                        url_encode("bạn không có quyền với base này")
+                    ))
+                    .into_response());
+                }
+            }
             chat::create_channel(&state.pool, current.user.id, &name, base_id).await
         }
         _ => Err(AppError(anyhow::anyhow!("loại phòng không hợp lệ"))),

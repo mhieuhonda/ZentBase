@@ -91,6 +91,7 @@ pub async fn global_search(
     meta: &MetaCache,
     user_id: Uuid,
     can_manage_files: bool,
+    is_base_admin: bool,
     q: &str,
 ) -> Result<SearchResults, AppError> {
     let query = q.trim();
@@ -101,7 +102,7 @@ pub async fn global_search(
         search_files(pool, user_id, can_manage_files, query),
         search_notes(pool, user_id, query),
         search_events(pool, user_id, query),
-        search_records(pool, meta, query),
+        search_records(pool, meta, user_id, is_base_admin, query),
     );
     Ok(SearchResults {
         records: records?,
@@ -239,9 +240,14 @@ async fn search_events(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Sear
 
 /// Bản ghi: quét từng bảng dữ liệu theo nhãn của trường chính (như tìm nhanh
 /// trong grid), qua schema đã có cache của G10 để không đọc lại metadata.
+/// Chỉ quét bảng thuộc base người tìm có quyền (chủ / admin / được gắn vai) —
+/// module header tuyên bố "kết quả người dùng không có quyền xem không bao giờ
+/// rời khỏi DB", nhánh records giờ áp đúng cam kết đó (audit 1.1d).
 async fn search_records(
     pool: &PgPool,
     meta: &MetaCache,
+    user_id: Uuid,
+    is_admin: bool,
     q: &str,
 ) -> Result<Vec<SearchHit>, AppError> {
     #[derive(sqlx::FromRow)]
@@ -254,10 +260,16 @@ async fn search_records(
         "select t.id, t.name, b.name as base_name
          from db_tables t
          join bases b on b.id = t.base_id
+         where b.owner_id = $2
+            or exists (select 1 from user_roles ur
+                       where ur.user_id = $2 and ur.base_id = b.id)
+            or $3
          order by t.created_at
          limit $1",
     )
     .bind(TABLE_SCAN_LIMIT)
+    .bind(user_id)
+    .bind(is_admin)
     .fetch_all(pool)
     .await?;
     let mut hits: Vec<SearchHit> = vec![];
@@ -352,6 +364,7 @@ pub async fn search_api(
         &state.meta,
         current.user.id,
         current.can(authz::FILE_MANAGE),
+        current.can(authz::BASE_ADMIN),
         &query,
     )
     .await?;

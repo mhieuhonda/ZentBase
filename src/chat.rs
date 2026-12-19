@@ -73,9 +73,10 @@ pub struct RoomRow {
     /// Kênh gắn base — dùng cho link về base trong trang phòng.
     pub base_id: Option<Uuid>,
     pub e2ee_space: Option<Uuid>,
-    /// Cột map đủ cho mọi truy vấn select * của phòng; giữ lại để tái dùng.
+    /// Người tạo phòng — NULL khi người tạo đã rời hệ thống (migration 0022
+    /// đặt on delete set null); phòng vẫn sống và manager khác điều hành.
     #[allow(dead_code)]
-    pub created_by: Uuid,
+    pub created_by: Option<Uuid>,
     #[allow(dead_code)]
     pub last_message_at: DateTime<Utc>,
 }
@@ -964,7 +965,21 @@ pub async fn total_unread(pool: &PgPool, user: Uuid) -> Result<i64, AppError> {
          where m.deleted_at is null
            and m.author_id <> $1
            and m.created_at > coalesce(mm.last_read_at, timestamp '2000-01-01')
-           and (mm.user_id is not null or (r.kind = 'channel' and r.base_id is not null))",
+           and (mm.user_id is not null or (
+               r.kind = 'channel' and r.base_id is not null and exists (
+                   select 1 from bases b
+                   where b.id = r.base_id and (
+                       b.owner_id = $1
+                       or exists (select 1 from user_roles ur
+                                  where ur.user_id = $1 and ur.base_id = b.id)
+                       or exists (select 1 from role_permissions rp
+                                  join user_roles ur2 on ur2.role_id = rp.role_id
+                                  join permissions p on p.id = rp.permission_id
+                                  where ur2.user_id = $1 and ur2.base_id is null
+                                    and p.key = 'base.admin')
+                   )
+               )
+           ))",
     )
     .bind(user)
     .fetch_one(pool)
