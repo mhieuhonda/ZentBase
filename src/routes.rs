@@ -1736,11 +1736,16 @@ async fn invite_submit(
     if let Err(msg) = auth::valid_email(&email) {
         return redisplay(msg.to_owned()).await;
     }
-    let Some(role_id) = role_id_by_key(&state.pool, &form.role).await? else {
+    // Vai mời phải là vai hệ thống: vai nội bộ như plugin:* không được trao
+    // qua lời mời — người nhận sẽ thừa hưởng nguyên bộ quyền của vai đó.
+    if !authz::is_system_role(form.role.trim()) {
+        return redisplay(i18n::tr("Vai không hợp lệ.")).await;
+    }
+    let Some(role_id) = role_id_by_key(&state.pool, form.role.trim()).await? else {
         return redisplay(i18n::tr("Vai không hợp lệ.")).await;
     };
     // Chỉ owner được tạo lời mời với vai owner — chặn ở cả handler, không chỉ ở UI.
-    if form.role == ROLE_OWNER && actor_role != ROLE_OWNER {
+    if form.role.trim() == ROLE_OWNER && actor_role != ROLE_OWNER {
         let res = authz::deny(
             &state.pool,
             Some(current.current.user.id),
@@ -1803,11 +1808,20 @@ async fn role_submit(
     let Some(target) = fetch_member(&state.pool, target_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    // Chỉ vai hệ thống được gán bằng đổi vai; vai plugin:* là của tài khoản
+    // dịch vụ và không thể gán tay cho người dùng.
+    if !authz::is_system_role(form.role.trim()) {
+        return Ok(Redirect::to("/app/admin/members").into_response());
+    }
     let Some(new_role_id) = role_id_by_key(&state.pool, form.role.trim()).await? else {
         return Ok(Redirect::to("/app/admin/members").into_response());
     };
-
-    if let Err(reason) = authz::can_set_role(&actor_role, &target.role_key, form.role.trim()) {
+    // Không ai tự đổi vai của chính mình (kể cả admin đưa mình lên owner):
+    // nếu không có người khác duyệt, bất biến "một owner duy nhất" vỡ ngay.
+    let same_user = target_id == current.current.user.id;
+    if let Err(reason) =
+        authz::can_set_role(&actor_role, &target.role_key, form.role.trim(), same_user)
+    {
         return Ok(authz::deny(
             &state.pool,
             Some(current.current.user.id),
@@ -1870,6 +1884,19 @@ async fn deactivate_submit(
     let Some(target) = fetch_member(&state.pool, target_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };
+    // Tự khoá tài khoản của chính mình phải đi qua trang tài khoản / admin
+    // khác — tránh admin tự tắt mình rồi mất chìa khoá quản trị cuối cùng.
+    if target_id == current.current.user.id {
+        return Ok(authz::deny(
+            &state.pool,
+            Some(current.current.user.id),
+            MEMBER_MANAGE,
+            "/app/admin/members/deactivate",
+            &DenyReason::SelfRoleChange,
+            ip.as_deref(),
+        )
+        .await);
+    }
     if let Err(reason) = authz::can_deactivate(&actor_role, &target.role_key) {
         return Ok(authz::deny(
             &state.pool,
@@ -2198,8 +2225,21 @@ async fn invite_register_submit(
     }
 
     let hash = auth::hash_password(&form.password)?;
-    // Một transaction: tạo tài khoản, gắn vai và đánh dấu lời mời đã dùng.
+    // Một transaction: chốt lời mời TRƯỚC khi tạo tài khoản — hai request
+    // cùng dùng một link thì request thua bị rollback cả user lẫn role,
+    // không còn "tài khoản mồ côi" có đủ quyền nhưng không liên kết mời.
     let mut tx = state.pool.begin().await?;
+    let marked = sqlx::query(
+        "update invite_tokens set used_at = now() where id = $1 and used_at is null returning id",
+    )
+    .bind(row.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if marked.is_none() {
+        // Lời mời vừa bị dùng bởi một request khác — rollback toàn bộ.
+        let _ = tx.rollback().await;
+        return Ok(invite_invalid(StatusCode::GONE));
+    }
     let user_id: Uuid = sqlx::query_scalar(
         "insert into users (username, email, password_hash, is_bootstrap_admin)
          values ($1, $2, $3, false) returning id",
@@ -2214,19 +2254,12 @@ async fn invite_register_submit(
         .bind(row.role_id)
         .execute(&mut *tx)
         .await?;
-    let marked = sqlx::query(
-        "update invite_tokens set used_at = now(), used_by = $2 where id = $1 and used_at is null",
-    )
-    .bind(row.id)
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    sqlx::query("update invite_tokens set used_by = $2 where id = $1 and used_by is null")
+        .bind(row.id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
-    if marked == 0 {
-        // Lời mời vừa bị dùng bởi một request khác — không tạo phiên cho tài khoản mới.
-        return Ok(invite_invalid(StatusCode::GONE));
-    }
 
     let agent = headers
         .get("user-agent")
@@ -2288,7 +2321,8 @@ async fn invite_accept_submit(
         .await);
     }
     // Owner giữ nguyên vai: một lời mời không thể giật vai chủ sở hữu.
-    if let Err(reason) = authz::can_set_role(&actor_role, &actor_role, &row.role_key) {
+    // same_user=false: vai do người tạo lời mời trao, không phải tự đổi vai.
+    if let Err(reason) = authz::can_set_role(&actor_role, &actor_role, &row.role_key, false) {
         return Ok(authz::deny(
             &state.pool,
             Some(current.user.id),

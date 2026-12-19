@@ -165,6 +165,29 @@ pub async fn can_access_base(
     Ok(granted.is_some())
 }
 
+/// Tra base của một bảng dữ liệu; None = bảng không tồn tại.
+pub async fn base_of_table(pool: &PgPool, table_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+    let base: Option<Uuid> = sqlx::query_scalar("select base_id from db_tables where id = $1")
+        .bind(table_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(base)
+}
+
+/// Người dùng được đọc/ghi dữ liệu của bảng này không? (chủ base, admin
+/// hệ thống, hoặc được gắn vai ở base của bảng). Dùng chung cho mọi
+/// handler nhận `table_id` trực tiếp từ URL.
+pub async fn can_access_table(
+    pool: &PgPool,
+    current: &CurrentUser,
+    table_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    match base_of_table(pool, table_id).await? {
+        Some(base) => can_access_base(pool, current, base).await,
+        None => Ok(false),
+    }
+}
+
 /// Bộ quyền toàn cục của một người dùng (hợp của mọi vai gắn ở mức hệ thống).
 pub async fn load_permissions(pool: &PgPool, user_id: Uuid) -> anyhow::Result<HashSet<String>> {
     let rows: Vec<String> = sqlx::query_scalar(
@@ -277,6 +300,8 @@ pub enum DenyReason {
     OwnerImmutable,
     /// Chỉ owner mới được trao vai owner cho người khác.
     OwnerGrantRequired,
+    /// Không ai — kể cả chính admin — tự đổi vai của chính mình.
+    SelfRoleChange,
     /// Dạng xem bị khóa cấu hình: chỉ admin (base.admin) được sửa.
     ViewLocked,
 }
@@ -286,6 +311,7 @@ impl DenyReason {
         match self {
             DenyReason::OwnerImmutable => "owner_immutable",
             DenyReason::OwnerGrantRequired => "owner_grant_required",
+            DenyReason::SelfRoleChange => "self_role_change",
             DenyReason::ViewLocked => "view_locked",
         }
     }
@@ -293,7 +319,17 @@ impl DenyReason {
 
 /// Cho phép đổi vai của `target` thành `new_role` không, xét theo vai của người thực hiện.
 /// Vai owner là "bất biến": không ai đổi vai hay giật quyền chủ sở hữu được.
-pub fn can_set_role(actor_role: &str, target_role: &str, new_role: &str) -> Result<(), DenyReason> {
+/// Người thực hiện cũng không được tự đổi vai của chính mình (kể cả admin
+/// đưa mình lên owner) — mọi thay đổi vai phải qua một người khác duyệt.
+pub fn can_set_role(
+    actor_role: &str,
+    target_role: &str,
+    new_role: &str,
+    same_user: bool,
+) -> Result<(), DenyReason> {
+    if same_user {
+        return Err(DenyReason::SelfRoleChange);
+    }
     if target_role == ROLE_OWNER {
         return Err(DenyReason::OwnerImmutable);
     }
@@ -301,6 +337,13 @@ pub fn can_set_role(actor_role: &str, target_role: &str, new_role: &str) -> Resu
         return Err(DenyReason::OwnerGrantRequired);
     }
     Ok(())
+}
+
+/// Vai hệ thống hợp lệ khi mời / đổi vai: chỉ 4 vai trong `SYSTEM_ROLES`,
+/// không tính các vai nội bộ như `plugin:*` (G19) — gán trực tiếp vai
+/// plugin cho người dùng qua invite / đổi vai là đường leo thang quyền.
+pub fn is_system_role(key: &str) -> bool {
+    SYSTEM_ROLES.contains(&key)
 }
 
 /// Cho phép vô hiệu hoá tài khoản `target` không? Vai của người thực hiện không
@@ -631,7 +674,7 @@ mod tests {
         // Không ai — kể cả owner — được đổi vai hoặc vô hiệu hoá owner.
         for actor in [ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER] {
             assert_eq!(
-                can_set_role(actor, ROLE_OWNER, ROLE_ADMIN),
+                can_set_role(actor, ROLE_OWNER, ROLE_ADMIN, false),
                 Err(DenyReason::OwnerImmutable)
             );
             assert_eq!(
@@ -642,14 +685,30 @@ mod tests {
     }
 
     #[test]
+    fn nobody_can_change_their_own_role() {
+        // Admin tự nâng mình lên owner phải bị chặn — chỉ được đổi vai
+        // người khác, và owner chỉ trao được bởi một owner khác.
+        for actor in [ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER] {
+            assert_eq!(
+                can_set_role(actor, actor, ROLE_OWNER, true),
+                Err(DenyReason::SelfRoleChange)
+            );
+            assert_eq!(
+                can_set_role(actor, actor, ROLE_VIEWER, true),
+                Err(DenyReason::SelfRoleChange)
+            );
+        }
+    }
+
+    #[test]
     fn only_owner_grants_owner_role() {
-        assert!(can_set_role(ROLE_OWNER, ROLE_MEMBER, ROLE_OWNER).is_ok());
+        assert!(can_set_role(ROLE_OWNER, ROLE_MEMBER, ROLE_OWNER, false).is_ok());
         assert_eq!(
-            can_set_role(ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER),
+            can_set_role(ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, false),
             Err(DenyReason::OwnerGrantRequired)
         );
         assert_eq!(
-            can_set_role(ROLE_MEMBER, ROLE_MEMBER, ROLE_OWNER),
+            can_set_role(ROLE_MEMBER, ROLE_MEMBER, ROLE_OWNER, false),
             Err(DenyReason::OwnerGrantRequired)
         );
     }
@@ -657,8 +716,8 @@ mod tests {
     #[test]
     fn admin_manages_everything_below_owner() {
         // Quản trị viên đổi vai / vô hiệu hoá member và viewer thoải mái.
-        assert!(can_set_role(ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER).is_ok());
-        assert!(can_set_role(ROLE_ADMIN, ROLE_VIEWER, ROLE_ADMIN).is_ok());
+        assert!(can_set_role(ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER, false).is_ok());
+        assert!(can_set_role(ROLE_ADMIN, ROLE_VIEWER, ROLE_ADMIN, false).is_ok());
         assert!(can_deactivate(ROLE_ADMIN, ROLE_MEMBER).is_ok());
         // Member thường không có member.manage nhưng nếu lỡ có key này
         // thì vẫn không được phép đụng vào tầng owner.
@@ -667,9 +726,24 @@ mod tests {
 
     #[test]
     fn deny_reasons_have_audit_details() {
-        for reason in [DenyReason::OwnerImmutable, DenyReason::OwnerGrantRequired] {
+        for reason in [
+            DenyReason::OwnerImmutable,
+            DenyReason::OwnerGrantRequired,
+            DenyReason::SelfRoleChange,
+        ] {
             assert!(!reason.detail().is_empty());
         }
+    }
+
+    #[test]
+    fn only_system_roles_are_assignable() {
+        // Vai plugin:* không thể gán qua invite / đổi vai người dùng.
+        assert!(is_system_role("owner"));
+        assert!(is_system_role("admin"));
+        assert!(is_system_role("member"));
+        assert!(is_system_role("viewer"));
+        assert!(!is_system_role("plugin:do-vs"));
+        assert!(!is_system_role(""));
     }
 
     #[test]
