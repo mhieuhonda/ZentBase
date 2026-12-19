@@ -21,6 +21,34 @@
 
 {% if total > 0 %}
 <section class="card pad">
+    <h2>{{ "Base"|tr }}</h2>
+    {% if bases.is_empty() %}<p class="muted">{{ "Không có base nào khớp."|tr }}</p>{% endif %}
+    <ul class="search-hits">
+        {% for h in bases %}
+        <li>
+            <a class="hit-title" href="{{ h.href }}">{{ h.title }}</a>
+            <span class="hit-context">{{ h.context }}</span>
+            <span class="badge">{{ h.updated_at.format("%d/%m/%Y") }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="card pad">
+    <h2>{{ "Bảng"|tr }}</h2>
+    {% if tables.is_empty() %}<p class="muted">{{ "Không có bảng nào khớp."|tr }}</p>{% endif %}
+    <ul class="search-hits">
+        {% for h in tables %}
+        <li>
+            <a class="hit-title" href="{{ h.href }}">{{ h.title }}</a>
+            <span class="hit-context">{{ h.context }}</span>
+            <span class="badge">{{ h.updated_at.format("%d/%m/%Y") }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="card pad">
     <h2>{{ "Bản ghi"|tr }}</h2>
     {% if records.is_empty() %}<p class="muted">{{ "Không có bản ghi nào khớp."|tr }}</p>{% endif %}
     <ul class="search-hits">

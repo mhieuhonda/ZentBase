@@ -35,6 +35,8 @@ pub async fn search_page(
         user: user_view(&current),
         query,
         total: results.total(),
+        bases: results.bases,
+        tables: results.tables,
         records: results.records,
         files: results.files,
         notes: results.notes,

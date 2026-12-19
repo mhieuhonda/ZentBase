@@ -599,6 +599,9 @@ pub struct ViewPageQuery {
     /// V2-65: nhãn nhóm của dòng cuối trang trước — để "Tải thêm" không lặp
     /// group header giữa chừng nhóm.
     pub gh: Option<String>,
+    /// Deep-link mở panel bản ghi: /app/views/{id}?record_id=... chuyển hướng
+    /// tới trang panel đầy đủ.
+    pub record_id: Option<String>,
 }
 
 fn parse_cursor(q: &ViewPageQuery) -> Option<(Vec<Value>, Uuid)> {
@@ -1740,6 +1743,16 @@ pub async fn view_page(
     };
     if !view_base_gate(&state, &current, &view).await? {
         return Ok(not_found_page());
+    }
+    // Deep-link mở bản ghi: ?record_id=... dẫn tới trang panel đầy đủ thay vì
+    // lặng lẽ bỏ qua (trước đây link chia sẻ kiểu này chỉ hiện grid thường).
+    if let Some(rid) = q.record_id.as_deref() {
+        if let Ok(record_id) = Uuid::parse_str(rid.trim()) {
+            return Ok(axum::response::Redirect::to(&format!(
+                "/app/views/{view_id}/records/{record_id}/panel"
+            ))
+            .into_response());
+        }
     }
     let ctx = build_view_ctx(&state, Some(&current), &view, &q, None, String::new()).await?;
     Ok(HtmlTemplate(ViewPageTemplate {

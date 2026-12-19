@@ -1325,6 +1325,8 @@ pub struct SearchPageTemplate {
     /// Từ khoá đã tra (đã trim); rỗng khi mới mở trang.
     pub query: String,
     pub total: usize,
+    pub bases: Vec<crate::search::SearchHit>,
+    pub tables: Vec<crate::search::SearchHit>,
     pub records: Vec<crate::search::SearchHit>,
     pub files: Vec<crate::search::SearchHit>,
     pub notes: Vec<crate::search::SearchHit>,

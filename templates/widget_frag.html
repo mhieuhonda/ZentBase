@@ -1,6 +1,6 @@
 {% for w in widgets %}
 <section class="card pad zb-widget" data-widget="{{ w.id }}" draggable="true"
-         style="grid-column: span {{ w.span }}">
+         style="grid-column: span {% if w.span < 1 %}1{% else if w.span > 2 %}2{% else %}{{ w.span }}{% endif %}">
     <div class="zb-widget-head">
         <h3>{{ w.title }}</h3>
         {% if can_edit %}

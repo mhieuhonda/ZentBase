@@ -105,9 +105,11 @@ pub fn is_doc_file(f: &FileRow) -> bool {
     let lower = f.name.to_ascii_lowercase();
     let md =
         lower.ends_with(".md") || lower.ends_with(".markdown") || f.content_type == "text/markdown";
+    // Tệp chữ thuần (.txt) cũng soạn được: nội dung UTF-8 lossy + xem trước.
+    let txt = lower.ends_with(".txt") || f.content_type == "text/plain";
     let e2ee_text = f.e2ee_space.is_some()
         && (f.content_type.starts_with("text/") || f.content_type == "application/json");
-    md || e2ee_text
+    md || txt || e2ee_text
 }
 
 // ---------- replica server của tệp thường ----------

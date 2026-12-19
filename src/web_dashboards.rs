@@ -249,6 +249,12 @@ fn parse_multi_form(raw: &axum::body::Bytes) -> std::collections::HashMap<String
 
 // ---------- trang ----------
 
+/// GET trên các endpoint hành động (widgets/layout/reports) mở lại trang
+/// dashboard chứa chúng thay vì chết 405 khi dán URL trực tiếp.
+pub async fn dashboard_redirect(Path(dashboard_id): Path<Uuid>) -> Response {
+    Redirect::to(&format!("/app/dashboards/{dashboard_id}")).into_response()
+}
+
 pub async fn dashboard_page(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -720,7 +726,8 @@ pub async fn widget_save_submit(
         "top": form.top.unwrap_or(10).clamp(dashboards::TOP_N_RANGE.0, dashboards::TOP_N_RANGE.1),
         "filters": filters,
     });
-    let span = form.span.unwrap_or(2).clamp(1, 4);
+    // Lưới dashboard 2 cột: span ngoài 1..2 làm layout sinh cột ảo, xếp chồng loạn.
+    let span = form.span.unwrap_or(2).clamp(1, 2);
     let id =
         dashboards::save_widget(&state.pool, dashboard_id, form.id, &form.kind, &cfg, span).await?;
     audit(

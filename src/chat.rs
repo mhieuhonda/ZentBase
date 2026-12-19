@@ -13,7 +13,7 @@
 //! phòng người dùng là thành viên, hoặc kênh công khai của base.
 
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 use crate::comments::mention_candidates;
@@ -995,14 +995,15 @@ pub async fn search_messages(pool: &PgPool, user: Uuid, q: &str) -> Result<Vec<C
     if q.chars().count() < 2 {
         return Ok(vec![]);
     }
-    let rows: Vec<SearchRow> = sqlx::query_as(
+    let rows: Vec<SearchRow> = sqlx::query_as(AssertSqlSafe(format!(
         "select m.id, m.room_id, m.body, r.kind, r.name, r.e2ee_space, m.created_at
              from chat_messages m
              join chat_rooms r on r.id = m.room_id
              where m.deleted_at is null
                and m.body_enc is null
                and m.body <> ''
-               and m.body_tsv @@ websearch_to_tsquery('simple', $2)
+               and (m.body_tsv @@ websearch_to_tsquery('simple', $2)
+                    or {folded_body} like {folded_q})
                and (
                    exists (select 1 from chat_room_members mm
                            where mm.room_id = r.id and mm.user_id = $1)
@@ -1010,10 +1011,13 @@ pub async fn search_messages(pool: &PgPool, user: Uuid, q: &str) -> Result<Vec<C
                )
              order by m.created_at desc
              limit $3",
-    )
+        folded_body = crate::search::fold_sql("m.body"),
+        folded_q = crate::search::fold_sql("$4"),
+    )))
     .bind(user)
     .bind(q)
     .bind(SEARCH_LIMIT)
+    .bind(crate::search::like_pattern(q))
     .fetch_all(pool)
     .await?;
     if rows.is_empty() {

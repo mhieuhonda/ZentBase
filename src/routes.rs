@@ -97,8 +97,12 @@ pub fn router(state: AppState) -> Router {
         .route("/app/account/password", post(change_password))
         // G12 — chọn ngôn ngữ giao diện của riêng người dùng.
         .route("/app/account/language", post(set_language))
-        // G8 — quản lý API token cá nhân trên trang tài khoản.
-        .route("/app/account/tokens", post(api_tokens::token_create_submit))
+        // G8 — quản lý API token cá nhân trên trang tài khoản. GET mở lại
+        // trang tài khoản (token nằm ở đó) thay vì chết 405 khi dán URL trực tiếp.
+        .route(
+            "/app/account/tokens",
+            get(account).post(api_tokens::token_create_submit),
+        )
         // G11 — thu hồi từng thiết bị từ danh sách phiên.
         .route(
             "/app/account/sessions/{id}/revoke",
@@ -147,7 +151,11 @@ pub fn router(state: AppState) -> Router {
         .route("/app/approvals/badge", get(approvals::badge))
         // G18 — chia sẻ liên máy chủ: khai báo peer, share đi / nhận.
         .route("/app/federation", get(federation::page))
-        .route("/app/federation/peers", post(federation::peer_add_submit))
+        // GET trên peer/inbound mở lại trang federation (danh sách nằm ở đó).
+        .route(
+            "/app/federation/peers",
+            get(federation::page).post(federation::peer_add_submit),
+        )
         .route(
             "/app/federation/peers/{id}/remove",
             post(federation::peer_remove_submit),
@@ -166,7 +174,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/app/federation/inbound",
-            post(federation::inbound_accept_submit),
+            get(federation::page).post(federation::inbound_accept_submit),
         )
         .route(
             "/app/federation/inbound/{id}/remove",
@@ -201,9 +209,10 @@ pub fn router(state: AppState) -> Router {
             get(web_data::bases_page).post(web_data::create_base_submit),
         )
         .route("/app/bases/{base_id}", get(web_data::base_detail_page))
+        // GET mở lại trang base (danh sách bảng nằm ở đó) thay vì 405.
         .route(
             "/app/bases/{base_id}/tables",
-            post(web_data::create_table_submit),
+            get(web_data::base_detail_page).post(web_data::create_table_submit),
         )
         // G4 — dạng xem dữ liệu: bảng chuyển hướng sang view đầu tiên.
         .route("/app/tables/{table_id}", get(web_views::table_redirect))
@@ -327,7 +336,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/app/dashboards/{dashboard_id}/widgets",
-            post(web_dashboards::widget_save_submit),
+            get(web_dashboards::dashboard_redirect).post(web_dashboards::widget_save_submit),
         )
         .route(
             "/app/dashboards/{dashboard_id}/widgets/{widget_id}",
@@ -343,7 +352,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/app/dashboards/{dashboard_id}/layout",
-            post(web_dashboards::layout_save_submit),
+            get(web_dashboards::dashboard_redirect).post(web_dashboards::layout_save_submit),
         )
         .route(
             "/app/dashboards/{dashboard_id}/export/{format}",
@@ -351,7 +360,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/app/dashboards/{dashboard_id}/reports",
-            post(web_dashboards::report_create_submit),
+            get(web_dashboards::dashboard_redirect).post(web_dashboards::report_create_submit),
         )
         .route(
             "/app/dashboards/{dashboard_id}/reports/{report_id}/delete",
@@ -409,9 +418,11 @@ pub fn router(state: AppState) -> Router {
         )
         // G5 — trang web kho tệp + link chia sẻ công khai.
         .route("/app/files", get(web_files::files_page))
+        // GET mở lại kho tệp (form tải lên nằm ở đó) thay vì 405.
         .route(
             "/app/files/upload",
-            post(web_files::upload_submit)
+            get(web_files::files_page)
+                .post(web_files::upload_submit)
                 // Trần khớp web_files::MAX: vướng 2MB mặc định của axum thì
                 // upload lớn luôn 413 dù code chấp nhận đến 256MB.
                 .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
@@ -558,7 +569,11 @@ pub fn router(state: AppState) -> Router {
             "/app/photos",
             get(web_apps::photos_page).post(web_apps::album_create_submit),
         )
-        .route("/app/photos/albums", post(web_apps::album_create_submit))
+        // GET mở lại trang ảnh (danh sách album nằm ở đó) thay vì 405.
+        .route(
+            "/app/photos/albums",
+            get(web_apps::photos_page).post(web_apps::album_create_submit),
+        )
         .route("/app/photos/albums/{id}", get(web_apps::album_detail_page))
         .route(
             "/app/photos/albums/{id}/rename",
@@ -1134,10 +1149,22 @@ async fn root(State(state): State<AppState>, headers: HeaderMap) -> Redirect {
     }
 }
 
-async fn login_page() -> impl IntoResponse {
-    HtmlTemplate(LoginTemplate {
-        error: String::new(),
-    })
+async fn login_page(
+    Query(q): Query<LoginErrQuery>,
+) -> impl IntoResponse {
+    // Link sâu kiểu /login?err=... phải hiện thông báo thay vì trang đăng nhập
+    // im lặng; POST sai mật khẩu thì vẫn render lỗi trực tiếp qua login_error().
+    let error = if q.err.as_deref().unwrap_or("").trim().is_empty() {
+        String::new()
+    } else {
+        "Đăng nhập không thành công — kiểm tra lại tên đăng nhập hoặc mật khẩu.".to_owned()
+    };
+    HtmlTemplate(LoginTemplate { error })
+}
+
+#[derive(Deserialize)]
+struct LoginErrQuery {
+    err: Option<String>,
 }
 
 #[derive(Deserialize)]

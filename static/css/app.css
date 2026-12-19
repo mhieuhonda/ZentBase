@@ -22,6 +22,7 @@
 /* G12: chủ đề tối — bật tạm qua data-theme="dark",
    hoặc theo hệ thống khi html chưa chọn gì (auto). */
 :root[data-theme="dark"] {
+        color-scheme: dark;
         --bg: #161614;
         --surface: #1e1e1b;
         --ink: #eceae4;
@@ -36,6 +37,7 @@
 
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
+        color-scheme: dark;
         --bg: #161614;
         --surface: #1e1e1b;
         --ink: #eceae4;
@@ -64,6 +66,50 @@ body {
     font-family: var(--font-sans);
     font-size: 16px;
     line-height: 1.55;
+}
+
+/* Liên kết và ô nhập "trần": không còn xanh/tím mặc định của trình duyệt.
+   Các component có class riêng (.btn-ghost, .topbar-nav a, .alt a…) ghi đè. */
+a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+input[type="text"],
+input[type="search"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+input[type="date"],
+input[type="url"],
+textarea {
+    font: inherit;
+    font-size: 0.95rem;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--ink);
+    max-width: 100%;
+}
+
+input[type="file"] {
+    font: inherit;
+    font-size: 0.9rem;
+    color: var(--ink);
+    max-width: 100%;
+}
+
+input[type="file"]::file-selector-button {
+    font: inherit;
+    font-size: 0.88rem;
+    padding: 0.35rem 0.7rem;
+    margin-right: 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
 }
 
 h1 {
@@ -177,9 +223,25 @@ img.brand-mini {
     padding: 0.5rem 0.9rem;
     border-radius: 9px;
     border: 1px solid transparent;
+    /* Nền phải khai báo tường minh: để lộ ButtonFace xám của trình duyệt khi
+       dùng trên <button>, đặc biệt lởm chởm ở theme tối. */
+    background: transparent;
     color: var(--accent);
+    font: inherit;
     font-weight: 550;
     text-decoration: none;
+    cursor: pointer;
+}
+
+/* Nút bấm nói chung theo design system, không còn mặt nạ xám mặc định. */
+button {
+    font: inherit;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 0.4rem 0.7rem;
+    cursor: pointer;
 }
 
 .btn-ghost:hover {
@@ -246,8 +308,9 @@ img.brand-mini {
 
 .form input:focus {
     border-color: var(--accent);
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    /* Một vòng focus duy nhất: viền accent + halo mềm, không chồng outline UA. */
+    outline: none;
+    box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .form textarea {
@@ -756,7 +819,13 @@ img.brand-mini {
 
 .grid-table td {
     max-width: 22rem;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+}
+
+/* Cột dữ liệu không bị bóp thành dọc từng ký tự khi bảng nhiều cột;
+   cột checkbox (.cell-bulk) và cột hành động (.cell-actions) giữ độ rộng tự nhiên. */
+.grid-table td.cell {
+    min-width: 9rem;
 }
 
 .grid-table.row-compact td {
@@ -2458,3 +2527,68 @@ tr.being-edited > td.cell {
 .cell-bulk { width: 2rem; text-align: center; }
 .cell-bulk input { accent-color: var(--accent, #2563eb); }
 .zb-bulk-scope .bulk-bar { margin-bottom: 0.6rem; }
+
+/* ---- Sửa lỗi giao diện từ rà soát ảnh toàn diện ---- */
+
+/* Nhãn nhóm điều kiện rule: cỡ label, không phải heading to như trang. */
+.cond-title {
+    margin: 1rem 0 0.2rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+/* Mã hash/UUID dài phải ngắt dòng, không tràn mép phải. */
+td code, p code, .muted code {
+    overflow-wrap: anywhere;
+}
+
+/* Mobile ≤560px: nav ứng dụng thành một hàng cuộn ngang thay vì xếp 3–4 dòng. */
+@media (max-width: 560px) {
+    .topbar-nav {
+        flex-wrap: nowrap;
+    }
+}
+
+/* Lịch trên mobile: 7 cột co vừa 390px, không tràn mất cột T5–CN. */
+@media (max-width: 560px) {
+    .cal-grid {
+        grid-template-columns: repeat(7, minmax(3rem, 1fr));
+        min-width: 0;
+    }
+
+    .cal-grid .cal-cell {
+        min-height: 3.2rem;
+        padding: 0.25rem 0.3rem;
+    }
+
+    .cal-nav {
+        flex-wrap: nowrap;
+        font-size: 0.9rem;
+    }
+}
+
+/* Ràng buộc nav mobile: một hàng cuộn ngang tuyệt đối, con không co ép. */
+@media (max-width: 640px) {
+    .topbar-nav {
+        display: flex;
+        flex-wrap: nowrap !important;
+        flex-direction: row;
+    }
+
+    .topbar-nav > * {
+        flex: 0 0 auto;
+    }
+
+    .topbar-nav a {
+        white-space: nowrap;
+    }
+}
+
+/* Nút không ngắt giữa dấu + và chữ trên mobile. */
+.btn-ghost {
+    white-space: nowrap;
+}
+
+.cond-title {
+    font-size: 0.85rem;
+}

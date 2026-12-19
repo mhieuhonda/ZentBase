@@ -40,8 +40,11 @@
         </div>
 
         {% if form.record_event %}
-        <h3>{{ "Điều kiện — bộ lọc quen thuộc của dạng xem, bỏ trống = mọi bản ghi"|tr }}</h3>
+        <p class="cond-title">{{ "Điều kiện — bộ lọc quen thuộc của dạng xem, bỏ trống = mọi bản ghi"|tr }}</p>
         <p class="hint muted">{{ "Chỉ bản ghi khớp mọi điều kiện mới kích hoạt rule."|tr }}</p>
+        {% if form.cond_rows.is_empty() %}
+        <p class="muted">{{ "Chọn bảng ở trên để thêm điều kiện lọc."|tr }}</p>
+        {% else %}
         <div class="table-wrap">
             <table class="table">
                 <thead><tr><th>{{ "Trường"|tr }}</th><th>{{ "Điều kiện"|tr }}</th><th>{{ "Giá trị"|tr }}</th></tr></thead>
@@ -88,6 +91,7 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
         {% endif %}
 
         <h3>{{ "Hành động — chạy theo thứ tự, lỗi thì thử lại theo lịch 15 giây → 1 phút → 5 phút → 15 phút → 1 giờ"|tr }}</h3>

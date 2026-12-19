@@ -46,6 +46,24 @@ pub fn escape_like(s: &str) -> String {
         .replace('_', "\\_")
 }
 
+/// Bỏ dấu tiếng Việt ngay trong SQL: cặp chuỗi `translate()` 1-1 (66 ký tự
+/// có dấu → 66 ký tự thường). Dùng cho cả cột lẫn tham số truy vấn để tìm
+/// "chao" vẫn khớp "chào" mà không cần extension unaccent.
+pub const VN_ACCENTS: &str = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
+pub const VN_PLAIN: &str =
+    "aaaaaaaaaaaaaaaaaeaaaaaaaaaaaaeeeiiiiiooooooooooooooooooouuuuuuuuuuuyyyyyd";
+
+/// Biểu thức SQL chuẩn hoá một cột / tham số: bỏ dấu + lowercase.
+/// `expr` chỉ nhận tên cột hoặc placeholder `$n` do code truyền vào.
+pub fn fold_sql(expr: &str) -> String {
+    format!("translate(lower({expr}), '{VN_ACCENTS}', '{VN_PLAIN}')")
+}
+
+/// Pattern LIKE đã thoát + bọc %…% cho truy vấn người dùng.
+pub fn like_pattern(q: &str) -> String {
+    format!("%{}%", escape_like(q))
+}
+
 /// Một kết quả tìm kiếm, thống nhất cho bốn loại tài nguyên.
 #[derive(Clone, serde::Serialize)]
 pub struct SearchHit {
@@ -63,6 +81,8 @@ pub struct SearchHit {
 
 /// Kết quả theo loại, kèm tổng số để hiện "không có kết quả".
 pub struct SearchResults {
+    pub bases: Vec<SearchHit>,
+    pub tables: Vec<SearchHit>,
     pub records: Vec<SearchHit>,
     pub files: Vec<SearchHit>,
     pub notes: Vec<SearchHit>,
@@ -71,11 +91,18 @@ pub struct SearchResults {
 
 impl SearchResults {
     pub fn total(&self) -> usize {
-        self.records.len() + self.files.len() + self.notes.len() + self.events.len()
+        self.bases.len()
+            + self.tables.len()
+            + self.records.len()
+            + self.files.len()
+            + self.notes.len()
+            + self.events.len()
     }
 
     pub fn empty() -> Self {
         SearchResults {
+            bases: vec![],
+            tables: vec![],
             records: vec![],
             files: vec![],
             notes: vec![],
@@ -98,18 +125,116 @@ pub async fn global_search(
     if query.chars().count() < MIN_QUERY_CHARS {
         return Ok(SearchResults::empty());
     }
-    let (files, notes, events, records) = tokio::join!(
+    let (bases, tables, files, notes, events, records) = tokio::join!(
+        search_bases(pool, user_id, is_base_admin, query),
+        search_tables(pool, user_id, is_base_admin, query),
         search_files(pool, user_id, can_manage_files, query),
         search_notes(pool, user_id, query),
         search_events(pool, user_id, query),
         search_records(pool, meta, user_id, is_base_admin, query),
     );
     Ok(SearchResults {
+        bases: bases?,
+        tables: tables?,
         records: records?,
         files: files?,
         notes: notes?,
         events: events?,
     })
+}
+
+/// Base: chủ sở hữu, được gắn vai, hoặc admin hệ thống; khớp tên (bỏ dấu).
+async fn search_bases(
+    pool: &PgPool,
+    user_id: Uuid,
+    is_admin: bool,
+    q: &str,
+) -> Result<Vec<SearchHit>, AppError> {
+    #[derive(sqlx::FromRow)]
+    struct BaseHitRow {
+        id: Uuid,
+        name: String,
+        description: String,
+        updated_at: DateTime<Utc>,
+    }
+    let pattern = like_pattern(q);
+    let rows: Vec<BaseHitRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "select id, name, coalesce(description, '') as description, updated_at
+         from bases
+         where ($3::bool or owner_id = $2
+                or exists (select 1 from user_roles ur
+                           where ur.user_id = $2 and ur.base_id = bases.id))
+           and (name ilike $1 or {folded_name} like {folded_q})
+         order by updated_at desc
+         limit $4",
+        folded_name = fold_sql("name"),
+        folded_q = fold_sql("$1"),
+    )))
+    .bind(pattern)
+    .bind(user_id)
+    .bind(is_admin)
+    .bind(SECTION_LIMIT)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|b| SearchHit {
+            kind: "base",
+            id: b.id,
+            title: b.name,
+            context: b.description,
+            href: format!("/app/bases/{}", b.id),
+            updated_at: b.updated_at,
+        })
+        .collect())
+}
+
+/// Bảng trong base người tìm có quyền xem; khớp tên bảng (bỏ dấu).
+async fn search_tables(
+    pool: &PgPool,
+    user_id: Uuid,
+    is_admin: bool,
+    q: &str,
+) -> Result<Vec<SearchHit>, AppError> {
+    #[derive(sqlx::FromRow)]
+    struct TableHitRow {
+        id: Uuid,
+        name: String,
+        base_id: Uuid,
+        base_name: String,
+        created_at: DateTime<Utc>,
+    }
+    let pattern = like_pattern(q);
+    let rows: Vec<TableHitRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "select t.id, t.name, t.base_id, b.name as base_name, t.created_at
+         from db_tables t
+         join bases b on b.id = t.base_id
+         where ($3::bool or b.owner_id = $2
+                or exists (select 1 from user_roles ur
+                           where ur.user_id = $2 and ur.base_id = b.id))
+           and (t.name ilike $1 or {folded_name} like {folded_q})
+         order by t.created_at
+         limit $4",
+        folded_name = fold_sql("t.name"),
+        folded_q = fold_sql("$1"),
+    )))
+    .bind(pattern)
+    .bind(user_id)
+    .bind(is_admin)
+    .bind(SECTION_LIMIT)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|t| SearchHit {
+            kind: "table",
+            id: t.id,
+            title: t.name,
+            context: t.base_name,
+            href: format!("/app/bases/{}/tables", t.base_id),
+            updated_at: t.created_at,
+        })
+        .collect())
 }
 
 /// Tệp: chủ sở hữu hoặc người có `file.manage`; khớp theo tên (trigram) hoặc
@@ -127,15 +252,18 @@ async fn search_files(
         size: i64,
         updated_at: DateTime<Utc>,
     }
-    let rows: Vec<FileHitRow> = sqlx::query_as(
+    let rows: Vec<FileHitRow> = sqlx::query_as(AssertSqlSafe(format!(
         "select id, name, size, updated_at
          from files
          where deleted_at is null
            and ($1::bool or owner_id = $2)
-           and (name ilike $3 or content_tsv @@ websearch_to_tsquery('simple', $4))
+           and (name ilike $3 or {folded_name} like {folded_q}
+                or content_tsv @@ websearch_to_tsquery('simple', $4))
          order by updated_at desc
          limit $5",
-    )
+        folded_name = fold_sql("name"),
+        folded_q = fold_sql("$3"),
+    )))
     .bind(can_manage_files)
     .bind(user_id)
     .bind(format!("%{}%", escape_like(q)))
@@ -165,14 +293,17 @@ async fn search_notes(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Searc
         body: String,
         updated_at: DateTime<Utc>,
     }
-    let rows: Vec<NoteHitRow> = sqlx::query_as(
+    let rows: Vec<NoteHitRow> = sqlx::query_as(AssertSqlSafe(format!(
         "select id, title, body, updated_at
          from notes
          where owner_id = $1 and deleted_at is null
-           and (title ilike $2 or body_tsv @@ websearch_to_tsquery('simple', $3))
+           and (title ilike $2 or {folded_title} like {folded_q}
+                or body_tsv @@ websearch_to_tsquery('simple', $3))
          order by pinned desc, updated_at desc
          limit $4",
-    )
+        folded_title = fold_sql("title"),
+        folded_q = fold_sql("$2"),
+    )))
     .bind(user_id)
     .bind(format!("%{}%", escape_like(q)))
     .bind(q)
@@ -203,14 +334,17 @@ async fn search_events(pool: &PgPool, user_id: Uuid, q: &str) -> Result<Vec<Sear
         starts_at: DateTime<Utc>,
         updated_at: DateTime<Utc>,
     }
-    let rows: Vec<EventHitRow> = sqlx::query_as(
+    let rows: Vec<EventHitRow> = sqlx::query_as(AssertSqlSafe(format!(
         "select id, title, location, starts_at, updated_at
          from calendar_events
          where owner_id = $1 and deleted_at is null
-           and (title ilike $2 or body_tsv @@ websearch_to_tsquery('simple', $3))
+           and (title ilike $2 or {folded_title} like {folded_q}
+                or body_tsv @@ websearch_to_tsquery('simple', $3))
          order by starts_at desc
          limit $4",
-    )
+        folded_title = fold_sql("title"),
+        folded_q = fold_sql("$2"),
+    )))
     .bind(user_id)
     .bind(format!("%{}%", escape_like(q)))
     .bind(q)
@@ -293,11 +427,15 @@ async fn search_records(
             .unwrap_or_else(|| "id::text".into());
         let sql = format!(
             "select id, modified_at, coalesce(({label_col})::text, '') as label
-             from {}
-             where deleted_at is null and coalesce(({label_col})::text, '') ilike $1
+             from {tbl}
+             where deleted_at is null
+               and (coalesce(({label_col})::text, '') ilike $1
+                    or {folded_label} like {folded_q})
              order by modified_at desc
              limit $2",
-            schema.table.physical_name,
+            tbl = schema.table.physical_name,
+            folded_label = fold_sql(&format!("coalesce(({label_col})::text, '')")),
+            folded_q = fold_sql("$1"),
         );
         let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
             .bind(format!("%{}%", escape_like(q)))
