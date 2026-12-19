@@ -369,7 +369,12 @@ impl Hub {
                 return;
             }
             for (conn, peer) in room.peers.iter() {
-                if peer.tx.try_send(event.clone()).is_err() {
+                // V2-47: Full = client tụt hậu (burst import) — kênh còn
+                // sống, KHÔNG đuổi; chỉ Closed (tab tắt) mới dọn.
+                if matches!(
+                    peer.tx.try_send(event.clone()),
+                    Err(mpsc::error::TrySendError::Closed(_))
+                ) {
                     dead.push(*conn);
                 }
             }
@@ -397,7 +402,11 @@ impl Hub {
                 return;
             }
             for (conn, peer) in room.peers.iter() {
-                if peer.tx.try_send(event.clone()).is_err() {
+                // V2-47: Full không đuổi peer đang sống.
+                if matches!(
+                    peer.tx.try_send(event.clone()),
+                    Err(mpsc::error::TrySendError::Closed(_))
+                ) {
                     dead.push(*conn);
                 }
             }
@@ -421,8 +430,12 @@ impl Hub {
                     data: payload(*view_id).to_string(),
                 };
                 for (conn, peer) in room.peers.iter() {
-                    if peer.tx.try_send(event.clone()).is_err() {
-                        // Kênh đóng: trình duyệt đã rời — dọn ở vòng sau.
+                    // V2-47: chỉ Closed (trình duyệt đã rời) — Full nghĩa là
+                    // client tụt hậu >128 sự kiện, kênh vẫn sống, sẽ hút kịp.
+                    if matches!(
+                        peer.tx.try_send(event.clone()),
+                        Err(mpsc::error::TrySendError::Closed(_))
+                    ) {
                         dead.push((*view_id, *conn));
                     }
                 }

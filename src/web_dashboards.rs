@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 // G12: filter dịch `|tr` cho template — alias module i18n cho khớp.
 use crate::i18n as filters;
+use crate::ratelimit;
+use crate::routes::real_ip;
 
 use crate::auth::audit;
 use crate::authz::{self, CurrentUser};
@@ -1038,8 +1040,19 @@ pub async fn report_toggle_submit(
 pub async fn widget_data_json(
     State(state): State<AppState>,
     current: CurrentUser,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Path((dashboard_id, widget_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
+    // 3.10: E2EE đọc tới 100.000 bản ghi mỗi GET (200 truy vấn DB/vòng)
+    // mà endpoint không có gate tần suất — 30 lần/phút theo IP là trần hợp lý.
+    if !state.rate_limiter.check(
+        &ratelimit::action_key(real_ip(&headers, &addr), "widget_data_json"),
+        30,
+        std::time::Duration::from_secs(60),
+    ) {
+        return Ok((StatusCode::TOO_MANY_REQUESTS, "quá nhiều lần tải widget").into_response());
+    }
     let Some(w) = dashboards::load_widget(&state.pool, widget_id).await? else {
         return Ok((StatusCode::NOT_FOUND, HtmlTemplate(NotFoundTemplate)).into_response());
     };

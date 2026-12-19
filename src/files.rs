@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::StreamExt;
+use image::ImageDecoder as _;
 use object_store::{MultipartUpload as _, ObjectStoreExt as _};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -1598,6 +1599,11 @@ pub async fn restore_file(
             .unwrap_or(true),
         None => false,
     };
+    // V2-55: thư mục đích thực sự sau orphan-handling (kho gốc khi mồ côi)
+    // — clash query trước đây cầm f.folder_id CŨ (thư mục đã xoá, không còn
+    // tệp sống) → clash=0, bỏ đổi tên rồi vi phạm unique index → 500, tệp
+    // kẹt thùng rác vĩnh viễn.
+    let target_folder: Option<Uuid> = if orphaned { None } else { f.folder_id };
     if orphaned {
         sqlx::query("update files set folder_id = null where id = $1")
             .bind(f.id)
@@ -1611,7 +1617,7 @@ pub async fn restore_file(
            and deleted_at is null and id <> $4",
     )
     .bind(f.owner_id)
-    .bind(f.folder_id)
+    .bind(target_folder)
     .bind(&f.name)
     .bind(f.id)
     .fetch_one(pool)
@@ -2609,13 +2615,20 @@ pub fn make_thumbnail(data: &[u8]) -> Option<bytes::Bytes> {
     lim.max_image_width = Some(20_000);
     lim.max_image_height = Some(20_000);
     lim.max_alloc = Some(256 * 1024 * 1024);
-    let img = image::ImageReader::new(std::io::Cursor::new(data))
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?;
-    let mut img = img;
-    img.limits(lim);
-    let img = img.decode().ok()?;
-    let thumb = img.thumbnail(512, 512);
+    reader.limits(lim);
+    // V2-54: ảnh điện thoại lưu orientation trong EXIF chứ không xoay pixel —
+    // đọc từ decoder rồi áp trước khi thumbnail kẻo xoay 90°/180° trong
+    // photos/album/share (pattern theo doc image crate).
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut decoded = image::DynamicImage::from_decoder(decoder).ok()?;
+    decoded.apply_orientation(orientation);
+    let thumb = decoded.thumbnail(512, 512);
     let mut buf = Vec::new();
     image::DynamicImage::ImageRgb8(thumb.to_rgb8())
         .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)

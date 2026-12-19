@@ -2529,7 +2529,7 @@ fn client_ip(headers: &HeaderMap, addr: &SocketAddr) -> Option<String> {
 /// IP thật của client cho khoá rate-limit (2.2): X-Forwarded-For từ proxy
 /// đáng tin, fallback socket peer — sau reverse proxy mọi request không còn
 /// gộp chung một bucket.
-fn real_ip(headers: &HeaderMap, addr: &SocketAddr) -> IpAddr {
+pub(crate) fn real_ip(headers: &HeaderMap, addr: &SocketAddr) -> IpAddr {
     authz::client_ip_of(headers, Some(addr.ip()))
         .and_then(|s| s.parse::<IpAddr>().ok())
         .unwrap_or(addr.ip())

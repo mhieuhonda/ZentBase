@@ -1956,11 +1956,21 @@ pub async fn sync_loop(state: AppState) {
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(SYNC_INTERVAL_SECS)).await;
         if let Ok(peers) = list_peers(&state.pool).await {
-            for peer in &peers {
-                // Bắt tay thầm lặng: kết quả ghi vào last_ok_at / last_error
-                // để trang quản trị hiển thị, không log ồn.
-                let _ = ping_peer(&state, peer).await;
-            }
+            // V2-51: ping song song — tuần tự 10s/peer khiến K peer chết
+            // hoãn K×10s+20s, phá SLO lan thu hồi ~1 phút (nhánh share đã
+            // song song từ 2.14).
+            let futs: Vec<_> = peers
+                .into_iter()
+                .map(|peer| {
+                    let state = state.clone();
+                    async move {
+                        // Bắt tay thầm lặng: kết quả ghi vào last_ok_at /
+                        // last_error để trang quản trị hiển thị, không log ồn.
+                        let _ = ping_peer(&state, &peer).await;
+                    }
+                })
+                .collect();
+            futures_util::future::join_all(futs).await;
         }
         // 2.14: share suspended KHÔNG vào vòng sync — mỗi 20 giây lại gặp
         // 409 lại INSERT notification/audit là spam không dừng (~4.320/ngày).

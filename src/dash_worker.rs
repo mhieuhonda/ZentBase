@@ -31,6 +31,19 @@ pub async fn aggregate_loop(state: AppState) {
     }
 }
 
+/// Đếm dòng sống và ghi lại `dash_table_stats` cho một bảng (3.11) —
+/// dùng đúng `table_live_count` của dashboards (hàm ghi stats từng bị coi
+/// dead_code vì chỉ trang web gọi).
+async fn refresh_table_stats(state: &AppState, table_id: Uuid) {
+    let schema = match state.meta.schema(&state.pool, table_id).await {
+        Ok(Some(s)) => s,
+        _ => return,
+    };
+    if let Err(e) = dashboards::table_live_count(&state.pool, &schema).await {
+        tracing::warn!(%e, "làm mới stats bảng {table_id} lỗi");
+    }
+}
+
 async fn aggregate_round(state: &AppState) -> anyhow::Result<()> {
     let widgets = sqlx::query_as::<_, (Uuid, Uuid, serde_json::Value)>(
         "select w.id, t.base_id, w.config from dash_widgets w
@@ -52,10 +65,23 @@ async fn aggregate_round(state: &AppState) -> anyhow::Result<()> {
         }
         let wc = dashboards::WidgetConfig::parse(&config);
         let Some(tid) = wc.table_id else { continue };
-        let live = dashboards::cached_live_count(&state.pool, tid)
-            .await
-            .map_err(|e| anyhow!(e))?;
-        let Some(live) = live else { continue };
+        // 3.11: stats chỉ được ai đó mở trang bảng đó mới refresh —
+        // dashboard bảng lớn không ai mở → cached_live_count None vô hạn →
+        // widget stale/mất job. Worker tự làm mới khi quá hạn 10 phút.
+        let live = match dashboards::cached_live_count(&state.pool, tid).await {
+            Ok(Some(n)) => n,
+            Ok(None) => {
+                refresh_table_stats(&state, tid).await;
+                match dashboards::cached_live_count(&state.pool, tid).await {
+                    Ok(Some(n)) => n,
+                    _ => continue,
+                }
+            }
+            Err(e) => {
+                tracing::warn!(%e, "tra stats widget lỗi");
+                continue;
+            }
+        };
         if live < dashboards::LARGE_TABLE {
             continue;
         }

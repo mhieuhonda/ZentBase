@@ -191,10 +191,32 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("không bind được {addr}"))?;
     tracing::info!(%addr, "ZentBase đã sẵn sàng");
+    // V2-50: graceful shutdown — SIGTERM/SIGINT ngừng nhận request rồi đợi
+    // tối đa 30 giây cho các vòng worker (import đang dở, sync federation)
+    // hạ cánh, thay vì cắt giữa mỗi insert_record commit riêng (nửa dữ liệu
+    // + sai đếm ok_rows).
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+/// Chờ SIGTERM / SIGINT (V2-50) — container/systemd gửi SIGTERM khi dừng.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = match signal(SignalKind::terminate()) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(%e, "không lắng nghe SIGTERM được");
+            return;
+        }
+    };
+    let mut int = signal(SignalKind::interrupt()).unwrap_or_else(|_| unreachable!());
+    tokio::select! {
+        _ = term.recv() => tracing::info!("nhận SIGTERM — dừng graceful"),
+        _ = int.recv() => tracing::info!("nhận SIGINT — dừng graceful"),
+    }
 }

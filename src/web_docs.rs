@@ -124,11 +124,12 @@ struct DocState {
 }
 
 /// Cache replica theo tệp. Khoá tokio vì bên trong có truy vấn DB (không
-/// giữ được std::sync::Mutex xuyên qua await). Toàn bộ thao tác của một
-/// tệp chạy tuần tự qua khoá này — đủ cho quy mô tự host.
+/// giữ được std::sync::Mutex xuyên qua await). 3.7: khoá DÀI (xuyên DB)
+/// nay là khoá riêng TỪNG TỆP — một tệp lớn đang dựng replica/xuyên
+/// compaction không còn serialize mọi thao tác CRDT của mọi tệp khác.
 #[derive(Default)]
 pub struct DocCache {
-    inner: Mutex<HashMap<Uuid, DocState>>,
+    inner: Mutex<HashMap<Uuid, std::sync::Arc<Mutex<DocState>>>>,
 }
 
 impl DocCache {
@@ -136,15 +137,22 @@ impl DocCache {
         Self::default()
     }
 
-    /// Lấy replica (dựng nếu chưa có) — người gọi chưa giữ khoá.
-    async fn get_or_build(&self, state: &AppState, f: &FileRow) -> Result<DocState, AppError> {
+    /// Lấy replica (dựng nếu chưa có) — trả handle khoá per-tệp.
+    /// Map lock chỉ giữ ngắn khi entry đã có; lần build đầu (hiếm) vẫn
+    /// xuyên DB dưới map lock để hai client cùng mở không dựng đua nhau.
+    async fn get_or_build(
+        &self,
+        state: &AppState,
+        f: &FileRow,
+    ) -> Result<std::sync::Arc<Mutex<DocState>>, AppError> {
         let mut guard = self.inner.lock().await;
         if let Some(s) = guard.get(&f.id) {
             return Ok(s.clone());
         }
         let st = build_state(state, f).await?;
-        guard.insert(f.id, st.clone());
-        Ok(st)
+        let entry = std::sync::Arc::new(Mutex::new(st));
+        guard.insert(f.id, entry.clone());
+        Ok(entry)
     }
 
     /// Bỏ replica (nội dung đổi ngoài trình soạn thảo hoặc thao tác lỗi).
@@ -550,20 +558,15 @@ pub async fn ops_submit(
             }
         }
     }
-    let mut guard = state.docs.inner.lock().await;
-    let mut st = match guard.get(&f.id) {
-        Some(s) => s.clone(),
-        None => {
-            let s = build_state(&state, &f).await?;
-            guard.insert(f.id, s.clone());
-            s
-        }
-    };
+    // 3.7: khoá per-tệp — tra entry trong map (ngắn), rồi giữ khoá riêng
+    // của tệp này xuyên phần apply/ghi DB; tệp khác không bị chặn.
+    let entry = state.docs.get_or_build(&state, &f).await?;
+    let mut st = entry.lock().await;
     for op in &parsed {
         match st.rga.apply(op) {
             Ok(_) => {}
             Err(crdt::CrdtErr::Pending) => {
-                drop(guard);
+                drop(st);
                 state.docs.remove(f.id).await;
                 // Pending ở server = client đang giữ hạt cũ (nội dung đã
                 // bị reset ngoài luồng) — bảo nó tải lại.
@@ -576,7 +579,7 @@ pub async fn ops_submit(
                     .into_response());
             }
             Err(crdt::CrdtErr::Malformed) => {
-                drop(guard);
+                drop(st);
                 state.docs.remove(f.id).await;
                 return Ok(err_json(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -619,8 +622,7 @@ pub async fn ops_submit(
             }),
         );
     }
-    guard.insert(f.id, st);
-    drop(guard);
+    drop(st);
     broadcast_ops(&state, f.id, &current, &ids, &body.ops);
     Ok(ok_json(json!({ "id": ids.last().copied().unwrap_or(0) })))
 }

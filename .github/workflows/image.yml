@@ -2,10 +2,16 @@
 # Đẩy lên ghcr.io và Docker Hub trên tag v*; PR chỉ build để xác nhận.
 name: image
 on:
+  # V2-63: push main chỉ chạy sau khi ci của cùng commit xanh (workflow_run) —
+  # commit hỏng test không kịp ra image :main. Tag phát hành build ngay (tag
+  # luôn được cắt sau khi CI chủ động kiểm). PR chỉ build verify (amd64).
   push:
-    branches: [main]
     tags: ["v*"]
   pull_request:
+    branches: [main]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
 
 env:
   REGISTRY: ghcr.io
@@ -17,6 +23,11 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # V2-63: chỉ chạy khi ci cùng commit đã completed success (push/tag);
+    # PR build Dockerfile không phải chờ pipeline test của nó.
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     permissions:
       contents: read
       packages: write
@@ -35,7 +46,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          # V2-63: đa kiến trúc QEMU chỉ cho push/tag; PR build amd64 nhanh.
+          platforms: ${{ github.event_name != 'pull_request' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
             ${{ env.IMAGE }}:${{ github.ref_name }}
