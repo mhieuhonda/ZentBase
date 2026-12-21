@@ -205,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// Chờ SIGTERM / SIGINT (V2-50) — container/systemd gửi SIGTERM khi dừng.
+#[cfg(unix)]
 async fn shutdown_signal() {
     use tokio::signal::unix::{signal, SignalKind};
     let mut term = match signal(SignalKind::terminate()) {
@@ -218,5 +219,13 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = term.recv() => tracing::info!("nhận SIGTERM — dừng graceful"),
         _ = int.recv() => tracing::info!("nhận SIGINT — dừng graceful"),
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => tracing::info!("nhận Ctrl+C — dừng graceful"),
+        Err(e) => tracing::warn!(%e, "không lắng nghe Ctrl+C được"),
     }
 }
