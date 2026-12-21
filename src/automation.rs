@@ -686,39 +686,48 @@ async fn enqueue_inner(
     if depth > MAX_CHAIN_DEPTH {
         return;
     }
-    // V2-75: đếm pending trong INSERT…SELECT là subquery đắt trên đường ghi
-    // nóng và hai mẻ đồng thời đều thấy count < cap → vượt trần. Đếm trước
-    // trong tx với advisory lock ngắn (theo rule), chèn trong cùng tx.
-    let res = sqlx::query(
-        "with matching as (
-             select r.id, r.user_id from automation_rules r
-             where r.is_active
-               and r.trigger_event = $1
-               and ($6::uuid is null or r.user_id = $6)
-               and (($7::boolean and r.table_id = $2)
-                    or (not $7::boolean and r.table_id is null))
-         ),
-         locked as (
-             select m.id, m.user_id,
-                    (select count(*) from automation_runs
-                      where rule_id = m.id and status = 'pending') as pending
-             from matching m
-             for update of m
-         )
-         insert into automation_runs (rule_id, event, table_id, record_id, payload, chain_depth)
-         select l.id, $1, $2, $3, $4::jsonb, $5
-         from locked l
-         where l.pending < $8",
-    )
-    .bind(event)
-    .bind(table_id)
-    .bind(record_id)
-    .bind(&payload)
-    .bind(depth)
-    .bind(owner)
-    .bind(table_id.is_some())
-    .bind(MAX_PENDING_PER_RULE)
-    .execute(&state.pool)
+    let res: Result<(), sqlx::Error> = async {
+        // Khóa rule theo thứ tự cố định. Câu lệnh sau lấy snapshot mới để
+        // thấy các run đã commit trong lúc giao dịch này chờ khóa.
+        let mut tx = state
+            .pool
+            .begin_with("begin isolation level read committed")
+            .await?;
+        let rule_ids: Vec<Uuid> = sqlx::query_scalar(
+            "select id from automation_rules
+             where is_active
+               and trigger_event = $1
+               and ($2::uuid is null or user_id = $2)
+               and (table_id = $3 or ($3::uuid is null and table_id is null))
+             order by id
+             for no key update",
+        )
+        .bind(event)
+        .bind(owner)
+        .bind(table_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        if !rule_ids.is_empty() {
+            sqlx::query(
+                "insert into automation_runs (rule_id, event, table_id, record_id, payload, chain_depth)
+                 select matched.id, $1, $2, $3, $4, $5
+                 from unnest($6::uuid[]) as matched(id)
+                 where (select count(*) from automation_runs
+                        where rule_id = matched.id and status = 'pending') < $7",
+            )
+            .bind(event)
+            .bind(table_id)
+            .bind(record_id)
+            .bind(&payload)
+            .bind(depth)
+            .bind(&rule_ids)
+            .bind(MAX_PENDING_PER_RULE)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
     .await;
     if let Err(e) = res {
         tracing::warn!(%e, event, "xếp hàng rule lỗi");
