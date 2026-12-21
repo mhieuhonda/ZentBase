@@ -1,35 +1,24 @@
-{% extends "base.html" %}
+{% extends "auth.html" %}
 
-{% block title %}Đăng nhập · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Đăng nhập"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
-{% block content %}
-<main class="login">
-    <div class="login-brand">
-        <img class="logo" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true">
-        <span class="wordmark">{{ "ZentBase"|brand_name }}</span>
-    </div>
+{% block auth_form %}
+    <h1>{{ "Đăng nhập"|tr }}</h1>
+    <p class="muted">{{ "Dùng tên người dùng hoặc email đã đăng ký."|tr }}</p>
 
-    <section class="card login-card">
-        <h1>{{ "Đăng nhập"|tr }}</h1>
-        <p class="muted">{{ "Dùng tên người dùng hoặc email đã đăng ký."|tr }}</p>
+    {% if !error.is_empty() %}
+    <p class="error" role="alert">{{ error }}</p>
+    {% endif %}
 
-        {% if !error.is_empty() %}
-        <p class="error">{{ error }}</p>
-        {% endif %}
+    <form method="post" action="/login" class="form">
+        <label>{{ "Tên người dùng hoặc email"|tr }}
+            <input type="text" name="identifier" required autofocus autocomplete="username" autocapitalize="off" spellcheck="false">
+        </label>
+        <label>{{ "Mật khẩu"|tr }}
+            <input type="password" name="password" required autocomplete="current-password">
+        </label>
+        <button type="submit" class="btn-primary">{{ "Đăng nhập"|tr }}</button>
+    </form>
 
-        <form method="post" action="/login" class="form">
-            <label>{{ "Tên người dùng hoặc email"|tr }}
-                <input type="text" name="identifier" required autofocus autocomplete="username" autocapitalize="off" spellcheck="false">
-            </label>
-            <label>{{ "Mật khẩu"|tr }}
-                <input type="password" name="password" required autocomplete="current-password">
-            </label>
-            <button type="submit" class="btn-primary">{{ "Đăng nhập"|tr }}</button>
-        </form>
-
-        <p class="alt">{{ "Chưa có tài khoản?"|tr }} <a href="/register">{{ "Đăng ký"|tr }}</a></p>
-    </section>
-
-    <footer class="login-foot muted">{{ "Tệp và dữ liệu, một nơi duy nhất."|tr }}</footer>
-</main>
+    <p class="alt">{{ "Chưa có tài khoản?"|tr }} <a href="/register">{{ "Đăng ký"|tr }}</a></p>
 {% endblock %}

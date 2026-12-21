@@ -1,6 +1,6 @@
 {% extends "shell.html" %}
 
-{% block title %}Ghi chú · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Ghi chú"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <div class="page-head">
@@ -28,7 +28,7 @@
 <p class="note">{{ "Đã thu hồi link chia sẻ."|tr }}</p>
 {% endif %}
 
-<div class="view-toolbar">
+<div class="view-toolbar library-toolbar">
     <form method="get" action="/app/notes" class="view-new">
         <input type="text" name="q" placeholder="{{ "Tìm trong tiêu đề và nội dung"|tr }}" value="{{ query }}" maxlength="200">
         {% if !tag.is_empty() %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
@@ -61,7 +61,7 @@
 <section class="card pad">
     <h2>{{ "Ghi chú của bạn"|tr }}</h2>
     {% if notes.is_empty() %}
-    <p class="muted">{% if !query.is_empty() || !tag.is_empty() %}{{ "Không có ghi chú khớp bộ lọc."|tr }}{% else %}{{ "Chưa có ghi chú nào — tạo ở trên."|tr }}{% endif %}</p>
+    <p class="empty-state">{% if !query.is_empty() || !tag.is_empty() %}{{ "Không có ghi chú khớp bộ lọc."|tr }}{% else %}{{ "Chưa có ghi chú nào — tạo ở trên."|tr }}{% endif %}</p>
     {% else %}
     <div class="table-wrap">
         <table class="table">

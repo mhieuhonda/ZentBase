@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
     <h1>{{ "Chat"|tr }}</h1>
-    <p class="muted">{{ "1-1, nhóm và kênh gắn base — không cần rời hệ thống."|tr }}</p>
+    <p class="muted">{{ "Tin nhắn trực tiếp, phòng nhóm và kênh theo base."|tr }}</p>
 </div>
 
 {% if !err.is_empty() %}
@@ -16,7 +16,7 @@
     {% include "chat_rooms.html" %}
     <section class="card pad chat-empty">
         <h2>{{ "Chọn một phòng để bắt đầu"|tr }}</h2>
-        <p class="muted">{{ "Mở phòng bên trái, hoặc tạo phòng mới — tin nhắn realtime qua kênh SSE, tìm kiếm dùng FTS, và phòng riêng tư được mã hoá đầu-cuối."|tr }}</p>
+        <p class="muted">{{ "Mở một cuộc trò chuyện hoặc tạo phòng mới."|tr }}</p>
     </section>
 </div>
 {% endblock %}

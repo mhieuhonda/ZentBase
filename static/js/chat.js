@@ -119,10 +119,9 @@
                     // HTMX nối dòng mới (phòng thường) → dọn ô soạn + cuộn.
                     var msgs = document.getElementById("chat-msgs");
                     if (msgs) {
-                        msgs.addEventListener("htmx:afterSwap", function (ev) {
-                            var src = ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.elt;
-                            var fromCompose = !!(src && (src.id === "chat-compose" ||
-                                (src.closest && src.closest("#chat-compose"))));
+                        msgs.addEventListener("htmx:after:settle", function (ev) {
+                            var src = ev.detail.task.sourceElement;
+                            var fromCompose = src?.id === "chat-compose";
                             self.loadOlderSwap = !fromCompose;
                             self.afterAppend(fromCompose);
                         });

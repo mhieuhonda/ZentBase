@@ -3,10 +3,14 @@
 {% block title %}{{ title }} · {{ "Ghi chú chia sẻ"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
+{% include "public_brand.html" %}
 <main class="container public-shell">
     <article class="card pad note-public">
-        <p class="muted">{{ "Ghi chú được chia sẻ qua ZentBase"|tr }}{% if !tags.is_empty() %} · {% for t in tags %}#{{ t }} {% endfor %}{% endif %}</p>
+        <p class="eyebrow">{{ "Ghi chú được chia sẻ qua ZentBase"|tr }}</p>
         <h1>{{ title }}</h1>
+        {% if !tags.is_empty() %}
+        <div class="chips">{% for t in tags %}<span class="chip">#{{ t }}</span>{% endfor %}</div>
+        {% endif %}
         <div class="note-body-rendered">{{ rendered|safe }}</div>
         <p class="muted">{{ "Cập nhật lần cuối"|tr }} {{ updated }}.</p>
     </article>

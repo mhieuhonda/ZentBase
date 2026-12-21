@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block content %}
+<main class="auth-layout">
+    <div class="auth-art" aria-hidden="true">
+        <div class="auth-art-brand">
+            <img class="logo" src="{{ "/static/favicon.svg"|brand_logo }}" alt="">
+            <span class="wordmark">{{ "ZentBase"|brand_name }}</span>
+        </div>
+        <svg class="auth-monogram" viewBox="0 0 360 360" fill="none">
+            <g stroke="#fff" stroke-opacity=".3">
+                <path d="M36 0v360M108 0v360M180 0v360M252 0v360M324 0v360M0 36h360M0 108h360M0 180h360M0 252h360M0 324h360"/>
+                <circle cx="180" cy="180" r="144"/>
+                <circle cx="180" cy="180" r="102"/>
+            </g>
+            <path fill="#fff" d="M108 108h144v26L156 226h96v26H108v-26l96-92h-96z"/>
+            <path stroke="#fff" d="M29 36h14m-7-7v14m281 281h14m-7-7v14M29 324h14m-7-7v14m281-295h14m-7-7v14"/>
+        </svg>
+        <p>{{ "Tệp và dữ liệu, một nơi duy nhất."|tr }}</p>
+    </div>
+    <div class="auth-main">
+        <div class="login-brand">
+            <img class="logo" src="{{ "/static/favicon.svg"|brand_logo }}" alt="">
+            <span class="wordmark">{{ "ZentBase"|brand_name }}</span>
+        </div>
+        <section class="auth-form">
+            {% block auth_form %}{% endblock %}
+        </section>
+    </div>
+</main>
+{% endblock %}

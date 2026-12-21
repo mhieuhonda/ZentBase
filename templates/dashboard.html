@@ -1,33 +1,24 @@
 {% extends "shell.html" %}
+{% import "ui.html" as ui %}
 
-{% block title %}Tổng quan · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Tổng quan"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
-<div class="page-head">
-    <h1>{{ "Chào mừng"|tr }}, {{ user.name() }}!</h1>
-    <p class="muted">{{ "Không gian làm việc của bạn đang được xây dựng theo lộ trình."|tr }}</p>
-</div>
+<header class="overview-header">
+    <p class="eyebrow"><span aria-hidden="true"></span>{{ "Không gian làm việc"|tr }}</p>
+    <h1>{{ "Chào mừng"|tr }}, {{ user.name() }}.</h1>
+    <p>{{ "Tệp và dữ liệu, một nơi duy nhất."|tr }}</p>
+</header>
 
-<div class="grid-cards">
-    <a class="card pad card-link" href="/app/files">
-        <h2>{{ "Tệp"|tr }}</h2>
-        <p class="muted">{{ "Lưu trữ, tổ chức và chia sẻ tệp với nhóm."|tr }}</p>
-        <span class="badge badge-accent">{{ "Mở kho tệp →"|tr }}</span>
-    </a>
-    <a class="card pad card-link" href="/app/notes">
-        <h2>{{ "Ghi chú"|tr }}</h2>
-        <p class="muted">{{ "Markdown, tìm kiếm tức thì và chia sẻ theo link."|tr }}</p>
-        <span class="badge badge-accent">{{ "Mở ghi chú →"|tr }}</span>
-    </a>
-    <a class="card pad card-link" href="/app/calendar">
-        <h2>{{ "Lịch"|tr }}</h2>
-        <p class="muted">{{ "Sự kiện, lặp lại, khách mời qua link, iCal."|tr }}</p>
-        <span class="badge badge-accent">{{ "Mở lịch →"|tr }}</span>
-    </a>
-    <a class="card pad card-link" href="/app/photos">
-        <h2>{{ "Ảnh"|tr }}</h2>
-        <p class="muted">{{ "Thư viện tự động quét từ kho tệp, album chia sẻ chỉ đọc."|tr }}</p>
-        <span class="badge badge-accent">{{ "Mở ảnh →"|tr }}</span>
-    </a>
-</div>
+<section class="overview-section" aria-labelledby="overview-apps">
+    <h2 id="overview-apps">{{ "Lối tắt"|tr }}</h2>
+    <div class="shortcut-grid">
+        {{ ui::shortcut("/app/bases", "database", "Dữ liệu", "Quản lý bảng, bản ghi và các dạng xem.") }}
+        {{ ui::shortcut("/app/files", "folder", "Tệp", "Lưu trữ, tổ chức và chia sẻ tệp với nhóm.") }}
+        {{ ui::shortcut("/app/notes", "note", "Ghi chú", "Viết và chia sẻ ghi chú Markdown.") }}
+        {{ ui::shortcut("/app/calendar", "calendar", "Lịch", "Lên lịch sự kiện và mời người tham gia.") }}
+        {{ ui::shortcut("/app/photos", "image", "Ảnh", "Duyệt ảnh và sắp xếp album.") }}
+        {{ ui::shortcut("/app/chat", "chat", "Chat", "Trao đổi trong các phòng trò chuyện.") }}
+    </div>
+</section>
 {% endblock %}

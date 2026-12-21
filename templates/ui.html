@@ -1,0 +1,24 @@
+{% macro icon(name) %}
+    <svg class="ui-icon" width="20" height="20" aria-hidden="true"><use href="/static/icons.svg#{{ name }}"/></svg>
+{% endmacro %}
+
+{% macro nav_link(url, glyph, label, badge) %}
+    <a class="workspace-link" href="{{ url }}">
+        {{ icon(glyph) }}
+        <span>{{ label|tr }}</span>
+        {% if !badge.is_empty() %}
+            <span class="nav-badge" hx-get="{{ badge }}" hx-trigger="load" hx-swap="innerHTML"></span>
+        {% endif %}
+    </a>
+{% endmacro %}
+
+{% macro shortcut(url, glyph, label, description) %}
+    <a class="shortcut" href="{{ url }}">
+        <span class="shortcut-icon">{{ icon(glyph) }}</span>
+        <span class="shortcut-text">
+            <strong>{{ label|tr }}</strong>
+            <span>{{ description|tr }}</span>
+        </span>
+        {{ icon("arrow") }}
+    </a>
+{% endmacro %}

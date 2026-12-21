@@ -19,6 +19,53 @@
 (function () {
     "use strict";
 
+    document.addEventListener("DOMContentLoaded", function () {
+        const sidebar = document.querySelector(".workspace-sidebar");
+        if (!sidebar) return;
+
+        const path = location.pathname.replace(/\/$/, "");
+        const section = /^\/app\/(?:tables|views|dashboards)(?:\/|$)/.test(path)
+            ? "/app/bases"
+            : /^\/app\/folders(?:\/|$)/.test(path) ? "/app/files" : path;
+        const links = Array.from(sidebar.querySelectorAll(".workspace-link, .workspace-profile"));
+        const current = links.find(link => link.pathname === section)
+            || links.find(link => link.pathname !== "/app" && section.startsWith(link.pathname + "/"));
+        if (current) {
+            current.setAttribute("aria-current", current.pathname === path ? "page" : "location");
+            const group = current.closest("details");
+            if (group) group.open = true;
+        }
+
+        const toggle = document.querySelector(".nav-toggle");
+        const header = toggle.closest("header");
+        const search = header.querySelector("input[type=search]");
+        const compact = window.matchMedia("(max-width: 760px)");
+        function setOpen(open) {
+            toggle.setAttribute("aria-expanded", String(open));
+            sidebar.classList.toggle("workspace-sidebar-open", open);
+        }
+
+        toggle.hidden = false;
+        sidebar.classList.add("workspace-sidebar-enhanced");
+        toggle.addEventListener("click", () => setOpen(toggle.getAttribute("aria-expanded") === "false"));
+        compact.addEventListener("change", () => setOpen(false));
+        document.addEventListener("click", function (event) {
+            if (!sidebar.contains(event.target) && !toggle.contains(event.target)) setOpen(false);
+        });
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
+                setOpen(false);
+                toggle.focus();
+            }
+            if (event.key === "/" && !event.altKey && !event.ctrlKey && !event.metaKey
+                && !event.target.closest("input, textarea, select, [contenteditable]")) {
+                event.preventDefault();
+                search.focus();
+            }
+        });
+        header.querySelector("kbd").hidden = false;
+    });
+
     document.addEventListener("alpine:init", function () {
         // Xác nhận trước submit: form đặt attribute data-confirm="thông điệp".
         // Template dùng x-data="zbConfirm" @submit="guard" — CSP build không
@@ -138,7 +185,7 @@
             syncDatetimeTwin(el);
         }
     });
-    document.addEventListener("htmx:afterSwap", function (ev) {
+    document.addEventListener("htmx:after:settle", function (ev) {
         localizeDatetime(ev.target);
     });
     if (document.readyState === "loading") {

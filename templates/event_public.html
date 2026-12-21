@@ -3,9 +3,10 @@
 {% block title %}{{ title }} · Sự kiện chia sẻ · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
+{% include "public_brand.html" %}
 <main class="container public-shell">
     <article class="card pad note-public">
-        <p class="muted">{{ "Lời mời sự kiện qua ZentBase"|tr }}</p>
+        <p class="eyebrow">{{ "Lời mời sự kiện qua ZentBase"|tr }}</p>
         <h1>{{ title }}</h1>
         <p><strong>{{ when }}</strong></p>
         <p>{{ rrule_label }}</p>

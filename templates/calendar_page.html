@@ -1,11 +1,13 @@
 {% extends "shell.html" %}
 
-{% block title %}Lịch · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Lịch"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
-<div class="page-head">
-    <h1>{{ "Lịch"|tr }}</h1>
-    <p class="muted">{{ month_name }} {{ year }} · {{ "sự kiện, lặp lại, khách mời, iCal."|tr }}</p>
+<div class="page-head page-head-split">
+    <div>
+        <h1>{{ "Lịch"|tr }}</h1>
+        <p class="muted">{{ month_name }} {{ year }}</p>
+    </div>
     <nav class="cal-nav" aria-label="{{ "Điều hướng tháng"|tr }}">
         <a class="btn-ghost" href="{{ prev }}">{{ "← Tháng trước"|tr }}</a>
         <a class="btn-ghost" href="?m={{ this_month }}">{{ "Tháng này"|tr }}</a>
@@ -94,7 +96,7 @@
         <a class="btn-ghost" href="/app/calendar/export.ics">{{ "⬇ Xuất .ics"|tr }}</a>
         <form method="post" action="/app/calendar/import" enctype="multipart/form-data" class="upload-form">
             {% include "csrf_field.html" %}
-            <input type="file" name="file" accept=".ics,text/calendar" required>
+            <input type="file" name="file" accept=".ics,text/calendar" required aria-label="{{ "Nhập iCal"|tr }}">
             <button type="submit" class="btn-ghost">{{ "Nhập iCal"|tr }}</button>
         </form>
     </div>

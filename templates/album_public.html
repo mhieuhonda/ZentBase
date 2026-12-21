@@ -3,10 +3,13 @@
 {% block title %}{{ name }} · Album chia sẻ · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
-<main class="container public-shell">
+{% include "public_brand.html" %}
+<main class="container">
     <section class="card pad">
-        <p class="muted">{{ "Album được chia sẻ qua ZentBase — chỉ đọc"|tr }}</p>
-        <h1>{{ name }}</h1>
+        <header class="page-head">
+            <p class="eyebrow">{{ "Album được chia sẻ qua ZentBase — chỉ đọc"|tr }}</p>
+            <h1>{{ name }}</h1>
+        </header>
         {% if photos.is_empty() %}
         <p class="muted">{{ "Album chưa có ảnh công khai."|tr }}</p>
         {% else %}

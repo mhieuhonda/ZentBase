@@ -1,62 +1,93 @@
-<!doctype html>
-<html lang="{{ ""|langcode }}" data-i18n-viewing="{{ "Đang xem: "|tr }}" data-i18n-editing="{{ "đang sửa bản ghi này — lưu lại có thể ghi đè lên thay đổi của họ."|tr }}">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}{{ "ZentBase"|brand_name }}{% endblock %}</title>
-    <link rel="icon" href="{{ "/static/favicon.svg"|brand_logo }}">
-    <link rel="stylesheet" href="/static/css/app.css">
-    <link rel="stylesheet" href="/brand/theme.css">
-    <script src="/static/js/theme.js"></script>
-    {% block scripts %}{% endblock %}
-    <script src="/static/js/app.js"></script>
-    <script src="/static/vendor/alpine.min.js" defer></script>
-    <script src="/static/vendor/htmx.min.js" defer></script>
-</head>
-<body>
-    <header class="topbar">
-    <a class="brand" href="/app">
-        <img class="logo logo-sm" src="{{ "/static/favicon.svg"|brand_logo }}" alt="" aria-hidden="true">
-        <span class="wordmark-sm">{{ "ZentBase"|brand_name }}</span>
-    </a>
-        <div class="topbar-actions">
-            <form method="get" action="/app/search" class="topbar-search" role="search">
-                <input type="search" name="q" placeholder="{{ "Tìm mọi thứ…"|tr }}" aria-label="{{ "Tìm toàn cục"|tr }}">
-                <button type="submit" class="btn-ghost">{{ "Tìm"|tr }}</button>
-            </form>
-            <nav class="topbar-nav" aria-label="{{ "Ứng dụng"|tr }}"><a href="/app/files">{{ "Tệp"|tr }}</a> <a href="/app/notes">{{ "Ghi chú"|tr }}</a> <a href="/app/calendar">{{ "Lịch"|tr }}</a> <a href="/app/photos">{{ "Ảnh"|tr }}</a> <a href="/app/webhooks">{{ "Webhook"|tr }}</a> <a href="/app/automation">{{ "Rule"|tr }}</a> <a href="/app/keys">{{ "Khóa"|tr }}</a></nav>
-            <nav class="topbar-nav" aria-label="{{ "Phê duyệt"|tr }}">
-                <a href="/app/approvals" id="approval-bell">{{ "Duyệt"|tr }}</a>
-                <span hx-get="/app/approvals/badge" hx-trigger="load" hx-swap="innerHTML"></span>
-            </nav>
-            <nav class="topbar-nav" aria-label="{{ "Chat"|tr }}">
-                <a href="/app/chat" id="chat-bell">{{ "Chat"|tr }}</a>
-                <span hx-get="/app/chat/badge" hx-trigger="load" hx-swap="innerHTML"></span>
-            </nav>
-            <nav class="topbar-nav" aria-label="{{ "Thông báo"|tr }}">
-                <a href="/app/notifications" id="notif-bell">{{ "Thông báo"|tr }}</a>
-                <span hx-get="/app/notifications/badge" hx-trigger="load" hx-swap="innerHTML"></span>
-            </nav>
-            <span class="badge role-chip" title="{{ "Vai hiện tại của bạn"|tr }}">{{ user.role_key|rolename }}</span>
-            {% if user.can_manage_members || user.can_read_audit %}
-            <nav class="topbar-nav" aria-label="{{ "Quản trị"|tr }}">
-                {% if user.can_manage_members %}<a href="/app/admin/members">{{ "Thành viên"|tr }}</a> <a href="/app/federation">{{ "Liên máy chủ"|tr }}</a> <a href="/app/plugins">{{ "Plugin"|tr }}</a>{% endif %}
-                {% if user.can_read_audit %}<a href="/app/admin/audit">{{ "Nhật ký"|tr }}</a>{% endif %}
-            </nav>
-            {% endif %}
-            <button type="button" id="theme-toggle" class="btn-ghost" title="{{ "Giao diện"|tr }}"
-                    x-data="zbTheme" x-text="label" @click="cycle">Hệ thống</button>
-            <a class="user-chip" href="/app/account" title="{{ "Tài khoản"|tr }}">
-                <span class="avatar" aria-hidden="true">{{ user.initial() }}</span>
-                <span class="user-name">{{ user.name() }}</span>
-            </a>
-            <form method="post" action="/logout" class="inline-form">
-                <button type="submit" class="linklike">{{ "Đăng xuất"|tr }}</button>
-            {% include "csrf_field.html" %}</form>
-        </div>
+{% extends "base.html" %}
+{% import "ui.html" as ui %}
+
+{% block body %}
+<a class="skip-link" href="#main-content">{{ "Đến nội dung chính"|tr }}</a>
+<div class="workspace">
+    <header class="workspace-header">
+        <button type="button" class="icon-button nav-toggle" aria-controls="workspace-sidebar" aria-expanded="false" aria-label="{{ "Menu điều hướng"|tr }}" hidden>
+            {{ ui::icon("menu") }}
+        </button>
+        <a class="brand mobile-brand" href="/app">
+            <img class="logo logo-sm" src="{{ "/static/favicon.svg"|brand_logo }}" alt="">
+            <span class="wordmark-sm">{{ "ZentBase"|brand_name }}</span>
+        </a>
+        <form method="get" action="/app/search" class="workspace-search" role="search">
+            <button type="submit" class="icon-button" aria-label="{{ "Tìm"|tr }}">{{ ui::icon("search") }}</button>
+            <input type="search" name="q" placeholder="{{ "Tìm mọi thứ…"|tr }}" aria-label="{{ "Tìm toàn cục"|tr }}" aria-keyshortcuts="/">
+            <kbd aria-hidden="true" hidden>/</kbd>
+        </form>
+        <a class="header-notifications icon-button" href="/app/notifications" id="notif-bell"
+           aria-label="{{ "Thông báo"|tr }}" title="{{ "Thông báo"|tr }}">
+            {{ ui::icon("bell") }}
+            <span class="header-badge" hx-get="/app/notifications/badge" hx-trigger="load" hx-swap="innerHTML"></span>
+        </a>
     </header>
-    <main class="container">
+
+    <aside class="workspace-sidebar" id="workspace-sidebar">
+        <a class="brand sidebar-brand" href="/app">
+            <img class="logo logo-sm" src="{{ "/static/favicon.svg"|brand_logo }}" alt="">
+            <span class="wordmark-sm">{{ "ZentBase"|brand_name }}</span>
+        </a>
+        <nav class="workspace-nav" aria-label="{{ "Menu điều hướng"|tr }}">
+            <div class="nav-group">
+                <p>{{ "Không gian làm việc"|tr }}</p>
+                {{ ui::nav_link("/app", "home", "Tổng quan", "") }}
+                {{ ui::nav_link("/app/bases", "database", "Dữ liệu", "") }}
+                {{ ui::nav_link("/app/files", "folder", "Tệp", "") }}
+                {{ ui::nav_link("/app/notes", "note", "Ghi chú", "") }}
+                {{ ui::nav_link("/app/calendar", "calendar", "Lịch", "") }}
+                {{ ui::nav_link("/app/photos", "image", "Ảnh", "") }}
+            </div>
+            <div class="nav-group">
+                <p>{{ "Cộng tác"|tr }}</p>
+                {{ ui::nav_link("/app/chat", "chat", "Chat", "/app/chat/badge") }}
+                {{ ui::nav_link("/app/approvals", "check", "Phê duyệt", "/app/approvals/badge") }}
+            </div>
+            <details class="nav-group nav-tools">
+                <summary>
+                    <span>{{ ui::icon("settings") }} {{ "Công cụ"|tr }}</span>
+                    {{ ui::icon("chevron") }}
+                </summary>
+                {{ ui::nav_link("/app/automation", "bolt", "Tự động hóa", "") }}
+                {{ ui::nav_link("/app/webhooks", "webhook", "Webhook", "") }}
+                {{ ui::nav_link("/app/keys", "key", "Khóa", "") }}
+                {% if user.can_manage_members %}
+                    {{ ui::nav_link("/app/admin/members", "users", "Thành viên", "") }}
+                    {{ ui::nav_link("/app/federation", "globe", "Liên máy chủ", "") }}
+                    {{ ui::nav_link("/app/plugins", "plugin", "Plugin", "") }}
+                {% endif %}
+                {% if user.can_read_audit %}
+                    {{ ui::nav_link("/app/admin/audit", "note", "Nhật ký", "") }}
+                {% endif %}
+            </details>
+        </nav>
+        <div class="sidebar-account">
+            <a class="workspace-profile" href="/app/account" title="{{ "Tài khoản"|tr }}">
+                <span class="avatar" aria-hidden="true">{{ user.initial() }}</span>
+                <span class="profile-text">
+                    <strong>{{ user.name() }}</strong>
+                    <small>{{ user.role_key|rolename }}</small>
+                </span>
+                {{ ui::icon("chevron") }}
+            </a>
+            <div class="sidebar-actions">
+                <button type="button" id="theme-toggle" class="linklike" title="{{ "Giao diện"|tr }}"
+                        x-data="zbTheme" @click="cycle">
+                    {{ ui::icon("theme") }}<span x-text="label">{{ "Hệ thống"|tr }}</span>
+                </button>
+                <form method="post" action="/logout" class="inline-form">
+                    <button type="submit" class="icon-button" aria-label="{{ "Đăng xuất"|tr }}" title="{{ "Đăng xuất"|tr }}">
+                        {{ ui::icon("logout") }}
+                    </button>
+                    {% include "csrf_field.html" %}
+                </form>
+            </div>
+        </div>
+    </aside>
+
+    <main class="container workspace-content" id="main-content" tabindex="-1">
         {% block content %}{% endblock %}
     </main>
-</body>
-</html>
+</div>
+{% endblock %}

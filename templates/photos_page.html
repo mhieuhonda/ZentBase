@@ -1,6 +1,6 @@
 {% extends "shell.html" %}
 
-{% block title %}Ảnh · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Ảnh"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <div class="page-head">
@@ -36,7 +36,7 @@
 <section class="card pad">
     <h2>{{ "Tất cả ảnh"|tr }}</h2>
     {% if photos.is_empty() %}
-    <p class="muted">{{ "Thư viện trống — upload ảnh ở kho tệp, worker sẽ quét trong vòng một phút."|tr }}</p>
+    <p class="empty-state">{{ "Chưa có ảnh trong thư viện."|tr }} <a href="/app/files">{{ "← Về kho tệp"|tr }}</a></p>
     {% else %}
     <p class="muted">{{ photos.len() }} {{ "ảnh gần nhất trong thư viện."|tr }}</p>
     <div class="photo-grid">

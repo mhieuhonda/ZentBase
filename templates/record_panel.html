@@ -2,7 +2,7 @@
     <header class="panel-head">
         <h2>{{ p.title }}</h2>
         <a class="linklike" href="{{ p.close_url }}"
-           hx-get="/app/views/{{ p.view_id }}/panel/close" hx-target="#panel-host" hx-swap="innerHTML">{{ "Đóng"|tr }}</a>
+           {% if !p.is_new %}hx-get="/app/views/{{ p.view_id }}/panel/close" hx-target="#panel-host" hx-swap="innerHTML"{% endif %}>{{ "Đóng"|tr }}</a>
     </header>
     {# Cảnh báo xung đột realtime (G7): component zbRealtime trên trang cha
        cập nhật panelWarn; phần tử được HTMX swap vào #panel-host nên chỉ cần

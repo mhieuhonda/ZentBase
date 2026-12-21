@@ -92,7 +92,28 @@ fn en_lookup(raw: &str) -> Option<&'static str> {
             return Some(EN[i].1);
         }
     }
-    None
+    match key {
+        "Chưa có ảnh trong thư viện." => Some("There are no photos in the library yet."),
+        "Chưa có base nào." => Some("No bases yet."),
+        "Công cụ" => Some("Tools"),
+        "Cộng tác" => Some("Collaboration"),
+        "Duyệt ảnh và sắp xếp album." => Some("Browse photos and organize albums."),
+        "Hệ thống" => Some("System"),
+        "Không gian làm việc" => Some("Workspace"),
+        "Lên lịch sự kiện và mời người tham gia." => Some("Schedule events and invite people."),
+        "Lối tắt" => Some("Shortcuts"),
+        "Menu điều hướng" => Some("Navigation menu"),
+        "Mở một cuộc trò chuyện hoặc tạo phòng mới." => Some("Open a conversation or create a room."),
+        "Phê duyệt" => Some("Approvals"),
+        "Quản lý bảng, bản ghi và các dạng xem." => Some("Manage tables, records, and views."),
+        "Tin nhắn trực tiếp, phòng nhóm và kênh theo base." => Some("Direct messages, group rooms, and base channels."),
+        "Trao đổi trong các phòng trò chuyện." => Some("Talk with your team in chat rooms."),
+        "Tổng quan" => Some("Overview"),
+        "Tự động hóa" => Some("Automation"),
+        "Viết và chia sẻ ghi chú Markdown." => Some("Write and share Markdown notes."),
+        "Đến nội dung chính" => Some("Skip to main content"),
+        _ => None,
+    }
 }
 
 /// Filter Askama: `{{ ""|langcode }}` — mã ngôn ngữ hiện tại ("vi" / "en"),

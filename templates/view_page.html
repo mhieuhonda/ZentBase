@@ -46,7 +46,7 @@
 {% if !v.read_only %}
 <nav class="view-tabs" aria-label="{{ "Dạng xem của bảng"|tr }}">
     {% for t in v.views %}
-    <a class="view-tab {% if t.active %}active{% endif %}" href="/app/views/{{ t.id }}">{{ t.name }}<span class="muted tab-type">{{ t.type_label }}</span></a>
+    <a class="view-tab{% if t.active %} active{% endif %}" href="/app/views/{{ t.id }}"{% if t.active %} aria-current="page"{% endif %}>{{ t.name }}<span class="muted tab-type">{{ t.type_label }}</span></a>
     {% endfor %}
     {% if v.can_edit %}
     <form method="post" action="/app/tables/{{ v.table_id }}/views" class="view-new">
@@ -70,7 +70,7 @@
     <a class="btn-ghost" href="/app/views/{{ v.view_id }}/display">{{ "Hiển thị"|tr }}</a>
     <a class="btn-ghost" href="/app/views/{{ v.view_id }}/export.csv">{{ "Xuất CSV"|tr }}</a>
     {% if v.can_edit && v.view_type != "form" %}
-    <a class="btn-ghost" href="/app/views/{{ v.view_id }}/records/new/panel"
+    <a class="btn-primary" href="/app/views/{{ v.view_id }}/records/new/panel"
        hx-get="/app/views/{{ v.view_id }}/records/new/panel" hx-target="#panel-host" hx-swap="innerHTML">{{ "＋ Bản ghi"|tr }}</a>
     {% endif %}
     {% if v.can_share %}

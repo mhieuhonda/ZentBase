@@ -1,14 +1,15 @@
 {% extends "shell.html" %}
 
-{% block title %}Tệp · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Tệp"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
-<div class="page-head">
-    <h1>{{ "Tệp"|tr }}</h1>
-    <p class="muted">{{ "Đã dùng"|tr }} {{ usage }} / {{ quota }}
-        {% if mode == "browse" %}· <a class="btn-ghost" href="/app/files?trash=1">{{ "Thùng rác"|tr }}</a>
-        {% else %}· <a class="btn-ghost" href="/app/files">{{ "← Về kho tệp"|tr }}</a>{% endif %}
-    </p>
+<div class="page-head page-head-split">
+    <div>
+        <h1>{% if mode == "trash" %}{{ "Thùng rác"|tr }}{% else %}{{ "Tệp"|tr }}{% endif %}</h1>
+        <p class="muted">{{ "Đã dùng"|tr }} {{ usage }} / {{ quota }}</p>
+    </div>
+    {% if mode == "browse" %}<a class="btn-ghost" href="/app/files?trash=1">{{ "Thùng rác"|tr }}</a>
+    {% else %}<a class="btn-ghost" href="/app/files">{{ "← Về kho tệp"|tr }}</a>{% endif %}
 </div>
 
 {% match share_link %}
@@ -34,12 +35,12 @@
 </nav>
 
 {% if can_upload && mode == "browse" %}
-<div class="view-toolbar">
+<div class="view-toolbar library-toolbar">
     <form method="post" action="/app/files/upload" enctype="multipart/form-data" class="upload-form">
-        <input type="hidden" name="folder_id" value="{{ folder }}">
+        {% if !folder.is_empty() %}<input type="hidden" name="folder_id" value="{{ folder }}">{% endif %}
         {% include "csrf_field.html" %}
-        <input type="file" name="file" multiple required>
-        <button type="submit" class="btn-ghost">{{ "Tải lên"|tr }}</button>
+        <input type="file" name="file" multiple required aria-label="{{ "Tải lên"|tr }}">
+        <button type="submit" class="btn-primary">{{ "Tải lên"|tr }}</button>
     </form>
     <form method="post" action="/app/folders" class="view-new">
         <input type="hidden" name="parent" value="{{ folder }}">
@@ -136,7 +137,7 @@
 <section class="card pad">
     <h2>{% if mode == "trash" %}{{ "Tệp trong thùng rác"|tr }}{% else %}{{ "Tệp"|tr }}{% endif %}</h2>
     {% if files.is_empty() %}
-    <p class="muted">
+    <p class="empty-state">
         {% if mode == "trash" %}{{ "Thùng rác trống."|tr }}
         {% elif mode == "search" %}{{ "Không tìm thấy tệp nào."|tr }}
         {% else %}{{ "Chưa có tệp nào trong đây — tải lên tệp đầu tiên."|tr }}{% endif %}

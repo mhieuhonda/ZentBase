@@ -1,6 +1,6 @@
 {% extends "shell.html" %}
 
-{% block title %}Dữ liệu · {{ "ZentBase"|brand_name }}{% endblock %}
+{% block title %}{{ "Dữ liệu"|tr }} · {{ "ZentBase"|brand_name }}{% endblock %}
 
 {% block content %}
 <div class="page-head">
@@ -16,6 +16,30 @@
 <p class="note">{{ "Đã tạo base"|tr }} {{ created_name }}.</p>
 {% endif %}
 
+<div class="library-layout">
+<section class="card pad">
+    <h2>{{ "Base của bạn"|tr }}</h2>
+    {% if bases.is_empty() %}
+    <p class="empty-state">{{ "Chưa có base nào."|tr }}</p>
+    {% else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>{{ "Tên"|tr }}</th><th>{{ "Mô tả"|tr }}</th><th>{{ "Số bảng"|tr }}</th></tr>
+            </thead>
+            <tbody>
+                {% for b in bases %}
+                <tr>
+                    <td><a href="/app/bases/{{ b.id }}"><strong>{{ b.name }}</strong></a></td>
+                    <td class="muted">{{ b.description }}</td>
+                    <td>{{ b.table_count }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
 <section class="card pad">
     <h2>{{ "Tạo base mới"|tr }}</h2>
     <form method="post" action="/app/bases" class="form">
@@ -28,29 +52,5 @@
         <button type="submit" class="btn-primary">{{ "Tạo base"|tr }}</button>
     {% include "csrf_field.html" %}</form>
 </section>
-
-<section class="card pad">
-    <h2>{{ "Base của bạn"|tr }}</h2>
-    {% if bases.is_empty() %}
-    <p class="muted">{{ "Chưa có base nào — tạo base đầu tiên ở trên."|tr }}</p>
-    {% else %}
-    <div class="table-wrap">
-        <table class="table">
-            <thead>
-                <tr><th>{{ "Tên"|tr }}</th><th>{{ "Mô tả"|tr }}</th><th>{{ "Số bảng"|tr }}</th><th></th></tr>
-            </thead>
-            <tbody>
-                {% for b in bases %}
-                <tr>
-                    <td><strong>{{ b.name }}</strong></td>
-                    <td class="muted">{{ b.description }}</td>
-                    <td>{{ b.table_count }}</td>
-                    <td><a class="btn-ghost" href="/app/bases/{{ b.id }}">{{ "Mở"|tr }}</a></td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% endif %}
-</section>
+</div>
 {% endblock %}

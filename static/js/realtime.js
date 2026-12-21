@@ -230,7 +230,7 @@
                     // EventSource tự thử lại; khi thành công, onopen tải lại trang cho khớp.
 
                     // Panel / ô sửa đổi qua HTMX — báo lại trạng thái đang sửa.
-                    document.body.addEventListener("htmx:afterSwap", function () {
+                    document.body.addEventListener("htmx:after:settle", function () {
                         self.syncEditing();
                         self.syncPanelWarn();
                     });
